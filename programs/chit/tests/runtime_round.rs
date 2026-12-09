@@ -782,6 +782,70 @@ fn a_session_key_pays_bids_and_withdraws() {
 }
 
 #[test]
+fn a_session_does_only_what_its_bits_grant() {
+    let mut world = World::local();
+    let t = terms(1, world.now());
+    let (c, members) = funded(&mut world, &t, 500 * ONE);
+    let owner = &members[1];
+    let o = owner.pubkey();
+    let hour = world.now() + 3_600;
+    let key_for = |world: &mut World, actions: u8| {
+        let key = world.env.funded(Keypair::new());
+        world
+            .open_session(owner, &key.pubkey(), hour, actions)
+            .unwrap();
+        let account = Some(session(&o, &key.pubkey()));
+        (key, account)
+    };
+    let (pay, sp) = key_for(&mut world, ACTION_PAY);
+    let (bid, sb) = key_for(&mut world, ACTION_BID);
+    let (take, sw) = key_for(&mut world, ACTION_WITHDRAW);
+
+    // The round opens with the seat unpaid.
+    world.withdraw(owner, &c, 0, 500 * ONE).unwrap();
+    world.open(&c);
+    world.deposit(owner, &c, 0, 300 * ONE).unwrap();
+    let commit = commitment(900, &salt(1), 1);
+
+    // Paying: the pay key and no other.
+    for (key, account) in [(&bid, sb), (&take, sw)] {
+        assert_err(
+            world.pay_due_as(key, &o, &c, 0, u64::MAX, account),
+            KitError::Unauthorized,
+        );
+    }
+    world.pay_due_as(&pay, &o, &c, 0, u64::MAX, sp).unwrap();
+    assert_eq!(world.seat(&c, &o).paid_round, 1);
+
+    // Bidding and revealing: the bid key and no other.
+    for (key, account) in [(&pay, sp), (&take, sw)] {
+        assert_err(
+            world.commit_bid_as(key, &c, 1, commit, account),
+            KitError::Unauthorized,
+        );
+    }
+    world.commit_bid_as(&bid, &c, 1, commit, sb).unwrap();
+    world.env.set_time(reveals_at(&world.circle(&c)));
+    for (key, account) in [(&pay, sp), (&take, sw)] {
+        assert_err(
+            world.reveal_bid_as(key, &c, 1, 900, salt(1), account),
+            KitError::Unauthorized,
+        );
+    }
+    world.reveal_bid_as(&bid, &c, 1, 900, salt(1), sb).unwrap();
+
+    // Asking for a withdrawal: the withdraw key and no other.
+    for (key, account) in [(&pay, sp), (&bid, sb)] {
+        assert_err(
+            world.withdraw_as(key, &o, &c, 0, ONE, account),
+            KitError::Unauthorized,
+        );
+    }
+    world.withdraw_as(&take, &o, &c, 0, ONE, sw).unwrap();
+    assert_eq!(world.seat(&c, &o).withdrawn[0], 501 * ONE);
+}
+
+#[test]
 fn a_round_reopens_when_the_rollup_lost_its_live_account() {
     let mut world = World::local();
     let t = terms(1, world.now());

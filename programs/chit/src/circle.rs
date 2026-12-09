@@ -319,18 +319,16 @@ pub fn join(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
     if circle.status != STATUS_FORMING {
         return Err(Error::CircleNotForming.into());
     }
-    if circle.seats >= circle.seats_max {
-        return Err(Error::CircleFull.into());
-    }
     let key = wallet.address().to_bytes();
     if circle.seat_of(&key).is_some() {
         return Err(Error::NotEligible.into());
     }
-    let tier = tier_of(circle.practice(), record, &key, program_id)?;
+    // The first free seat; a full circle has none.
     let index = circle.seat[..circle.seats_max as usize]
         .iter()
         .position(|seat| seat.status == SEAT_VACANT)
         .ok_or(Error::CircleFull)?;
+    let tier = tier_of(circle.practice(), record, &key, program_id)?;
 
     // A guarantor of this circle already holds the receipt address, so
     // creating it refuses a wallet that is both.

@@ -414,6 +414,15 @@ fn joining_takes_a_seat_and_moves_the_stake() {
     // No Genesis Token attested.
     let unknown = world.wallet(200 * ONE);
     assert_err(world.join(&unknown, &c), Error::SgtRequired);
+    // A record with no Genesis Token on it. `attest` never writes one that
+    // way; the program checks all the same.
+    let blank = world.member(200 * ONE);
+    let mut history = world.record(&blank.pubkey());
+    history.sgt_mint = [0; 32];
+    world
+        .env
+        .set_data(record(&blank.pubkey()), bytes_of(&history));
+    assert_err(world.join(&blank, &c), Error::SgtRequired);
     // A default on the record.
     let defaulter = world.member(200 * ONE);
     let mut history = world.record(&defaulter.pubkey());
