@@ -951,7 +951,6 @@ impl World {
                     continue;
                 }
                 let state = self.receipt(c, wallet);
-                assert!(state.paid[k] <= state.deposited[k].max(u64::MAX));
                 deposited += u128::from(state.deposited[k]);
                 paid += u128::from(state.paid[k]);
             }

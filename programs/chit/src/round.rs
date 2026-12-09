@@ -1293,8 +1293,7 @@ mod tests {
             let n = 3 + (next() % 10) as u8;
             let mut t = Table::new(n, 0);
             t.circle.mode = (next() % 2) as u8;
-            for index in 0..n as usize {
-                let seat = &mut t.circle.seat[index];
+            for seat in t.circle.seat.iter_mut().take(n as usize) {
                 seat.bal[0] = next() % (u64::from(n) * 2 * DUE);
                 seat.stake = next() % (2 * DUE);
                 seat.credited[0] = seat.bal[0] + seat.stake;

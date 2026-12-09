@@ -376,7 +376,7 @@ fn activation_delegates(dlp: Dlp) {
     let drawn = world.circle(&c);
 
     // Both tails are needed, each for its own account.
-    let head = vec![
+    let head = [
         ws(world.admin()),
         r(config()),
         w(c),
