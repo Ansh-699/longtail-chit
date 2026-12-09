@@ -1,0 +1,23 @@
+{
+  "name": "chit-worker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Chit's Cloudflare Worker: CoinGecko proxy, push registration and delivery, Seeker Genesis Token attestation",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./src/index.ts",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@solana/kit": "5.5.1",
+    "chit-client": "workspace:*",
+    "rollup-kit-web": "file:../../rollup-kit"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "typescript": "5.8.3",
+    "vitest": "5.0.1"
+  }
+}

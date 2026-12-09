@@ -1,0 +1,25 @@
+// Chit's Worker. Deploy with `wrangler deploy` once the secrets below are
+// set with `wrangler secret put <NAME>`; nothing here is a secret.
+{
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "chit-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "kv_namespaces": [
+    // Device tokens by wallet. Create with `wrangler kv namespace create PUSH`
+    // and put the id here.
+    { "binding": "PUSH", "id": "REPLACE_WITH_KV_NAMESPACE_ID" }
+  ],
+  "vars": {
+    // public | demo | pro
+    "COINGECKO_PLAN": "demo",
+    // The deployed program, and the cluster the attestation is sent to.
+    "CHIT_PROGRAM_ID": "REPLACE_WITH_PROGRAM_ID",
+    // The pool each accepted token is priced from, "mint:pool,mint:pool".
+    "TOKEN_POOLS": ""
+  }
+  // Secrets: COINGECKO_API_KEY, SERVICE_TOKEN, ATTESTER_KEYPAIR_JSON,
+  // HELIUS_RPC_URL, FCM_SERVICE_ACCOUNT_JSON.
+}
