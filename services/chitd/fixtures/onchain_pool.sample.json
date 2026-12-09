@@ -1,0 +1,25 @@
+{
+  "_note": "Hand-written from the documented shape of GET /onchain/networks/solana/pools/multi/{addresses}?include_composition=true. The keyless API answers 401 for onchain endpoints, so this is not a recording.",
+  "data": [
+    {
+      "id": "solana_PooL111111111111111111111111111111111111111",
+      "type": "pool",
+      "attributes": {
+        "base_token_price_usd": "0.02104",
+        "quote_token_price_usd": "0.9999",
+        "address": "PooL111111111111111111111111111111111111111",
+        "name": "SKR / USDC",
+        "pool_created_at": "2026-09-01T00:00:00Z",
+        "reserve_in_usd": "842000.50",
+        "base_token_liquidity_usd": "421400.25",
+        "quote_token_liquidity_usd": "420600.25",
+        "volume_usd": { "h24": "96110.4" }
+      },
+      "relationships": {
+        "base_token": { "data": { "id": "solana_SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3", "type": "token" } },
+        "quote_token": { "data": { "id": "solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "type": "token" } },
+        "dex": { "data": { "id": "raydium-clmm", "type": "dex" } }
+      }
+    }
+  ]
+}

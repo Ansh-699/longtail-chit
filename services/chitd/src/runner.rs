@@ -1,0 +1,351 @@
+//! The loops: read both layers, ask `scheduler::decide`, `bots::bot_move`
+//! and `push::events` what to do, and send it. Everything decided is in
+//! those pure functions; this file is the RPC around them and has only
+//! been compiled, not run against a cluster.
+
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use anyhow::{anyhow, Context, Result};
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+use chit::state::*;
+use feed_kit::{
+    now_s,
+    rpc::Rpc,
+    solana::{b58, pubkey, set_compute_unit_limit, sign_transaction, Instruction, Keypair, Pubkey},
+};
+use rollup_kit::{account::Layout, magicblock::DELEGATION_PROGRAM_ID};
+use serde_json::{json, Value};
+
+use crate::{
+    bots::{bot_move, BotMove, Pending},
+    ix::Chit,
+    push,
+    scheduler::{decide, read, Action, View},
+    status::SchedulerStatus,
+};
+
+/// A VRF request is not repeated within this long.
+const START_AGAIN_AFTER: Duration = Duration::from_secs(120);
+
+pub struct Runner {
+    pub l1: Rpc,
+    /// Where circles run: the rollup, or the same endpoint in local mode.
+    pub rollup: Rpc,
+    pub key: Keypair,
+    pub chit: Chit,
+    pub bots: Vec<Keypair>,
+    pub http: reqwest::Client,
+    /// The Worker's URL and service token, for push events.
+    pub worker: Option<(String, String)>,
+    pub status: Arc<Mutex<SchedulerStatus>>,
+    /// Circles seen so far; a delegated circle stays known after a restart
+    /// because discovery also asks the delegation program.
+    pub known: BTreeSet<Pubkey>,
+    /// Each circle as it ran at the last pass, for push events.
+    seen: HashMap<Pubkey, Box<Circle>>,
+    started: HashMap<Pubkey, Instant>,
+    /// Bot commitments waiting for their reveal, by circle and bot.
+    pending: HashMap<(Pubkey, Pubkey), Pending>,
+}
+
+fn account_data(value: &Value) -> Option<Vec<u8>> {
+    B64.decode(value["data"][0].as_str()?).ok()
+}
+
+impl Runner {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        l1: Rpc,
+        rollup: Rpc,
+        key: Keypair,
+        chit: Chit,
+        bots: Vec<Keypair>,
+        worker: Option<(String, String)>,
+        known: Vec<Pubkey>,
+        status: Arc<Mutex<SchedulerStatus>>,
+    ) -> Self {
+        Self {
+            l1,
+            rollup,
+            key,
+            chit,
+            bots,
+            http: reqwest::Client::new(),
+            worker,
+            status,
+            known: known.into_iter().collect(),
+            seen: HashMap::new(),
+            started: HashMap::new(),
+            pending: HashMap::new(),
+        }
+    }
+
+    fn rollup_mode(&self) -> bool {
+        self.chit.validator != [0; 32]
+    }
+
+    /// Accounts of `owner` that start with `disc` (and match `more`), with
+    /// their data.
+    async fn program_accounts(
+        &self,
+        owner: &Pubkey,
+        disc: &[u8; 8],
+        more: Vec<Value>,
+    ) -> Result<Vec<(Pubkey, Vec<u8>)>> {
+        let mut filters = vec![json!({"memcmp": {"offset": 0, "bytes": b58(disc)}})];
+        filters.extend(more);
+        let result = self
+            .l1
+            .call(
+                "getProgramAccounts",
+                json!([b58(owner), {"encoding": "base64", "commitment": "confirmed", "filters": filters}]),
+            )
+            .await?;
+        result
+            .as_array()
+            .ok_or_else(|| anyhow!("getProgramAccounts: not a list"))?
+            .iter()
+            .map(|entry| {
+                let key = pubkey(entry["pubkey"].as_str().unwrap_or_default())?;
+                let data = account_data(&entry["account"]).ok_or_else(|| anyhow!("no data"))?;
+                Ok((key, data))
+            })
+            .collect()
+    }
+
+    /// Circles on mainnet: the program's own, and the delegated ones the
+    /// delegation program holds.
+    async fn discover(&mut self) -> Result<()> {
+        let size = json!({"dataSize": Circle::LEN});
+        for owner in [self.chit.program, DELEGATION_PROGRAM_ID.to_bytes()] {
+            for (key, _) in self
+                .program_accounts(&owner, &Circle::DISC, vec![size.clone()])
+                .await?
+            {
+                self.known.insert(key);
+            }
+        }
+        Ok(())
+    }
+
+    async fn send(&self, rpc: &Rpc, signer: &Keypair, instructions: &[Instruction]) -> Result<String> {
+        let blockhash = rpc.latest_blockhash().await?;
+        let (wire, _) = sign_transaction(signer, instructions, &blockhash)?;
+        rpc.send_transaction(&wire).await
+    }
+
+    fn count(&self, name: &str) {
+        *self
+            .status
+            .lock()
+            .expect("status lock")
+            .sent
+            .entry(name.to_string())
+            .or_default() += 1;
+    }
+
+    async fn act(&mut self, circle: &Pubkey, mint: [Pubkey; TOKENS], action: Action) -> Result<()> {
+        let (chit, me) = (self.chit, self.key.pubkey());
+        let (name, instructions) = match action {
+            Action::Start => {
+                if self
+                    .started
+                    .get(circle)
+                    .is_some_and(|at| at.elapsed() < START_AGAIN_AFTER)
+                {
+                    return Ok(());
+                }
+                self.started.insert(*circle, Instant::now());
+                // The seed salts the request; the draw is the VRF's.
+                let mut seed = [0u8; 32];
+                seed[..8].copy_from_slice(&now_s().to_le_bytes());
+                ("start", vec![chit.start(&me, circle, &seed)])
+            }
+            Action::Activate => (
+                "activate",
+                vec![set_compute_unit_limit(400_000), chit.activate(&me, circle)],
+            ),
+            Action::Cancel => (
+                "cancel",
+                vec![Instruction {
+                    program_id: chit.program,
+                    accounts: vec![feed_kit::solana::AccountMeta {
+                        pubkey: *circle,
+                        is_signer: false,
+                        is_writable: true,
+                    }],
+                    data: vec![chit::opcode::CANCEL],
+                }],
+            ),
+            Action::Pay { wallet, k } => ("pay", vec![chit.pay(circle, &wallet, &mint[k as usize], k)]),
+            Action::Record { seat, member } => ("record", vec![chit.record_seat(circle, seat, &member)]),
+            Action::Seal => ("seal", vec![chit.seal(&me, circle)]),
+            Action::Schedule => ("schedule", vec![chit.schedule(circle)]),
+            Action::Credit { wallet } => ("credit", vec![chit.credit(circle, &wallet)]),
+            Action::Tick => ("tick", vec![chit.tick(circle)]),
+            Action::Finish => ("finish", vec![chit.finish(circle)]),
+        };
+        let rpc = if action.in_rollup() { &self.rollup } else { &self.l1 };
+        self.send(rpc, &self.key, &instructions)
+            .await
+            .with_context(|| format!("{name} for {}", b58(circle)))?;
+        self.count(name);
+        Ok(())
+    }
+
+    async fn bots(&mut self, address: &Pubkey, circle: &Circle, receipts: &[Receipt]) -> Result<()> {
+        if self.bots.is_empty() || !circle.practice() {
+            return Ok(());
+        }
+        let book: Option<Book> = match self.rollup.account(&self.chit.book(address)).await {
+            Ok(Some(data)) => read(&data),
+            _ => None,
+        };
+        let now = now_s() as i64;
+        for index in 0..self.bots.len() {
+            let wallet = self.bots[index].pubkey();
+            let deposited = receipts
+                .iter()
+                .find(|receipt| receipt.wallet == wallet && receipt.kind == RECEIPT_MEMBER)
+                .map_or(0, |receipt| receipt.deposited[0]);
+            let entry = circle
+                .seat_of(&wallet)
+                .and_then(|seat| book.as_ref().map(|book| book.entries[seat]));
+            let slot = (*address, wallet);
+            let Some(step) = bot_move(
+                circle,
+                entry.as_ref(),
+                &wallet,
+                deposited,
+                self.pending.get(&slot),
+                now,
+                rand::random(),
+            ) else {
+                continue;
+            };
+            let chit = self.chit;
+            let (rpc, instruction) = match step {
+                BotMove::Join => (&self.l1, chit.join(&wallet, address, &circle.mint)),
+                BotMove::Deposit { amount } => {
+                    (&self.l1, chit.deposit(&wallet, address, &circle.mint, 0, amount))
+                }
+                BotMove::Bid { seat, discount_bps } => {
+                    (&self.rollup, chit.place_bid_plain(&wallet, None, address, seat, discount_bps))
+                }
+                BotMove::Commit { seat, discount_bps, salt } => {
+                    let commit = chit::sealed::commitment(discount_bps, &salt, seat);
+                    (&self.rollup, chit.place_bid(&wallet, None, address, seat, &commit))
+                }
+                BotMove::Reveal { seat, discount_bps, salt } => {
+                    (&self.rollup, chit.reveal_bid(&wallet, None, address, seat, discount_bps, &salt))
+                }
+            };
+            self.send(rpc, &self.bots[index], &[instruction]).await?;
+            match step {
+                BotMove::Commit { discount_bps, salt, .. } => {
+                    let pending = Pending { round: circle.round, discount_bps, salt, revealed: false };
+                    self.pending.insert(slot, pending);
+                }
+                BotMove::Reveal { .. } => {
+                    if let Some(pending) = self.pending.get_mut(&slot) {
+                        pending.revealed = true;
+                    }
+                }
+                _ => {}
+            }
+            self.count("bot");
+        }
+        Ok(())
+    }
+
+    async fn circle(&mut self, address: Pubkey) -> Result<()> {
+        let info = self
+            .l1
+            .call(
+                "getAccountInfo",
+                json!([b58(&address), {"encoding": "base64", "commitment": "confirmed"}]),
+            )
+            .await?;
+        let Some(l1) = account_data(&info["value"]).and_then(|data| read::<Circle>(&data)) else {
+            // Closed and gone.
+            self.known.remove(&address);
+            self.seen.remove(&address);
+            return Ok(());
+        };
+        let delegated = info["value"]["owner"].as_str() == Some(&b58(&DELEGATION_PROGRAM_ID.to_bytes()));
+        let rollup_mode = self.rollup_mode();
+        let rollup: Option<Circle> = if delegated {
+            self.rollup.account(&address).await?.and_then(|data| read(&data))
+        } else {
+            None
+        };
+        let running = if rollup_mode { rollup.as_ref() } else { Some(&l1) };
+        let live: Option<Live> = match self.rollup.account(&self.chit.live(&address)).await? {
+            Some(data) => read(&data),
+            None => None,
+        };
+        let crank_exists = rollup_mode
+            && self.rollup.account(&self.chit.crank(&address)).await?.is_some();
+        let circle_filter = json!({"memcmp": {"offset": 16, "bytes": b58(&address)}});
+        let receipts: Vec<Receipt> = self
+            .program_accounts(&self.chit.program, &Receipt::DISC, vec![circle_filter])
+            .await?
+            .iter()
+            .filter_map(|(_, data)| read(data))
+            .collect();
+
+        let actions = decide(&View {
+            now: now_s() as i64,
+            rollup_mode,
+            l1: &l1,
+            delegated,
+            rollup: rollup.as_ref(),
+            live: live.as_ref(),
+            crank_exists,
+            receipts: &receipts,
+        });
+        let mint = [l1.mint, l1.alt_mint];
+        for action in actions {
+            self.act(&address, mint, action).await?;
+        }
+        if let Some(now) = running {
+            if let (Some(before), Some((url, token))) = (self.seen.get(&address), &self.worker) {
+                let due = live.as_ref().map_or(0, |live| live.due);
+                let events = push::events(before, now, due);
+                push::send(&self.http, url, token, &address, &events).await;
+            }
+            self.bots(&address, now, &receipts).await?;
+            self.seen.insert(address, Box::new(*now));
+        }
+        Ok(())
+    }
+
+    /// One pass over every known circle. An error in one circle is counted
+    /// and does not stop the others.
+    pub async fn pass(&mut self) {
+        if let Err(error) = self.discover().await {
+            self.fail(&error);
+        }
+        let circles: Vec<Pubkey> = self.known.iter().copied().collect();
+        for address in &circles {
+            if let Err(error) = self.circle(*address).await {
+                self.fail(&error);
+            }
+        }
+        let mut status = self.status.lock().expect("status lock");
+        status.passes += 1;
+        status.circles = circles.len();
+        status.last_pass_at = Some(now_s());
+    }
+
+    fn fail(&self, error: &anyhow::Error) {
+        tracing::warn!("scheduler: {error:#}");
+        let mut status = self.status.lock().expect("status lock");
+        status.errors += 1;
+        status.last_error = Some(format!("{error:#}").chars().take(300).collect());
+    }
+}

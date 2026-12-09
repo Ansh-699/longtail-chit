@@ -1,0 +1,18 @@
+{
+  "_note": "Hand-written from the documented shape of GET /onchain/networks/solana/tokens/{address}/info. Not a recording: the endpoint needs a key.",
+  "data": {
+    "id": "solana_SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3",
+    "type": "token",
+    "attributes": {
+      "address": "SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3",
+      "name": "Seeker",
+      "symbol": "SKR",
+      "decimals": 6,
+      "coingecko_coin_id": "seeker",
+      "gt_score": 71.5,
+      "holders": { "count": 181224 },
+      "mint_authority": "no",
+      "freeze_authority": "no"
+    }
+  }
+}

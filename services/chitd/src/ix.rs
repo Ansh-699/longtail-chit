@@ -1,0 +1,580 @@
+//! The program's instructions as the service sends them, and the addresses
+//! it derives. `tests` compares every builder with the instruction the
+//! program accepted in LiteSVM (`clients/chit/fixtures/chit.json`, the same
+//! file the TypeScript client is checked against).
+
+use chit::{opcode, state::*};
+use feed_kit::solana::{find_program_address, AccountMeta, Instruction, Pubkey};
+use rollup_kit::{
+    magicblock::{
+        fee_vault_address, DELEGATION_PROGRAM_ID, EPHEMERAL_VAULT_ID, MAGIC_CONTEXT_ID,
+        MAGIC_PROGRAM_ID,
+    },
+    per::{acl, crank, vrf},
+};
+
+pub const SYSTEM: Pubkey = [0; 32];
+/// `TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA`.
+pub const TOKEN_PROGRAM: Pubkey = [
+    6, 221, 246, 225, 215, 101, 161, 147, 217, 203, 225, 70, 206, 235, 121, 172, 28, 180, 133, 237,
+    95, 91, 55, 145, 58, 140, 245, 133, 126, 255, 0, 169,
+];
+/// `SysvarS1otHashes111111111111111111111111111`.
+pub const SLOT_HASHES: Pubkey = [
+    6, 167, 213, 23, 25, 47, 10, 175, 198, 242, 101, 227, 251, 119, 204, 122, 218, 130, 197, 41,
+    208, 190, 59, 19, 110, 45, 0, 85, 32, 0, 0, 0,
+];
+
+fn r(pubkey: Pubkey) -> AccountMeta {
+    AccountMeta {
+        pubkey,
+        is_signer: false,
+        is_writable: false,
+    }
+}
+fn w(pubkey: Pubkey) -> AccountMeta {
+    AccountMeta {
+        pubkey,
+        is_signer: false,
+        is_writable: true,
+    }
+}
+fn rs(pubkey: Pubkey) -> AccountMeta {
+    AccountMeta {
+        pubkey,
+        is_signer: true,
+        is_writable: false,
+    }
+}
+fn ws(pubkey: Pubkey) -> AccountMeta {
+    AccountMeta {
+        pubkey,
+        is_signer: true,
+        is_writable: true,
+    }
+}
+
+/// The deployed program and the validator its config names (all zeros in
+/// local mode, where no instruction carries a rollup tail).
+#[derive(Clone, Copy)]
+pub struct Chit {
+    pub program: Pubkey,
+    pub validator: Pubkey,
+}
+
+impl Chit {
+    pub fn new(validator: Pubkey) -> Self {
+        Self {
+            program: chit::ID.to_bytes(),
+            validator,
+        }
+    }
+
+    fn rollup(&self) -> bool {
+        self.validator != [0; 32]
+    }
+    fn pda(&self, seeds: &[&[u8]]) -> Pubkey {
+        find_program_address(seeds, &self.program)
+    }
+    fn ix(&self, data: Vec<u8>, accounts: Vec<AccountMeta>) -> Instruction {
+        Instruction {
+            program_id: self.program,
+            accounts,
+            data,
+        }
+    }
+
+    pub fn config(&self) -> Pubkey {
+        self.pda(&[CONFIG_SEED])
+    }
+    pub fn reference(&self) -> Pubkey {
+        self.pda(&[REF_SEED])
+    }
+    pub fn record(&self, wallet: &Pubkey) -> Pubkey {
+        self.pda(&[RECORD_SEED, wallet])
+    }
+    #[cfg(test)]
+    pub fn circle(&self, organiser: &Pubkey, id: u64) -> Pubkey {
+        self.pda(&[CIRCLE_SEED, organiser, &id.to_le_bytes()])
+    }
+    pub fn book(&self, circle: &Pubkey) -> Pubkey {
+        self.pda(&[BOOK_SEED, circle])
+    }
+    pub fn live(&self, circle: &Pubkey) -> Pubkey {
+        self.pda(&[LIVE_SEED, circle])
+    }
+    pub fn receipt(&self, circle: &Pubkey, wallet: &Pubkey) -> Pubkey {
+        self.pda(&[RECEIPT_SEED, circle, wallet])
+    }
+    pub fn vault(&self, circle: &Pubkey, mint: &Pubkey) -> Pubkey {
+        self.pda(&[VAULT_SEED, circle, mint])
+    }
+    /// The wallet's canonical associated token account.
+    pub fn ata(&self, wallet: &Pubkey, mint: &Pubkey) -> Pubkey {
+        find_program_address(
+            &[wallet, &TOKEN_PROGRAM, mint],
+            &chit::custody::ASSOCIATED_TOKEN_PROGRAM_ID.to_bytes(),
+        )
+    }
+    pub fn crank(&self, circle: &Pubkey) -> Pubkey {
+        crank::find_ephemeral_crank_pda(circle, &chit::round::CRANK_SEED)
+            .0
+            .to_bytes()
+    }
+    pub fn permission(&self, account: &Pubkey) -> Pubkey {
+        find_program_address(&[b"permission:", account], &acl::PERMISSION_PROGRAM_ID.to_bytes())
+    }
+
+    fn commit_tail(&self) -> Vec<AccountMeta> {
+        if !self.rollup() {
+            return vec![];
+        }
+        vec![
+            w(MAGIC_CONTEXT_ID.to_bytes()),
+            w(fee_vault_address(&self.validator).to_bytes()),
+            r(MAGIC_PROGRAM_ID.to_bytes()),
+        ]
+    }
+
+    fn delegation_tail(&self, account: &Pubkey) -> Vec<AccountMeta> {
+        let dlp = DELEGATION_PROGRAM_ID.to_bytes();
+        vec![
+            w(self.pda(&[b"buffer", account])),
+            w(find_program_address(&[b"delegation", account], &dlp)),
+            w(find_program_address(&[b"delegation-metadata", account], &dlp)),
+            r(dlp),
+            r(self.program),
+        ]
+    }
+
+    // ---- mainnet ----
+
+    /// 7. In rollup mode the seed only salts the VRF request.
+    pub fn start(&self, payer: &Pubkey, circle: &Pubkey, seed: &[u8; 32]) -> Instruction {
+        let mut data = vec![opcode::START];
+        data.extend_from_slice(seed);
+        let mut accounts = vec![ws(*payer), r(self.config()), w(*circle)];
+        if self.rollup() {
+            accounts.extend([
+                r(chit::PROGRAM_IDENTITY.0),
+                w(vrf::DEFAULT_QUEUE.to_bytes()),
+                r(SYSTEM),
+                r(SLOT_HASHES),
+                r(vrf::VRF_PROGRAM_ID.to_bytes()),
+            ]);
+        }
+        self.ix(data, accounts)
+    }
+
+    /// 9. Send it with a 400,000 unit compute limit.
+    pub fn activate(&self, payer: &Pubkey, circle: &Pubkey) -> Instruction {
+        let book = self.book(circle);
+        let mut accounts = vec![ws(*payer), r(self.config()), w(*circle), w(book), r(SYSTEM)];
+        if self.rollup() {
+            accounts.extend(self.delegation_tail(circle));
+            accounts.extend(self.delegation_tail(&book));
+        }
+        self.ix(vec![opcode::ACTIVATE], accounts)
+    }
+
+    /// 4.
+    pub fn join(&self, wallet: &Pubkey, circle: &Pubkey, mint: &Pubkey) -> Instruction {
+        self.ix(
+            vec![opcode::JOIN],
+            vec![
+                ws(*wallet),
+                r(self.config()),
+                w(*circle),
+                w(self.receipt(circle, wallet)),
+                r(self.record(wallet)),
+                w(self.ata(wallet, mint)),
+                w(self.vault(circle, mint)),
+                r(TOKEN_PROGRAM),
+                r(SYSTEM),
+            ],
+        )
+    }
+
+    /// 10.
+    pub fn deposit(
+        &self,
+        wallet: &Pubkey,
+        circle: &Pubkey,
+        mint: &Pubkey,
+        k: u8,
+        amount: u64,
+    ) -> Instruction {
+        let mut data = vec![opcode::DEPOSIT, k];
+        data.extend_from_slice(&amount.to_le_bytes());
+        self.ix(
+            data,
+            vec![
+                rs(*wallet),
+                r(self.config()),
+                r(*circle),
+                w(self.receipt(circle, wallet)),
+                w(self.ata(wallet, mint)),
+                w(self.vault(circle, mint)),
+                r(TOKEN_PROGRAM),
+            ],
+        )
+    }
+
+    /// 23. Anyone; safe to send again.
+    pub fn pay(&self, circle: &Pubkey, wallet: &Pubkey, mint: &Pubkey, k: u8) -> Instruction {
+        self.ix(
+            vec![opcode::PAY, k],
+            vec![
+                r(self.config()),
+                r(*circle),
+                w(self.receipt(circle, wallet)),
+                w(self.vault(circle, mint)),
+                w(self.ata(wallet, mint)),
+                r(TOKEN_PROGRAM),
+            ],
+        )
+    }
+
+    /// 24.
+    pub fn record_seat(&self, circle: &Pubkey, seat: u8, member: &Pubkey) -> Instruction {
+        self.ix(
+            vec![opcode::RECORD, seat],
+            vec![w(*circle), w(self.record(member))],
+        )
+    }
+
+    // ---- rollup ----
+
+    /// 14.
+    pub fn post_ref(
+        &self,
+        reporter: &Pubkey,
+        slot: u8,
+        value: i64,
+        confidence: u64,
+        publish_time: i64,
+        flags: u8,
+    ) -> Instruction {
+        let mut data = vec![opcode::POST_REF, slot];
+        data.extend_from_slice(&value.to_le_bytes());
+        data.extend_from_slice(&confidence.to_le_bytes());
+        data.extend_from_slice(&publish_time.to_le_bytes());
+        data.push(flags);
+        self.ix(
+            data,
+            vec![rs(*reporter), r(self.config()), w(self.reference())],
+        )
+    }
+
+    /// 15.
+    pub fn seal(&self, payer: &Pubkey, circle: &Pubkey) -> Instruction {
+        let book = self.book(circle);
+        self.ix(
+            vec![opcode::SEAL],
+            vec![
+                ws(*payer),
+                r(self.config()),
+                w(*circle),
+                r(book),
+                w(self.live(circle)),
+                r(SYSTEM),
+                w(EPHEMERAL_VAULT_ID.to_bytes()),
+                r(MAGIC_PROGRAM_ID.to_bytes()),
+                w(self.permission(&book)),
+                r(acl::PERMISSION_PROGRAM_ID.to_bytes()),
+            ],
+        )
+    }
+
+    /// 16.
+    pub fn credit(&self, circle: &Pubkey, wallet: &Pubkey) -> Instruction {
+        self.ix(
+            vec![opcode::CREDIT],
+            vec![w(*circle), r(self.receipt(circle, wallet))],
+        )
+    }
+
+    /// `session` is the session account when `signer` is a session key.
+    fn bid_accounts(
+        &self,
+        signer: &Pubkey,
+        session: Option<Pubkey>,
+        circle: &Pubkey,
+    ) -> Vec<AccountMeta> {
+        vec![
+            rs(*signer),
+            r(*circle),
+            w(self.book(circle)),
+            r(session.unwrap_or(SYSTEM)),
+        ]
+    }
+
+    /// 18, commit and reveal circles.
+    pub fn place_bid(
+        &self,
+        signer: &Pubkey,
+        session: Option<Pubkey>,
+        circle: &Pubkey,
+        seat: u8,
+        commit: &[u8; 32],
+    ) -> Instruction {
+        let mut data = vec![opcode::PLACE_BID, seat];
+        data.extend_from_slice(commit);
+        let mut accounts = self.bid_accounts(signer, session, circle);
+        accounts.push(r(self.config()));
+        self.ix(data, accounts)
+    }
+
+    /// 18, Tee circles.
+    pub fn place_bid_plain(
+        &self,
+        signer: &Pubkey,
+        session: Option<Pubkey>,
+        circle: &Pubkey,
+        seat: u8,
+        discount_bps: u16,
+    ) -> Instruction {
+        let mut data = vec![opcode::PLACE_BID, seat];
+        data.extend_from_slice(&discount_bps.to_le_bytes());
+        let mut accounts = self.bid_accounts(signer, session, circle);
+        accounts.push(r(self.config()));
+        if self.rollup() {
+            accounts.push(r(self.permission(&self.book(circle))));
+        }
+        self.ix(data, accounts)
+    }
+
+    /// 19.
+    pub fn reveal_bid(
+        &self,
+        signer: &Pubkey,
+        session: Option<Pubkey>,
+        circle: &Pubkey,
+        seat: u8,
+        discount_bps: u16,
+        salt: &[u8; 32],
+    ) -> Instruction {
+        let mut data = vec![opcode::REVEAL_BID, seat];
+        data.extend_from_slice(&discount_bps.to_le_bytes());
+        data.extend_from_slice(salt);
+        self.ix(data, self.bid_accounts(signer, session, circle))
+    }
+
+    /// 20. No signer.
+    pub fn tick(&self, circle: &Pubkey) -> Instruction {
+        let mut accounts = vec![
+            w(*circle),
+            w(self.book(circle)),
+            r(self.config()),
+            r(self.reference()),
+            w(self.live(circle)),
+        ];
+        accounts.extend(self.commit_tail());
+        self.ix(vec![opcode::TICK], accounts)
+    }
+
+    /// 22.
+    pub fn finish(&self, circle: &Pubkey) -> Instruction {
+        let mut accounts = vec![w(*circle), w(self.book(circle)), r(self.config())];
+        accounts.extend(self.commit_tail());
+        self.ix(vec![opcode::FINISH], accounts)
+    }
+
+    /// 27. Rollup mode only.
+    pub fn schedule(&self, circle: &Pubkey) -> Instruction {
+        self.ix(
+            vec![opcode::SCHEDULE],
+            vec![
+                w(*circle),
+                r(self.book(circle)),
+                r(self.config()),
+                r(self.reference()),
+                r(self.live(circle)),
+                w(self.crank(circle)),
+                w(EPHEMERAL_VAULT_ID.to_bytes()),
+                r(MAGIC_PROGRAM_ID.to_bytes()),
+                r(crank::HYDRA_EPHEMERAL_PROGRAM_ID.to_bytes()),
+            ],
+        )
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use feed_kit::solana::{b58, pubkey};
+    use serde_json::Value;
+
+    /// The fixture the program's LiteSVM run wrote.
+    pub fn fixture() -> Value {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../clients/chit/fixtures/chit.json"
+        );
+        serde_json::from_str(&std::fs::read_to_string(path).expect("the client fixture")).unwrap()
+    }
+
+    pub fn key(value: &Value) -> Pubkey {
+        pubkey(value.as_str().expect("an address")).unwrap()
+    }
+
+    pub fn unhex(text: &str) -> Vec<u8> {
+        (0..text.len() / 2)
+            .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
+    }
+
+    fn array(value: &Value) -> [u8; 32] {
+        unhex(value.as_str().unwrap()).try_into().unwrap()
+    }
+
+    fn number(value: &Value) -> u64 {
+        match value {
+            Value::String(text) => text.parse().unwrap(),
+            other => other.as_u64().unwrap(),
+        }
+    }
+
+    #[track_caller]
+    fn same(fixture: &Value, name: &str, built: Instruction) {
+        let recorded = fixture["instructions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|ix| ix["name"] == name)
+            .unwrap_or_else(|| panic!("no {name} in the fixture"));
+        assert_eq!(
+            b58(&built.program_id),
+            fixture["programId"].as_str().unwrap()
+        );
+        assert_eq!(
+            built.data,
+            unhex(recorded["data"].as_str().unwrap()),
+            "{name}: data"
+        );
+        let accounts: Vec<(String, bool, bool)> = built
+            .accounts
+            .iter()
+            .map(|m| (b58(&m.pubkey), m.is_signer, m.is_writable))
+            .collect();
+        let expected: Vec<(String, bool, bool)> = recorded["accounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| {
+                (
+                    a[0].as_str().unwrap().to_string(),
+                    a[1].as_bool().unwrap(),
+                    a[2].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(accounts, expected, "{name}: accounts");
+    }
+
+    #[test]
+    fn the_constants_are_the_addresses_they_name() {
+        assert_eq!(
+            b58(&TOKEN_PROGRAM),
+            "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        );
+        assert_eq!(
+            b58(&SLOT_HASHES),
+            "SysvarS1otHashes111111111111111111111111111"
+        );
+    }
+
+    #[test]
+    fn addresses_match_the_program() {
+        let f = fixture();
+        let (i, p) = (&f["inputs"], &f["pdas"]);
+        let chit = Chit::new(key(&i["validator"]));
+        let (organiser, circle) = (key(&i["organiser"]), key(&p["circle"]));
+        let usdc = key(&i["usdcMint"]);
+        assert_eq!(chit.config(), key(&p["config"]));
+        assert_eq!(chit.reference(), key(&p["ref"]));
+        assert_eq!(chit.record(&organiser), key(&p["record"]));
+        assert_eq!(chit.circle(&organiser, 1), circle);
+        assert_eq!(chit.book(&circle), key(&p["book"]));
+        assert_eq!(chit.live(&circle), key(&p["live"]));
+        assert_eq!(chit.receipt(&circle, &organiser), key(&p["receipt"]));
+        assert_eq!(chit.vault(&circle, &usdc), key(&p["vault"]));
+        assert_eq!(chit.crank(&circle), key(&p["crank"]));
+        assert_eq!(chit.permission(&chit.book(&circle)), key(&p["permission"]));
+    }
+
+    #[test]
+    fn every_builder_matches_what_the_program_accepted() {
+        let f = fixture();
+        let i = &f["inputs"];
+        let chit = Chit::new(key(&i["validator"]));
+        let local = Chit::new([0; 32]);
+        let circle = key(&f["pdas"]["circle"]);
+        let (organiser, member1) = (key(&i["organiser"]), key(&i["member1"]));
+        let (admin, reporter, usdc) = (key(&i["admin"]), key(&i["reporter"]), key(&i["usdcMint"]));
+        let (session_key, session) = (key(&i["sessionKey"]), Some(key(&f["pdas"]["session"])));
+        let seed = array(&i["startSeed"]);
+        let l = &i["local"];
+        let local_circle = key(&l["circle"]);
+
+        same(&f, "start", chit.start(&admin, &circle, &seed));
+        same(&f, "startLocal", local.start(&admin, &local_circle, &seed));
+        same(&f, "activate", chit.activate(&admin, &circle));
+        same(&f, "activateLocal", local.activate(&admin, &local_circle));
+        same(&f, "join", chit.join(&organiser, &circle, &usdc));
+        let d = &i["deposit"];
+        same(
+            &f,
+            "deposit",
+            chit.deposit(&organiser, &circle, &usdc, number(&d["k"]) as u8, number(&d["amount"])),
+        );
+        same(&f, "pay", chit.pay(&circle, &organiser, &usdc, 0));
+        same(&f, "record", chit.record_seat(&circle, 0, &organiser));
+        let post = &i["postRef"];
+        same(
+            &f,
+            "postRef",
+            chit.post_ref(
+                &reporter,
+                number(&post["slot"]) as u8,
+                number(&post["value"]) as i64,
+                number(&post["confidence"]),
+                number(&post["publishTime"]) as i64,
+                number(&post["flags"]) as u8,
+            ),
+        );
+        same(&f, "seal", chit.seal(&admin, &circle));
+        same(&f, "credit", chit.credit(&circle, &member1));
+        let bid = &i["bid"];
+        let (seat, bps) = (number(&bid["seat"]) as u8, number(&bid["discountBps"]) as u16);
+        let (salt, commit) = (array(&bid["salt"]), array(&bid["commit"]));
+        assert_eq!(chit::sealed::commitment(bps, &salt, seat), commit);
+        same(
+            &f,
+            "placeBid",
+            chit.place_bid(&session_key, session, &circle, seat, &commit),
+        );
+        same(
+            &f,
+            "revealBid",
+            chit.reveal_bid(&session_key, session, &circle, seat, bps, &salt),
+        );
+        let tee = &i["tee"];
+        same(
+            &f,
+            "placeBidPlain",
+            chit.place_bid_plain(
+                &key(&tee["member"]),
+                None,
+                &key(&tee["circle"]),
+                number(&tee["seat"]) as u8,
+                number(&tee["discountBps"]) as u16,
+            ),
+        );
+        same(&f, "tick", chit.tick(&circle));
+        same(&f, "tickLocal", local.tick(&local_circle));
+        same(&f, "finish", chit.finish(&circle));
+        same(&f, "finishLocal", local.finish(&local_circle));
+        same(&f, "schedule", chit.schedule(&circle));
+    }
+}

@@ -4,8 +4,27 @@ version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
 publish = false
-description = "Chit's off-chain service: reference reporter, round scheduler, practice bots and push messages"
+description = "Chit's off-chain service: reference reporter, round scheduler, practice bots and push events"
 
+# Same versions as feed-kit (the Equinox market maker's set), so the shared
+# target directory is reused.
 [dependencies]
 feed-kit = { path = "../../../rollup-kit/crates/feed-kit" }
+rollup-kit = { path = "../../../rollup-kit/crates/rollup-kit" }
+# The on-chain program as a library: its layouts, opcodes and the functions
+# that decide what a receipt is owed and when a round opens.
 chit = { path = "../../programs/chit" }
+anyhow = "1"
+base64 = "0.22"
+bs58 = "0.5"
+ed25519-dalek = "2"
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "http2"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "signal", "net"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+axum = "0.8"

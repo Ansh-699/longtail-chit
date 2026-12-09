@@ -538,7 +538,7 @@ pub fn leave(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
 
 /// The circle may start: full, or past its fill deadline with at least
 /// three seats.
-fn ready(circle: &Circle, now: i64) -> Result<(), Error> {
+pub fn ready(circle: &Circle, now: i64) -> Result<(), Error> {
     if circle.status != STATUS_FORMING {
         return Err(Error::CircleNotForming);
     }
