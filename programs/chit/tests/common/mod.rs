@@ -214,8 +214,8 @@ impl World {
 
     // ---- setup ----
 
-    pub fn init(&mut self, validator: [u8; 32]) -> Sent {
-        self.validator = validator;
+    /// `init_config` for `validator`, sent by the admin.
+    pub fn init_ix(&self, validator: [u8; 32]) -> Instruction {
         let mut data = vec![INIT_CONFIG];
         data.extend_from_slice(&validator);
         data.extend_from_slice(self.reporter.pubkey().as_ref());
@@ -225,10 +225,15 @@ impl World {
         }
         data.extend_from_slice(&[0; 32]);
         let mut accounts = vec![ws(self.admin()), w(config()), w(sponsor()), r(SYSTEM)];
-        if self.rollup() {
+        if validator != LOCAL {
             accounts.extend(self.env.delegation_tail(&sponsor()));
         }
-        self.env.send_payer(self.env.ix(data, accounts))
+        self.env.ix(data, accounts)
+    }
+
+    pub fn init(&mut self, validator: [u8; 32]) -> Sent {
+        self.validator = validator;
+        self.env.send_payer(self.init_ix(validator))
     }
 
     /// `set_config` as `signer`, keeping the roles and mints and setting

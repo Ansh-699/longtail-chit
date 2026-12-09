@@ -72,15 +72,17 @@ pub fn permission_address(account: &Address) -> Address {
     acl::permission_pda_from_permissioned_account(account)
 }
 
-/// True when `permission` is a private permission of `book`, as the
-/// official SDK lays one out: `discriminator u8, bump u8, account [32],
-/// private u8, members`.
+/// True when `permission` is the private permission of `book`: the
+/// permission program's account at the book's permission address, laid out
+/// as the official SDK has it (`discriminator u8, bump u8, account [32],
+/// private u8, members`).
 fn is_sealed(permission: &AccountView, book: &Address) -> bool {
     let data = bytes(permission);
     permission.owned_by(&acl::PERMISSION_PROGRAM_ID)
         && data.len() >= 35
         && data[2..34] == *book.as_ref()
         && data[34] == 1
+        && *permission.address() == permission_address(book)
 }
 
 /// 15 `seal` (rollup; anyone): `[payer (s,w), config, circle (w), book,

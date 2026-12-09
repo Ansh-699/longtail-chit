@@ -1,0 +1,994 @@
+#![cfg(feature = "runtime-tests")]
+//! Rollup mode in LiteSVM: every path that only runs when the config names
+//! a validator. The sponsor, the circle and the book are delegated; `Ref`
+//! and `Live` are ephemeral accounts; a settlement commits the circle; a
+//! withdrawal commits it with an action that pays on mainnet; the finish
+//! commits and undelegates; the VRF request, the private permission and
+//! the crank are asked for.
+//!
+//! LiteSVM has no rollup and none of MagicBlock's programs, so:
+//!
+//! * Delegation runs against the REAL delegation program when its binary
+//!   is found (`DLP_SO`, or `target/deploy/dlp.so` here or in rollup-kit);
+//!   those tests print a notice and pass when it is not. The same checks
+//!   always run against rollup-kit's mock delegation program.
+//! * Commits and ephemeral accounts go to rollup-kit's mock Magic program,
+//!   which records what it was sent. Each call is compared with the
+//!   official crate's own serialisation.
+//! * The VRF, permission and Hydra programs are recorders: they accept any
+//!   call and log it. The test delivers the draw itself, as a transaction
+//!   whose signatures LiteSVM is told not to check, because only the VRF
+//!   program can sign for its callback identity.
+//! * One ledger plays both layers: `enter_rollup` shows delegated accounts
+//!   the way the rollup does, `leave_rollup` the way mainnet does.
+//!
+//! None of this shows what a real rollup does with what it is sent.
+
+mod common;
+use chit::config::SPONSOR_LAMPORTS;
+use common::*;
+use rollup_kit::magicblock::{
+    encode_commit, fee_vault_address, ACTION_COMPUTE_UNITS, ACTION_ESCROW_INDEX,
+};
+use rollup_kit_test::magic::args::{
+    ActionArgs, BaseActionArgs, CommitAndUndelegateArgs, CommitTypeArgs, MagicIntentBundleArgs,
+    ShortAccountMeta, UndelegateTypeArgs,
+};
+use solana_message::Message;
+use solana_transaction::Transaction;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Dlp {
+    Real,
+    Mock,
+}
+
+/// The program with a delegation program, the mock Magic program and the
+/// recorders, initialised for `VALIDATOR`. `None` when the real delegation
+/// binary is asked for and missing.
+fn bare(dlp: Dlp) -> Option<World> {
+    let mut world = World::new();
+    match dlp {
+        Dlp::Real => {
+            if !world.env.load_delegation_program() {
+                eprintln!(
+                    "skipped: no delegation program binary (set DLP_SO, see rollup-kit README)"
+                );
+                return None;
+            }
+        }
+        Dlp::Mock => world.env.load_mock_delegation_program(),
+    }
+    world.env.load_mock_magic_program();
+    for program in [acl::PERMISSION_PROGRAM_ID, HYDRA, vrf::VRF_PROGRAM_ID] {
+        world.env.load_recorder(program);
+    }
+    world.init(VALIDATOR).expect("init_config in rollup mode");
+    Some(world)
+}
+
+/// [`bare`], with the reference created in the rollup and every price posted.
+fn world(dlp: Dlp) -> Option<World> {
+    let mut world = bare(dlp)?;
+    world.env.enter_rollup(&[sponsor()]);
+    world.init_ref().expect("init_ref in rollup mode");
+    world.refresh();
+    Some(world)
+}
+
+/// The VRF program's callback: `on_draw` signed by its identity for this
+/// program. Nobody holds a key for that address, so the transaction goes in
+/// with signature checks off; the program still sees who the message says
+/// signed.
+fn deliver_draw(world: &mut World, c: &Address, randomness: [u8; 32]) -> Sent {
+    let mut data = vec![ON_DRAW];
+    data.extend_from_slice(&randomness);
+    let ix = world.env.ix(data, vec![rs(VRF_CALLBACK_SIGNER), w(*c)]);
+    let message = Message::new(&[ix], Some(&world.admin()));
+    world.env.svm = world.env.svm.clone().with_sigverify(false);
+    world.env.svm.expire_blockhash();
+    let mut tx = Transaction::new_unsigned(message);
+    tx.message.recent_blockhash = world.env.svm.latest_blockhash();
+    let sent = world
+        .env
+        .svm
+        .send_transaction(tx)
+        .map_err(|f| format!("{:?} | {}", f.err, f.meta.pretty_logs()));
+    world.env.svm = world.env.svm.clone().with_sigverify(true);
+    sent
+}
+
+/// A full circle, drawn through the callback, in seat order, delegated and
+/// shown as the rollup sees it; not sealed.
+fn delegated(world: &mut World, t: &Terms, funds: u64) -> (Address, Vec<Keypair>) {
+    let (c, members) = world.forming(t, USDC, funds);
+    world.start(&c, [1; 32]).expect("start");
+    deliver_draw(world, &c, [2; 32]).expect("on_draw");
+    world.in_seat_order(&c);
+    world.activate(&c).expect("activate");
+    world.env.enter_rollup(&[c, book(&c)]);
+    (c, members)
+}
+
+/// A commit and reveal circle of four running in the rollup against the
+/// mock delegation program: sealed, every member with 500 credited.
+fn running() -> (World, Address, Vec<Keypair>) {
+    let mut world = world(Dlp::Mock).expect("the mocks are always there");
+    let t = terms(1, world.now());
+    let (c, members) = delegated(&mut world, &t, 1_000 * ONE);
+    world.seal(&c).expect("seal");
+    world.fund(&c, &members, 500 * ONE);
+    (world, c, members)
+}
+
+fn keys(members: &[Keypair]) -> Vec<Address> {
+    members.iter().map(|m| m.pubkey()).collect()
+}
+
+fn seen(call: &MagicCall) -> Vec<(Address, bool, bool)> {
+    call.accounts
+        .iter()
+        .map(|a| (a.address, a.is_signer, a.is_writable))
+        .collect()
+}
+
+fn pk(address: &Address) -> magic::Pubkey {
+    magic::Pubkey::new_from_array(address.to_bytes())
+}
+
+fn schedule_bytes(bundle: MagicIntentBundleArgs) -> Vec<u8> {
+    bincode::serialize(&MagicBlockInstruction::ScheduleIntentBundle(bundle)).unwrap()
+}
+
+/// What the Magic program must see as accounts 0..3 of every commit: the
+/// circle pays its own commit fees and signs for them.
+#[track_caller]
+fn assert_commit_accounts(call: &MagicCall, c: &Address) {
+    let [payer, context, vault, ..] = &call.accounts[..] else {
+        panic!("a commit has at least three accounts");
+    };
+    assert_eq!(
+        (
+            payer.address,
+            payer.is_signer,
+            payer.is_writable,
+            payer.owner
+        ),
+        (*c, true, true, ID),
+        "the circle signs and pays, as the rollup shows it"
+    );
+    assert_eq!(
+        (context.address, context.is_writable),
+        (MAGIC_CONTEXT, true)
+    );
+    assert_eq!(
+        (vault.address, vault.is_writable),
+        (fee_vault_address(&VALIDATOR), true)
+    );
+}
+
+fn rent(world: &World, len: usize) -> u64 {
+    world.env.svm.minimum_balance_for_rent_exemption(len)
+}
+
+// ---- setup ----
+
+fn the_sponsor_is_delegated(dlp: Dlp) {
+    let Some(world) = bare(dlp) else { return };
+    assert!(world.env.is_delegated(&sponsor()));
+    assert_eq!(
+        world.env.owner(&config()),
+        Some(ID),
+        "the config stays on mainnet"
+    );
+    let state = world.env.get::<Config>(&config());
+    assert!(state.rollup());
+    assert_eq!(state.validator, VALIDATOR);
+    // Delegation keeps the account's bytes and what it carries into the
+    // rollup: the rent of `Ref`, twice.
+    let state = world.env.get::<Sponsor>(&sponsor());
+    assert_eq!((state.disc, state.version), (*b"CHITSPON", 1));
+    assert_eq!(
+        world.env.lamports(&sponsor()),
+        rent(&world, size_of::<Sponsor>()) + SPONSOR_LAMPORTS
+    );
+    assert_eq!(SPONSOR_LAMPORTS, 2 * (1_040 + 60) * 32);
+}
+
+#[test]
+fn init_config_delegates_the_sponsor_to_the_real_delegation_program() {
+    the_sponsor_is_delegated(Dlp::Real);
+}
+
+#[test]
+fn init_config_delegates_the_sponsor_to_the_mock_delegation_program() {
+    the_sponsor_is_delegated(Dlp::Mock);
+}
+
+#[test]
+fn init_config_refuses_a_wrong_delegation_tail() {
+    let mut world = World::new();
+    world.env.load_mock_delegation_program();
+    let good = world.init_ix(VALIDATOR);
+    let send = |world: &mut World, accounts: Vec<AccountMeta>| {
+        world.env.send_payer(Instruction {
+            accounts,
+            ..good.clone()
+        })
+    };
+    // No tail, or a short one.
+    assert_err(
+        send(&mut world, good.accounts[..4].to_vec()),
+        ProgramError::NotEnoughAccountKeys,
+    );
+    assert_err(
+        send(&mut world, good.accounts[..8].to_vec()),
+        ProgramError::NotEnoughAccountKeys,
+    );
+    // Some other account as the buffer, the delegation program or this one.
+    for (index, wrong) in [(4, w(config())), (7, r(SYSTEM)), (8, r(SYSTEM))] {
+        let mut bad = good.accounts.clone();
+        bad[index] = wrong;
+        assert_err(send(&mut world, bad), KitError::MagicBlockInvalidAccount);
+    }
+    assert!(!world.env.exists(&config()) && !world.env.exists(&sponsor()));
+    world.init(VALIDATOR).expect("init_config with the right tail");
+    assert!(world.env.is_delegated(&sponsor()));
+}
+
+#[test]
+fn the_reference_is_an_ephemeral_account_paid_by_the_sponsor() {
+    let mut world = bare(Dlp::Mock).unwrap();
+    world.env.enter_rollup(&[sponsor()]);
+    let stranger = world.env.funded(Keypair::new());
+    assert_err(world.init_ref_as(&stranger), Error::Unauthorized);
+
+    // Some other account as the vault or the Magic program.
+    let reporter = world.reporter.insecure_clone();
+    let good = vec![
+        ws(reporter.pubkey()),
+        r(config()),
+        w(sponsor()),
+        w(reference()),
+        r(SYSTEM),
+        w(MAGIC_VAULT),
+        r(MAGIC_PROGRAM),
+    ];
+    for (index, wrong) in [(5, w(live(&SYSTEM))), (6, r(SYSTEM))] {
+        let mut bad = good.clone();
+        bad[index] = wrong;
+        assert_err(
+            world
+                .env
+                .send(world.env.ix(vec![INIT_REF], bad), &[&reporter]),
+            KitError::MagicBlockInvalidAccount,
+        );
+    }
+    // The sponsor of another program's making.
+    let mut bad = good.clone();
+    bad[2] = w(config());
+    assert_err(
+        world
+            .env
+            .send(world.env.ix(vec![INIT_REF], bad), &[&reporter]),
+        KitError::InvalidAccount,
+    );
+
+    let meta = world.init_ref().expect("init_ref in rollup mode");
+    let calls = magic_calls(&meta);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        calls[0].instruction(),
+        MagicBlockInstruction::CreateEphemeralAccount {
+            data_len: size_of::<Ref>() as u32
+        }
+    );
+    assert_eq!(
+        seen(&calls[0]),
+        [
+            (sponsor(), true, true),
+            (reference(), true, true),
+            (MAGIC_VAULT, false, true)
+        ]
+    );
+    assert_eq!(world.env.owner(&reference()), Some(ID));
+    assert_eq!(world.env.data(&reference()).len(), size_of::<Ref>());
+    assert_err(world.init_ref(), ProgramError::AccountAlreadyInitialized);
+
+    // Posting works as in local mode, and schedules nothing: a reference
+    // value is never committed.
+    let meta = world.post(UNIT_INR as u8, INR_PX, 0).unwrap();
+    assert!(magic_calls(&meta).is_empty());
+    let state = world.env.get::<Ref>(&reference());
+    assert_eq!(state.slots[UNIT_INR as usize].px.value, INR_PX);
+}
+
+// ---- the draw ----
+
+#[test]
+fn start_asks_for_randomness_and_the_callback_draws() {
+    let mut world = world(Dlp::Mock).unwrap();
+    let t = terms(1, world.now());
+    let (c, _members) = world.forming(&t, USDC, 200 * ONE);
+    assert_eq!(
+        world.env.lamports(&c),
+        rent(&world, size_of::<Circle>()) + CIRCLE_PREFUND,
+        "the organiser prefunded the circle's fees in the rollup"
+    );
+
+    let identity = Address::new_from_array(PROGRAM_IDENTITY.0);
+    assert_eq!(identity, pda(&[b"identity"]), "the compile-time PDA");
+    // Some other account as the identity or the VRF program.
+    for (index, wrong) in [(3, r(config())), (7, r(SYSTEM))] {
+        let mut bad = world.start_ix(&c, [5; 32]);
+        bad.accounts[index] = wrong;
+        assert_err(world.env.send_payer(bad), KitError::InvalidAccount);
+    }
+    let mut short = world.start_ix(&c, [5; 32]);
+    short.accounts.truncate(7);
+    assert_err(
+        world.env.send_payer(short),
+        ProgramError::NotEnoughAccountKeys,
+    );
+
+    let meta = world.start(&c, [5; 32]).expect("start");
+    assert_eq!(
+        world.circle(&c).status,
+        STATUS_FORMING,
+        "nothing is drawn until the callback"
+    );
+    let calls = recorded_calls(&meta, &vrf::VRF_PROGRAM_ID);
+    assert_eq!(calls.len(), 1);
+    // The scoped request (10), then borsh: caller seed, callback program,
+    // callback discriminator, callback accounts (address, signer,
+    // writable), callback args.
+    let mut expected = vec![10u8, 0, 0, 0, 0, 0, 0, 0];
+    expected.extend_from_slice(&[5; 32]);
+    expected.extend_from_slice(ID.as_ref());
+    expected.extend_from_slice(&1u32.to_le_bytes());
+    expected.push(ON_DRAW);
+    expected.extend_from_slice(&1u32.to_le_bytes());
+    expected.extend_from_slice(c.as_ref());
+    expected.extend_from_slice(&[0, 1]);
+    expected.extend_from_slice(&0u32.to_le_bytes());
+    assert_eq!(calls[0].data, expected);
+    assert_eq!(
+        seen(&calls[0]),
+        [
+            (world.admin(), true, true),
+            (identity, true, false),
+            (vrf::DEFAULT_QUEUE, false, true),
+            (SYSTEM, false, false),
+            (slot_hashes(), false, false),
+        ]
+    );
+
+    // The callback: the order is the shuffle of the delivered randomness.
+    let mut expected = world.circle(&c);
+    draw(&mut expected, &[42; 32]);
+    deliver_draw(&mut world, &c, [42; 32]).expect("on_draw");
+    let circle = world.circle(&c);
+    assert_eq!((circle.status, circle.rounds), (STATUS_DRAWN, 4));
+    assert_eq!(circle.order, expected.order);
+    // A second delivery changes nothing.
+    assert_err(
+        deliver_draw(&mut world, &c, [43; 32]),
+        Error::CircleNotForming,
+    );
+    assert_eq!(world.circle(&c).order, expected.order);
+    assert_err(world.start(&c, [5; 32]), Error::CircleNotForming);
+
+    // A member who leaves between the request and the callback: the draw
+    // is refused and the circle goes on forming.
+    let t = terms(2, world.now());
+    let (c, members_2) = world.forming(&t, USDC, 200 * ONE);
+    world.start(&c, [6; 32]).unwrap();
+    world.leave(&members_2[3], &c).unwrap();
+    assert_err(deliver_draw(&mut world, &c, [44; 32]), Error::TooEarly);
+    assert_eq!(world.circle(&c).status, STATUS_FORMING);
+}
+
+// ---- activation ----
+
+fn activation_delegates(dlp: Dlp) {
+    let Some(mut world) = world(dlp) else { return };
+    let t = terms(1, world.now());
+    let (c, members) = world.forming(&t, USDC, 1_000 * ONE);
+    let m = keys(&members);
+    world.start(&c, [1; 32]).unwrap();
+    deliver_draw(&mut world, &c, [2; 32]).unwrap();
+    let drawn = world.circle(&c);
+
+    // Both tails are needed, each for its own account.
+    let head = vec![
+        ws(world.admin()),
+        r(config()),
+        w(c),
+        w(book(&c)),
+        r(SYSTEM),
+    ];
+    let circle_tail = world.env.delegation_tail(&c);
+    let book_tail = world.env.delegation_tail(&book(&c));
+    let send = |world: &mut World, tails: Vec<AccountMeta>| {
+        let accounts = head.iter().cloned().chain(tails).collect();
+        let payer = world.env.payer.insecure_clone();
+        world.env.send_all(
+            &[
+                compute_limit(400_000),
+                world.env.ix(vec![ACTIVATE], accounts),
+            ],
+            &[&payer],
+        )
+    };
+    assert_err(send(&mut world, vec![]), ProgramError::NotEnoughAccountKeys);
+    assert_err(
+        send(&mut world, circle_tail.clone()),
+        ProgramError::NotEnoughAccountKeys,
+    );
+    let swapped = book_tail.iter().chain(&circle_tail).cloned().collect();
+    assert_err(send(&mut world, swapped), KitError::MagicBlockInvalidAccount);
+    assert_eq!(world.circle(&c).status, STATUS_DRAWN, "nothing changed");
+
+    world.env.set_time(world.now() + 30);
+    world.activate(&c).expect("activate in rollup mode");
+    assert!(world.env.is_delegated(&c) && world.env.is_delegated(&book(&c)));
+    // The delegation program holds both with their bytes.
+    let circle = world.circle(&c);
+    assert_eq!(
+        (circle.status, circle.phase, circle.round, circle.start_at),
+        (STATUS_ACTIVE, PHASE_SETTLED, 1, world.now())
+    );
+    assert_eq!(circle.order, drawn.order);
+    for (seat, wallet) in circle.seat.iter().zip(&m) {
+        assert_eq!((seat.member, seat.stake), (wallet.to_bytes(), STAKE));
+    }
+    assert_eq!(world.book(&c).circle, c.to_bytes());
+    assert_eq!(
+        world.env.lamports(&c),
+        rent(&world, size_of::<Circle>()) + CIRCLE_PREFUND,
+        "the circle takes its fees into the rollup"
+    );
+
+    // Mainnet cannot write a delegated circle.
+    assert_err(world.credit(&c, &m[0]), KitError::InvalidAccount);
+    assert_err(world.tick(&c), KitError::InvalidAccount);
+    assert_err(world.activate(&c), KitError::InvalidAccount);
+    // It still takes deposits: only the receipt and the vault change.
+    world.deposit(&members[0], &c, 0, 100 * ONE).unwrap();
+    assert_eq!(world.receipt(&c, &m[0]).deposited[0], STAKE + 100 * ONE);
+    assert_eq!(world.vault_balance(&c, 0), 4 * STAKE + 100 * ONE);
+    // And pays what the committed circle says: nothing yet.
+    world.pay(&c, &m[0], 0).unwrap();
+    assert_eq!(world.receipt(&c, &m[0]).paid[0], 0);
+
+    // In the rollup the deposit is credited from the mainnet receipt.
+    world.env.enter_rollup(&[c, book(&c)]);
+    world.credit(&c, &m[0]).unwrap();
+    assert_eq!(world.seat(&c, &m[0]).bal[0], 100 * ONE);
+}
+
+#[test]
+fn activation_delegates_the_circle_and_the_book_to_the_real_delegation_program() {
+    activation_delegates(Dlp::Real);
+}
+
+#[test]
+fn activation_delegates_the_circle_and_the_book_to_the_mock_delegation_program() {
+    activation_delegates(Dlp::Mock);
+}
+
+// ---- sealing ----
+
+/// A permission account as the permission program lays one out: `kind u8,
+/// bump u8, account [32], private u8`, then the members.
+fn install_permission(world: &mut World, of: &Address, account: &Address, private: bool) {
+    let mut data = vec![0u8; acl::EphemeralPermission::size_of(0)];
+    data[2..34].copy_from_slice(account.as_ref());
+    data[34] = private as u8;
+    world
+        .env
+        .install(permission_address(of), data, acl::PERMISSION_PROGRAM_ID);
+}
+
+#[test]
+fn seal_creates_live_and_a_private_permission_with_no_members() {
+    let mut world = world(Dlp::Mock).unwrap();
+    let t = Terms {
+        sealing: SEALING_TEE,
+        ..terms(1, world.now())
+    };
+    let (c, members) = delegated(&mut world, &t, 1_000 * ONE);
+    let permission = permission_address(&book(&c));
+    assert_eq!(
+        permission,
+        Address::find_program_address(
+            &[b"permission:", book(&c).as_ref()],
+            &acl::PERMISSION_PROGRAM_ID
+        )
+        .0
+    );
+
+    // Some other account as the vault, the Magic program, the permission
+    // or the permission program.
+    world.env.stage_ephemeral(live(&c), size_of::<Live>());
+    let good = vec![
+        ws(world.admin()),
+        r(config()),
+        w(c),
+        r(book(&c)),
+        w(live(&c)),
+        r(SYSTEM),
+        w(MAGIC_VAULT),
+        r(MAGIC_PROGRAM),
+        w(permission),
+        r(acl::PERMISSION_PROGRAM_ID),
+    ];
+    for (index, wrong, error) in [
+        (6, w(live(&SYSTEM)), KitError::MagicBlockInvalidAccount),
+        (7, r(SYSTEM), KitError::MagicBlockInvalidAccount),
+        (8, w(permission_address(&c)), KitError::InvalidAccount),
+        (9, r(SYSTEM), KitError::MagicBlockInvalidAccount),
+    ] {
+        let mut bad = good.clone();
+        bad[index] = wrong;
+        assert_err(
+            world.env.send_payer(world.env.ix(vec![SEAL], bad)),
+            error,
+        );
+    }
+    assert_ne!(world.env.owner(&live(&c)), Some(ID), "nothing was created");
+
+    let meta = world.seal(&c).expect("seal in rollup mode");
+    // `Live` is an ephemeral account the circle pays for.
+    let calls = magic_calls(&meta);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        calls[0].instruction(),
+        MagicBlockInstruction::CreateEphemeralAccount {
+            data_len: size_of::<Live>() as u32
+        }
+    );
+    assert_eq!(
+        seen(&calls[0]),
+        [
+            (c, true, true),
+            (live(&c), true, true),
+            (MAGIC_VAULT, false, true)
+        ]
+    );
+    assert_eq!(world.env.owner(&live(&c)), Some(ID));
+    assert_eq!(world.live(&c).circle, c.to_bytes());
+    // The book's permission: CreateEphemeralPermission (6), private, and
+    // not one member. The circle pays, the book signs for itself.
+    let calls = recorded_calls(&meta, &acl::PERMISSION_PROGRAM_ID);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].data, [6, 0, 0, 0, 0, 0, 0, 0, 1]);
+    assert_eq!(
+        seen(&calls[0]),
+        [
+            (c, true, true),
+            (book(&c), true, false),
+            (permission, false, true),
+            (MAGIC_VAULT, false, true),
+            (MAGIC_PROGRAM, false, false),
+        ]
+    );
+
+    // The recorder created nothing, which is what a rollup restart leaves
+    // behind too: the round opens, but a plain bid is refused until the
+    // book is sealed, and `seal` asks for the permission again.
+    world.fund(&c, &members, 500 * ONE);
+    world.open(&c);
+    assert_err(world.plain_bid(&members[1], &c, 900), Error::NotSealed);
+    let meta = world.seal(&c).expect("seal again");
+    assert!(magic_calls(&meta).is_empty(), "Live is already there");
+    assert_eq!(
+        recorded_calls(&meta, &acl::PERMISSION_PROGRAM_ID).len(),
+        1
+    );
+
+    // A public permission, or the private permission of another account
+    // at the same address, does not seal the book.
+    install_permission(&mut world, &book(&c), &book(&c), false);
+    assert_err(world.plain_bid(&members[1], &c, 900), Error::NotSealed);
+    install_permission(&mut world, &book(&c), &c, true);
+    assert_err(world.plain_bid(&members[1], &c, 900), Error::NotSealed);
+    // Nor does an account at that address the permission program does not own.
+    install_permission(&mut world, &book(&c), &book(&c), true);
+    world.env.set_owner(permission, SYSTEM);
+    assert_err(world.plain_bid(&members[1], &c, 900), Error::NotSealed);
+    world.env.set_owner(permission, acl::PERMISSION_PROGRAM_ID);
+    // Nor the right bytes at some other address of the permission program.
+    let elsewhere = permission_address(&c);
+    world
+        .env
+        .install(elsewhere, world.env.data(&permission), acl::PERMISSION_PROGRAM_ID);
+    let mut data = vec![PLACE_BID, 1];
+    data.extend_from_slice(&900u16.to_le_bytes());
+    let accounts = vec![
+        rs(members[1].pubkey()),
+        r(c),
+        w(book(&c)),
+        r(SYSTEM),
+        r(config()),
+        r(elsewhere),
+    ];
+    assert_err(
+        world.env.send(world.env.ix(data, accounts), &[&members[1]]),
+        Error::NotSealed,
+    );
+
+    // Sealed: bids are written, and there is nothing left for `seal` to do.
+    world.plain_bid(&members[1], &c, 900).expect("a sealed bid");
+    assert_err(world.seal(&c), KitError::AlreadyInitialized);
+    let entry = world.book(&c).entries[1];
+    assert_eq!((entry.value, entry.commit), (900, [0; 32]));
+    // Without the permission account the bid is not even looked at.
+    let seat = world.seat_index(&c, &members[2].pubkey());
+    let mut data = vec![PLACE_BID, seat];
+    data.extend_from_slice(&700u16.to_le_bytes());
+    let accounts = vec![
+        rs(members[2].pubkey()),
+        r(c),
+        w(book(&c)),
+        r(SYSTEM),
+        r(config()),
+    ];
+    assert_err(
+        world.env.send(world.env.ix(data, accounts), &[&members[2]]),
+        ProgramError::NotEnoughAccountKeys,
+    );
+
+    // The settlement reads the sealed book and empties it.
+    world.settle(&c);
+    let circle = world.circle(&c);
+    assert_eq!((circle.last_winner, circle.last_discount_bps), (1, 900));
+    assert_eq!(world.book(&c).count, 0);
+}
+
+#[test]
+fn a_commit_and_reveal_circle_asks_for_no_permission() {
+    let mut world = world(Dlp::Mock).unwrap();
+    let t = terms(1, world.now());
+    let (c, _) = delegated(&mut world, &t, 1_000 * ONE);
+    let meta = world.seal(&c).expect("seal");
+    assert_eq!(magic_calls(&meta).len(), 1);
+    assert!(recorded_calls(&meta, &acl::PERMISSION_PROGRAM_ID).is_empty());
+    assert_err(world.seal(&c), KitError::AlreadyInitialized);
+}
+
+// ---- commits ----
+
+#[test]
+fn a_settlement_commits_the_circle_and_nothing_else_does() {
+    let (mut world, c, members) = running();
+    // Opening, paying and bidding schedule nothing.
+    world.at(opens_at(&world.circle(&c)));
+    let meta = world.tick(&c).expect("tick opens the round");
+    assert!(magic_calls(&meta).is_empty());
+    assert_eq!(world.circle(&c).phase, PHASE_OPEN);
+    let meta = world.commit_bid(&members[2], &c, 1_500).unwrap();
+    assert!(magic_calls(&meta).is_empty());
+    world.env.set_time(reveals_at(&world.circle(&c)));
+    world.reveal_bid(&members[2], &c, 1_500).unwrap();
+
+    // The settlement needs the commit tail, and the right one.
+    world.env.set_time(closes_at(&world.circle(&c)));
+    let good = world.tick_ix(&c);
+    let send = |world: &mut World, tail: Vec<AccountMeta>| {
+        let mut ix = good.clone();
+        ix.accounts.truncate(5);
+        ix.accounts.extend(tail);
+        world.env.send_payer(ix)
+    };
+    let tail = commit_tail(&VALIDATOR);
+    assert_err(send(&mut world, vec![]), ProgramError::NotEnoughAccountKeys);
+    let other_vault = commit_tail(&[8; 32])[1].clone();
+    for (index, wrong) in [
+        (0, w(MAGIC_VAULT)),
+        (0, r(MAGIC_CONTEXT)),
+        (1, other_vault),
+        (2, r(SYSTEM)),
+    ] {
+        let mut bad = tail.clone();
+        bad[index] = wrong;
+        assert_err(send(&mut world, bad), KitError::MagicBlockInvalidAccount);
+    }
+    assert_eq!(world.circle(&c).phase, PHASE_OPEN, "a refused tick settles nothing");
+
+    let meta = world.tick(&c).expect("tick settles the round");
+    let calls = magic_calls(&meta);
+    assert_eq!(calls.len(), 1);
+    assert_commit_accounts(&calls[0], &c);
+    // The circle commits itself: it is the fee payer, account 0.
+    assert_eq!(calls[0].accounts.len(), 3);
+    assert_eq!(calls[0].data, encode_commit(0));
+    assert_eq!(calls[0].committed(), [c]);
+    assert!(calls[0].undelegated().is_empty() && calls[0].actions().is_empty());
+    let circle = world.circle(&c);
+    assert_eq!(
+        (circle.round, circle.phase, circle.last_winner, circle.last_discount_bps),
+        (2, PHASE_SETTLED, 2, 1_500)
+    );
+    // The book is never part of a commit.
+    assert_eq!(world.book(&c).count, 0);
+
+    // A tick with nothing to do schedules nothing.
+    let meta = world.tick(&c).unwrap();
+    assert!(magic_calls(&meta).is_empty());
+}
+
+#[test]
+fn a_withdrawal_commits_with_an_action_that_pays_on_mainnet() {
+    let (mut world, c, members) = running();
+    let m = keys(&members);
+    let before = world.balance(&c, &m[0], 0);
+
+    let meta = world
+        .withdraw(&members[0], &c, 0, 120 * ONE)
+        .expect("request_withdrawal in rollup mode");
+    let calls = magic_calls(&meta);
+    assert_eq!(calls.len(), 1);
+    let call = &calls[0];
+    assert_commit_accounts(call, &c);
+    assert_eq!(call.accounts.len(), 4);
+    let member = &call.accounts[3];
+    assert_eq!(
+        (member.address, member.is_writable, member.owner),
+        (c, true, ID)
+    );
+    let meta_of = |address: Address, is_writable: bool| ShortAccountMeta {
+        pubkey: pk(&address),
+        is_writable,
+    };
+    let expected = schedule_bytes(MagicIntentBundleArgs {
+        commit: Some(CommitTypeArgs::WithBaseActions {
+            committed_accounts: vec![3],
+            base_actions: vec![BaseActionArgs {
+                args: ActionArgs {
+                    escrow_index: ACTION_ESCROW_INDEX,
+                    data: vec![PAY, 0],
+                },
+                compute_units: ACTION_COMPUTE_UNITS,
+                escrow_authority: 0,
+                destination_program: pk(&ID),
+                accounts: vec![
+                    meta_of(config(), false),
+                    meta_of(c, false),
+                    meta_of(receipt(&c, &m[0]), true),
+                    meta_of(vault(&c, &USDC), true),
+                    meta_of(world.env.ata(&m[0], &USDC), true),
+                    meta_of(TOKEN_PROGRAM, false),
+                ],
+            }],
+        }),
+        ..Default::default()
+    });
+    assert_eq!(call.data, expected, "the bytes the official crate writes");
+    assert_eq!(call.committed(), [c]);
+    // The scheduled action is the `pay` a client would build.
+    assert_eq!(call.actions(), [world.pay_ix(&c, &m[0], 0)]);
+
+    // The ledger moved; the tokens have not.
+    let seat = world.seat(&c, &m[0]);
+    assert_eq!((seat.bal[0], seat.withdrawn[0]), (380 * ONE, 120 * ONE));
+    assert_eq!(world.balance(&c, &m[0], 0), before);
+
+    // The commit lands on mainnet, then the action runs there, inside the
+    // compute budget an action gets.
+    world.env.leave_rollup(&[c]);
+    let ran = world.env.run_actions(call).expect("the scheduled pay");
+    assert!(
+        ran[0].compute_units_consumed < u64::from(ACTION_COMPUTE_UNITS),
+        "pay used {} units",
+        ran[0].compute_units_consumed
+    );
+    assert_eq!(world.balance(&c, &m[0], 0), before + 120 * ONE);
+    assert_eq!(world.receipt(&c, &m[0]).paid[0], 120 * ONE);
+    // The action is not atomic with the commit: sent again, by the
+    // validator or by anyone, it pays nothing more.
+    world.env.run_actions(call).unwrap();
+    world.pay(&c, &m[0], 0).unwrap();
+    assert_eq!(world.balance(&c, &m[0], 0), before + 120 * ONE);
+
+    // A dropped action: the commit landed and nobody paid. Anyone does.
+    world.env.enter_rollup(&[c]);
+    world.withdraw(&members[1], &c, 0, 30 * ONE).unwrap();
+    world.env.leave_rollup(&[c]);
+    let before = world.balance(&c, &m[1], 0);
+    let stranger = world.env.funded(Keypair::new());
+    let ix = world.pay_ix(&c, &m[1], 0);
+    world.env.send(ix, &[&stranger]).expect("pay by anyone");
+    assert_eq!(world.balance(&c, &m[1], 0), before + 30 * ONE);
+    world.env.enter_rollup(&[c]);
+    world.assert_solvent(&c, &m);
+
+    // Without the commit tail nothing is released.
+    let mut data = vec![REQUEST_WITHDRAWAL, 0];
+    data.extend_from_slice(&ONE.to_le_bytes());
+    let accounts = vec![
+        rs(m[1]),
+        w(c),
+        r(receipt(&c, &m[1])),
+        r(config()),
+        r(SYSTEM),
+        r(vault(&c, &USDC)),
+        r(world.env.ata(&m[1], &USDC)),
+    ];
+    assert_err(
+        world.env.send(world.env.ix(data, accounts), &[&members[1]]),
+        ProgramError::NotEnoughAccountKeys,
+    );
+    assert_eq!(world.seat(&c, &m[1]).withdrawn[0], 30 * ONE);
+}
+
+#[test]
+fn a_finished_circle_returns_to_mainnet_and_closes() {
+    let (mut world, c, members) = running();
+    let m = keys(&members);
+    let organiser = m[0];
+    for _ in 0..4 {
+        world.round(&c, &[]);
+    }
+    assert_eq!(world.circle(&c).phase, PHASE_DONE);
+
+    let meta = world.finish(&c).expect("finish in rollup mode");
+    let calls = magic_calls(&meta);
+    assert_eq!(calls.len(), 1);
+    assert_commit_accounts(&calls[0], &c);
+    assert_eq!(
+        calls[0].data,
+        schedule_bytes(MagicIntentBundleArgs {
+            commit_and_undelegate: Some(CommitAndUndelegateArgs {
+                commit_type: CommitTypeArgs::Standalone(vec![3, 4]),
+                undelegate_type: UndelegateTypeArgs::Standalone,
+            }),
+            ..Default::default()
+        })
+    );
+    assert_eq!(calls[0].undelegated(), [c, book(&c)]);
+    assert!(calls[0].committed().is_empty() && calls[0].actions().is_empty());
+
+    // Closed in the rollup; mainnet has the committed bytes but has not
+    // handed the accounts back yet. It already pays from them.
+    world.env.leave_rollup(&[c, book(&c)]);
+    assert_eq!(world.circle(&c).status, STATUS_CLOSED);
+    assert_err(world.record_seat(&c, 0), KitError::InvalidAccount);
+    world.pay(&c, &m[1], 0).expect("pay from the committed copy");
+    assert_eq!(world.receipt(&c, &m[1]).paid[0], 500 * ONE + STAKE);
+
+    // The delegation program undelegates both: it calls back into the
+    // program, which takes each account back with its committed bytes.
+    let committed = (world.env.data(&c), world.env.data(&book(&c)));
+    // Seeds of another account are refused.
+    assert!(world
+        .env
+        .mock_undelegate(&c, &[CIRCLE_SEED, organiser.as_ref(), &2u64.to_le_bytes()])
+        .is_err());
+    world
+        .env
+        .mock_undelegate(&c, &[CIRCLE_SEED, organiser.as_ref(), &1u64.to_le_bytes()])
+        .expect("the circle comes back");
+    world
+        .env
+        .mock_undelegate(&book(&c), &[BOOK_SEED, c.as_ref()])
+        .expect("the book comes back");
+    assert_eq!(
+        (world.env.owner(&c), world.env.owner(&book(&c))),
+        (Some(ID), Some(ID))
+    );
+    assert_eq!((world.env.data(&c), world.env.data(&book(&c))), committed);
+
+    // Mainnet finishes the job: everyone is paid, every seat recorded, the
+    // vault is empty and the circle's rent goes back to the organiser.
+    for wallet in &m {
+        world.pay(&c, wallet, 0).unwrap();
+        assert_eq!(world.balance(&c, wallet, 0), 1_000 * ONE);
+    }
+    assert_eq!(world.vault_balance(&c, 0), 0);
+    world.assert_solvent(&c, &m);
+    for seat in 0..4 {
+        world.record_seat(&c, seat).unwrap();
+    }
+    assert_eq!(world.record(&m[2]).circles_done, 1);
+    world.close_circle_as(&members[0], &c).expect("close_circle");
+    assert!(!world.env.exists(&c) && !world.env.exists(&book(&c)));
+    assert!(!world.env.exists(&vault(&c, &USDC)));
+}
+
+// ---- the crank ----
+
+#[test]
+fn schedule_creates_the_crank_that_ticks() {
+    let (mut world, c, _) = running();
+    let crank_address = crank_of(&c);
+    let good = vec![
+        w(c),
+        r(book(&c)),
+        r(config()),
+        r(reference()),
+        r(live(&c)),
+        w(crank_address),
+        w(MAGIC_VAULT),
+        r(MAGIC_PROGRAM),
+        r(HYDRA),
+    ];
+    // The crank of another sponsor, or some other vault, Magic program or
+    // Hydra program.
+    for (index, wrong) in [
+        (5, w(crank_of(&book(&c)))),
+        (6, w(live(&SYSTEM))),
+        (7, r(SYSTEM)),
+        (8, r(SYSTEM)),
+    ] {
+        let mut bad = good.clone();
+        bad[index] = wrong;
+        assert_err(
+            world.env.send_payer(world.env.ix(vec![SCHEDULE], bad)),
+            KitError::MagicBlockInvalidAccount,
+        );
+    }
+    // Every account the crank will pass to `tick` is checked now.
+    for (index, wrong) in [(1, r(book(&live(&c)))), (3, r(config())), (4, r(live(&SYSTEM)))] {
+        let mut bad = good.clone();
+        bad[index] = wrong;
+        assert_err(
+            world.env.send_payer(world.env.ix(vec![SCHEDULE], bad)),
+            KitError::InvalidAccount,
+        );
+    }
+
+    let meta = world.schedule(&c).expect("schedule");
+    let calls = recorded_calls(&meta, &HYDRA);
+    assert_eq!(calls.len(), 1);
+    // Hydra `Create`: discriminator, seed, authority (none), start slot,
+    // interval (60 s of 50 ms slots), remaining (one tick a minute for four
+    // rounds of 600 s, and 120 spare), tip, compute limit, then the one
+    // scheduled instruction: account count, data length, program, metas
+    // (flag 2 = writable), data.
+    let tick = world.tick_ix(&c);
+    assert_eq!(tick_seconds(400), 60);
+    let mut expected = vec![0u8];
+    expected.extend_from_slice(&CRANK_SEED);
+    expected.extend_from_slice(&[0; 32]);
+    for value in [0u64, 60 * 20, 4 * 600 / 60 + 120, 0] {
+        expected.extend_from_slice(&value.to_le_bytes());
+    }
+    expected.extend_from_slice(&0u32.to_le_bytes());
+    expected.push(tick.accounts.len() as u8);
+    expected.extend_from_slice(&1u16.to_le_bytes());
+    expected.extend_from_slice(ID.as_ref());
+    // The scheduled instruction is the `tick` a client would send.
+    assert_eq!(tick.accounts.len(), 8);
+    for account in &tick.accounts {
+        assert!(!account.is_signer, "a crank cannot sign");
+        expected.push(if account.is_writable { 2 } else { 0 });
+        expected.extend_from_slice(account.pubkey.as_ref());
+    }
+    expected.push(TICK);
+    assert_eq!(calls[0].data, expected);
+    // The circle pays for its crank and signs.
+    assert_eq!(
+        seen(&calls[0]),
+        [
+            (c, true, true),
+            (crank_address, false, true),
+            (MAGIC_VAULT, false, true),
+            (MAGIC_PROGRAM, false, false),
+        ]
+    );
+
+    // One crank at a time: while Hydra holds the account, no second one.
+    world
+        .env
+        .install(crank_address, vec![1; 64], HYDRA);
+    assert_err(world.schedule(&c), KitError::AlreadyInitialized);
+}
+
+#[test]
+fn local_mode_has_no_crank() {
+    let mut world = World::local();
+    let t = terms(1, world.now());
+    let (c, _) = world.active(&t, 1_000 * ONE);
+    assert_err(world.schedule(&c), Error::InvalidInstruction);
+}
