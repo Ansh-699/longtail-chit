@@ -146,9 +146,7 @@ pub const SEALING_TEE: u8 = 0;
 /// Bids are hash commitments, revealed in the last quarter of the window.
 pub const SEALING_COMMIT_REVEAL: u8 = 1;
 
-/// `Circle.flags` bits.
-pub const CIRCLE_SEALED: u8 = 1;
-pub const CIRCLE_SCHEDULED: u8 = 2;
+/// `Circle.flags` bit: a practice circle, on the valueless practice mint.
 pub const CIRCLE_PRACTICE: u8 = 4;
 
 pub const SEAT_VACANT: u8 = 0;

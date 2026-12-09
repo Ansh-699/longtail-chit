@@ -718,6 +718,7 @@ dependencies = [
  "pinocchio-token",
  "rollup-kit",
  "rollup-kit-test",
+ "serde_json",
  "sha2 0.10.9",
  "solana-message 4.4.1",
  "solana-transaction",
