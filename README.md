@@ -127,7 +127,7 @@ Verified means a command ran here and passed on 9 Dec 2026.
 | The rollup-mode paths are well-formed: delegation, ephemeral accounts, commits, the pay action, undelegation, the VRF request and its callback, the permission, the crank | `--test runtime_rollup`: 14 tests. Delegation also against the real delegation program binary (sha256 `2d6b859d…1718`, from MagicBlock's validator repository); everything else against rollup-kit's mocks, each Magic call compared with the official crate's bytes |
 | `tick` fits a crank's 200,000 units and `pay` an action's 120,000, at 32 seats | `--test runtime_cu`: 3 tests; numbers in `docs/cost.md` |
 | The TypeScript client matches the program | `--test abi_fixtures` writes 35 accepted instructions, 7 live accounts, layouts, PDAs and maths vectors; `pnpm --filter chit-client test`: 50 |
-| The tests have teeth | 67 one-line mutations of the program (a dropped check, a flipped condition); see `docs/architecture.md` for the count that made a test fail |
+| The tests have teeth | `python3 scripts/mutate.py`: 67 one-line mutations of the program (a dropped check, a flipped condition), each rebuilt and run against the suites. 67 of 67 made a test fail, after a first pass found four gaps and one check that could not fail |
 | `chitd`'s decisions | `cargo test -p chitd`: 33, on recorded and hand-written fixtures and on the program's own account bytes |
 | The Worker's handlers | `pnpm --filter chit-worker test`: 43, with a fake fetch, clock, KV and chain |
 | The app's logic | `pnpm --filter chit-mobile-core test`: 41 |
@@ -139,7 +139,7 @@ Not verified, because it needs devnet, a key or a device:
 * The VRF callback as the real program sends it (the test delivers it with signature checks off), the Hydra crank firing, ephemeral accounts in a real rollup and across a restart.
 * `chitd`'s loops (`runner.rs`, `main.rs`) against a cluster; its login against the real private rollup endpoint; CoinGecko's onchain endpoints with a key.
 * The Worker deployed; Firebase; the two addresses that identify a Seeker Genesis Token (`worker/src/sgt.ts`), which are from memory of Solana Mobile's documentation.
-* The app's screens: not installed, type-checked, built or run. Mobile Wallet Adapter, Privy's sign-in, the camera, notifications and the widget have never executed. Dependency versions are the registry's latest on 9 Dec 2026 and were not installed together.
+* The app's screens: not installed, type-checked, built or run. Mobile Wallet Adapter, Privy's sign-in (the hook's arguments are written from memory of its documentation), the camera and notifications have never executed. The widget is a component only: it is not registered with a task handler and nothing saves the data it shows. Dependency versions are the registry's latest on 9 Dec 2026 and were not installed together.
 * `.github/workflows/ci.yml`: never run.
 
 Regulation: chit funds are regulated in India (state sanction, caps on the discount). This ships as a tool for private groups; take advice before any launch there.
@@ -155,7 +155,7 @@ services/chitd/    src/{main,config,ix,reporter,scheduler,runner,bots,push,tee,s
 worker/            src/{index,auth,coingecko,push,sgt}.ts  test/  wrangler.jsonc
 mobile/            src/{model,chain,session,wallet,tee,push,worker}.ts  src/test/
                    app/  lib/  widgets/  app.json  eas.json
-scripts/           {lib,deploy,devnet-e2e,spike-sealed}.mjs  secret-scan.sh
+scripts/           {lib,deploy,devnet-e2e,spike-sealed}.mjs  mutate.py  secret-scan.sh
 docs/              architecture.md  cost.md  runbook.md
 ```
 

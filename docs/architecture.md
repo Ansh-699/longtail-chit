@@ -147,7 +147,9 @@ A member who wins early and stops paying costs the others what their stake, thei
 | `runtime_cu.rs` | compute units at 32 seats |
 | `abi_fixtures.rs` | writes and checks the client fixture |
 
-**Mutation pass.** 67 one-line changes to the program, each a dropped check or a flipped condition in a money or permission path, were applied one at a time to a copy of the repository; the program was rebuilt and the suites run. The first pass left 5 of 67 alive. Four were gaps in the tests and are closed (`runtime_reference.rs`, the per-bit session test, the record without a Genesis Token); the fifth was a check that could not fail (`join` looked for a full circle twice) and was removed. A second pass over the corrected tree was running when this was written; its result is in the README's table.
+**Mutation pass.** `scripts/mutate.py` applies 67 one-line changes to the program, each a dropped check or a flipped condition in a money or permission path, one at a time to a copy of the repository, rebuilds the program and runs the suites. The first pass left 5 alive. Four were gaps in the tests and are closed (`runtime_reference.rs`, the per-bit session test, the record without a Genesis Token); the fifth was a check that could not fail (`join` looked for a full circle twice) and was removed, with a mutation of the seat search in its place. The second pass, on the corrected tree: 67 of 67 made a test fail.
+
+That first pass also showed a trap worth knowing: with one shared cargo target directory, two checkouts of a package with the same name at the same workspace-relative path are handed each other's build artifacts, test binaries and the built `chit.so` alike. The script now gives its copy another path and its own SBF target directory.
 
 ## Where this differs from the design file
 
