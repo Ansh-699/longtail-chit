@@ -6,7 +6,17 @@ settings:
 
 importers:
 
-  .: {}
+  .:
+    dependencies:
+      '@solana/kit':
+        specifier: 5.5.1
+        version: 5.5.1(typescript@5.8.3)
+      chit-client:
+        specifier: workspace:*
+        version: link:clients/chit
+      rollup-kit-web:
+        specifier: file:../rollup-kit
+        version: file:../rollup-kit(@solana/kit@5.5.1(typescript@5.8.3))
 
   clients/chit:
     dependencies:

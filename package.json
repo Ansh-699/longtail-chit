@@ -17,6 +17,16 @@
     "test:worker": "pnpm --filter chit-worker test",
     "test:service": "cargo test -p chitd",
     "typecheck": "pnpm -r typecheck",
-    "check:secrets": "bash scripts/secret-scan.sh"
+    "check:secrets": "bash scripts/secret-scan.sh",
+    "test:mobile": "pnpm --filter chit-mobile-core test",
+    "test": "pnpm run test:program && cargo test -p chitd && pnpm -r test",
+    "deploy:dry": "node scripts/deploy.mjs",
+    "e2e:dry": "node scripts/devnet-e2e.mjs",
+    "spike:dry": "node scripts/spike-sealed.mjs"
+  },
+  "dependencies": {
+    "@solana/kit": "5.5.1",
+    "chit-client": "workspace:*",
+    "rollup-kit-web": "file:../rollup-kit"
   }
 }

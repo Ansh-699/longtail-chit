@@ -1,0 +1,80 @@
+name: chit
+
+on:
+  workflow_dispatch:
+  push:
+  pull_request:
+
+# Written for the pinned toolchain in toolchain/runtime.env. This workflow
+# has not run: the repository has no remote. rollup-kit is a sibling
+# checkout (path dependency) until it is pinned by git revision.
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: chit
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/rollup-kit
+          path: rollup-kit
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          components: rustfmt, clippy
+      - name: Install the pinned Agave toolchain
+        working-directory: chit
+        run: |
+          source toolchain/runtime.env
+          sh -c "$(curl --fail --location --proto '=https' --tlsv1.2 "https://release.anza.xyz/v${AGAVE_VERSION}/install")"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Secret scan
+        working-directory: chit
+        run: bash scripts/secret-scan.sh
+      - name: Lint
+        working-directory: chit
+        run: cargo clippy -p chit -p chitd --all-targets --features chit/runtime-tests -- -D warnings
+      - name: Host unit tests (the settlement maths)
+        working-directory: chit
+        run: cargo test -p chit --lib
+      - name: Build the program for SBF
+        working-directory: chit
+        run: cargo build-sbf --manifest-path programs/chit/Cargo.toml --features bpf-entrypoint --sbf-out-dir target/deploy
+      # The real delegation program is not fetched here: the two tests that
+      # use it print a notice and pass; the mock runs the same checks.
+      - name: LiteSVM tests, the property test and the fixture check
+        working-directory: chit
+        run: cargo test -p chit --features runtime-tests
+      - name: Service tests
+        working-directory: chit
+        run: cargo test -p chitd
+
+  typescript:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: chit
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/rollup-kit
+          path: rollup-kit
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: chit/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+        working-directory: rollup-kit
+      - run: pnpm install --frozen-lockfile
+        working-directory: chit
+      - run: pnpm -r typecheck
+        working-directory: chit
+      - run: pnpm -r test
+        working-directory: chit
+      - name: The scripts' dry runs
+        working-directory: chit
+        run: node scripts/deploy.mjs && node scripts/devnet-e2e.mjs && node scripts/spike-sealed.mjs

@@ -1,6 +1,6 @@
 /** Join: scan a circle's code, read its terms, check the Genesis Token, sign once. */
 import type { Address } from "@solana/kit";
-import { STATUS } from "chit-client";
+import { CONSTANTS, STATUS } from "chit-client";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
@@ -55,7 +55,7 @@ export default function Join() {
   const c = view.circle;
   const unit = unitOf(c.unit);
   const { due } = dueNow(c, view.live, view.ref);
-  const practice = (c.flags & 4) !== 0;
+  const practice = (c.flags & CONSTANTS.circleFlags.practice) !== 0;
   const open = c.status === STATUS.forming && c.seats < c.seatsMax;
   const join = async () => {
     if (!app.wallet) return;
