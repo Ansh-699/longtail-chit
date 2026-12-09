@@ -84,7 +84,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // Privy keeps the signed-in user: it takes a message of its own making.
       const { message } = await generateMessage({ wallet: { address: connected.address }, from: { domain: "chit.ansht.in", uri: "https://chit.ansht.in" } });
       const signature = await signMessage(mwa, connected, extra.cluster, message);
-      await loginWithSiws({ message, signature: Buffer.from(signature).toString("base64"), wallet: { walletClientType: "mobile_wallet_adapter", connectorType: "mobile_wallet_adapter" } });
+      await loginWithSiws({ message, signature: btoa(String.fromCharCode(...signature)), wallet: { walletClientType: "mobile_wallet_adapter", connectorType: "mobile_wallet_adapter" } });
       setSession(await loadSession(store, chainConfig.program, connected.address, now()));
     } catch (e) {
       setError(e instanceof Error ? e.message : "The wallet did not connect.");

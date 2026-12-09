@@ -1,0 +1,164 @@
+# Architecture
+
+## Layers
+
+| Layer | What lives there | Why |
+| --- | --- | --- |
+| Mainnet | tokens (one vault per circle and mint), `Receipt`, `Record`, `Session`, `Config` | custody and anything permanent |
+| Rollup, delegated | `Circle`, `Book` | a round is many small writes: pay, bid, tick. They cost nothing there and need no wallet prompt |
+| Rollup, ephemeral | `Ref`, `Live` | reference values from CoinGecko, which must never be committed |
+
+The rollup holds a ledger, never tokens. `request_withdrawal` moves a balance into `seat.withdrawn`; mainnet's `pay` sends `owed - receipt.paid` out of the vault, reading the circle as mainnet has it: the last committed state. So mainnet pays only what a commit says, and a rollup that lost state can at worst delay a payment, not double it.
+
+## Accounts
+
+All `repr(C)`, padded by hand, with rollup-kit's header (`disc [8], version, bump`). Sizes are fixed by compile-time assertions in `state.rs`.
+
+| Account | Seeds | Bytes | Layer |
+| --- | --- | ---: | --- |
+| `Config` | `"config"` | 272 | mainnet |
+| `Sponsor` | `"sponsor"` | 24 | delegated at `init_config`; pays the rent of `Ref` |
+| `Record` | `"record", wallet` | 96 | mainnet |
+| `Receipt` | `"receipt", circle, wallet` | 112 | mainnet |
+| `Session` (rollup-kit) | `"session", owner, key` | 104 | mainnet |
+| vault | `"vault", circle, mint` | 165 | mainnet, an SPL token account that is its own authority |
+| `Circle` | `"circle", organiser, id u64 LE` | 6,000 | delegated at `activate` |
+| `Book` | `"book", circle` | 1,600 | delegated at `activate` |
+| `Ref` | `"ref"` | 1,040 | ephemeral |
+| `Live` | `"live", circle` | 64 | ephemeral |
+
+`Circle` is a 368-byte header and 32 seats of 176 bytes. A seat holds its member, its guarantor, and per token: free balance, deposits credited so far, total withdrawn, held payout and the slice released each round; then stake, unused guarantee, and its counters.
+
+`Ref` has 16 slots of a rollup-kit `Slot` (value, confidence, publish time, sequence) and a flags byte. Slots 0 to 13 price units in USDC per unit; 14 and 15 price the config's two other tokens in atoms of token 0 per atom. All at 12 decimals.
+
+## Instructions
+
+| Op | Name | Layer | Signer | What it does |
+| ---: | --- | --- | --- | --- |
+| 0, 1 | `init_config`, `set_config` | mainnet | admin | roles, mints, pause bits. The validator is fixed at init |
+| 2 | `attest` | mainnet | attester | writes a wallet's Genesis Token into its `Record`, creating it |
+| 3 | `create_circle` | mainnet | organiser | `Circle`, `Book`, vaults; terms validated; 0.03 SOL prefund in rollup mode |
+| 4 | `join` | mainnet | wallet | first free seat, stake into the vault, `Receipt`. Real circles need a record with a Genesis Token and no default |
+| 5 | `guarantee` | mainnet | guarantor | a non-member stands behind one seat while the circle forms |
+| 6 | `leave` | mainnet | wallet | while forming: refund everything, free the seat |
+| 7 | `start` | mainnet | anyone | full, or past the fill deadline with three seats: asks the VRF for the draw |
+| 8 | `on_draw` | mainnet | VRF identity | Fisher-Yates shuffle of the occupied seats |
+| 9 | `activate` | mainnet | anyone | round 1 may open; delegates `Circle` and `Book` |
+| 10 | `deposit` | mainnet | wallet | tokens into the vault, `receipt.deposited` up. Works while delegated |
+| 11, 12 | `open_session`, `close_session` | mainnet | wallet | rollup-kit session with bits pay, bid, withdraw |
+| 13, 14 | `init_ref`, `post_ref` | rollup | reporter | create and write `Ref`, under rollup-kit's move cap |
+| 15 | `seal` | rollup | anyone | creates `Live`, and in a `Tee` circle the book's private permission with no members |
+| 16 | `credit` | rollup | anyone | `bal += receipt.deposited - seat.credited` |
+| 17 | `pay_due` | rollup | member or session | pays this round by hand, with the late fee after `on_time` |
+| 18 | `place_bid` | rollup | member or session | a discount (`Tee`) or its commitment (`CommitReveal`); writes only `Book` |
+| 19 | `reveal_bid` | rollup | member or session | `CommitReveal`, last quarter of the window |
+| 20 | `tick` | rollup | none | opens the round when due, settles it when its window is over, commits after settling |
+| 21 | `request_withdrawal` | rollup | member or session | `bal` down, `withdrawn` up, commit with an action that calls `pay` |
+| 22 | `finish` | rollup | anyone | after the last round: everything becomes withdrawn; commit and undelegate |
+| 23 | `pay` | mainnet | anyone | pays what the committed circle owes a receipt, into the wallet's own associated token account |
+| 24 | `record` | mainnet | anyone | folds a closed circle's seat into its wallet's `Record`, once |
+| 25, 26 | `close_circle`, `cancel` | mainnet | organiser, anyone | return rent; a circle that never filled refunds every receipt |
+| 27 | `schedule` | rollup | anyone | the Hydra crank that calls `tick` |
+| 28 | `close_receipt` | mainnet | wallet | returns a receipt's rent once nothing can be owed on it |
+
+Errors are `0x7000..0x7018`; rollup-kit's `0x6B00..0x6B09` pass through. `clients/chit/src/errors.ts` has a sentence for each.
+
+## A round
+
+```
+open   (tick, now >= start_at + (round-1) * period, Ref no older than 300 s)
+  due = contribution_units * ref[unit] / 1e12
+  each active seat pays from its balance: token 0 first, else the other token at its sale price
+  a winner who pays on time gets the next slice of its held payout
+
+settle (tick, now >= round_open_at + window)
+  each seat still unpaid, in drawn order, pays due + late fee from:
+      free balance -> stake -> held payout -> guarantee
+    paid in full, from the balance      -> counted late
+    paid in full, from anything behind  -> counted covered
+    short, not yet won                  -> forced to win this round (first such seat only)
+    short, already won                  -> defaulted
+  winner, discount = the forced seat at the maximum discount
+                   | the best revealed bid (highest, then earliest, then draw order)
+                   | the next seat in the draw at no discount
+  the last round has no discount
+  per token:  payout = pot * (1 - discount);  the discount is split among the other active
+              seats; the remainder of that division is carried into the next pot
+  held = the whole payout for a forced winner, else payout * holdback (20% for a wallet
+         with a finished circle, 50% for a new one; none in the last round);
+         it is released in equal slices over the rounds left
+  the book and Live are emptied; the circle is committed
+```
+
+The pure functions are in `round.rs` (`due_amount`, `split`, `cover`, `open_round`, `best_bid`, `settle_round`, `finish_circle`, `ledger`), unit-tested on the host, then run by `tick` on chain.
+
+## Sealed bids
+
+Two modes, chosen per circle.
+
+* **`Tee`**: `seal` creates a private ephemeral permission on the `Book` with an empty member list, the book signing for itself. The private rollup then serves the account to nobody, and only this program's instructions read or write it. `place_bid` refuses to write a plain bid unless the permission program's account at the book's permission address says the book is private. Settlement empties the book; it is never committed with bids in it. This rests on the private rollup behaving as documented, which is unproven until `scripts/spike-sealed.mjs` has run.
+* **`CommitReveal`**: a bid is `sha256(discount_bps u16 LE || salt [32] || seat u8)`, placed in the first three quarters of the window and revealed in the last. A bid that is not revealed does not count. It needs nothing from the private rollup and works in local mode. Its cost: revealed bids are public for the last quarter of the window, and a bidder can decline to reveal after seeing others reveal.
+
+Every LiteSVM round test runs in `CommitReveal`; `Tee` in local mode takes plain bids with the permission check skipped.
+
+## Who is trusted with what
+
+| Party | Can | Cannot |
+| --- | --- | --- |
+| Admin | set roles and mints, pause new activity | touch a circle's money; change the validator |
+| Reporter | post reference values inside the move cap (at most 10% a post) | post into the past or the future, or skip the cap; touch balances |
+| Attester | say a wallet holds a Genesis Token | anything else |
+| Organiser | choose terms inside the program's limits, close the circle for its rent once it is empty | take or redirect funds; change terms |
+| Session key | pay a round, bid, ask for a withdrawal, for the bits it was granted, until it expires | send funds anywhere but the owner's own token account; act on mainnet |
+| Anyone | `tick`, `credit`, `pay`, `record`, `start`, `activate`, `seal`, `schedule`, `finish`, `cancel` | change what those do: each reads only on-chain state and the clock |
+| MagicBlock validator | order rollup transactions; delay commits | pay out of a vault: mainnet pays only what a commit it accepts says, and the delegation program is what accepts it |
+
+The validator is the large trust: while a circle is delegated, its ledger is whatever the rollup's commits say. Stakes and holdbacks do not protect against that. It is the same trust Equinox places.
+
+A member who wins early and stops paying costs the others what their stake, their held payout and their guarantor do not cover. The holdback bounds it; it does not remove it. A default is written to the wallet's record, and a real circle admits no wallet with one.
+
+## Off chain
+
+**chitd** (`services/chitd`). Decisions are pure functions; the loops around them only read and send.
+
+* `reporter.rs`: CoinGecko responses to readings. One feed-kit `Reporter` per slot posts when the value moved 10 bps or is 120 s old, walks a jump in under the cap, and stops when the source is stale.
+* `scheduler.rs`: `decide(view) -> Vec<Action>` from both layers' copies of a circle, its receipts, `Live` and the crank. It uses the program's own `owed`, `ready`, `opens_at` and `closes_at`. Everything it asks for is permissionless and idempotent.
+* `bots.rs`: `bot_move` for practice circles only.
+* `push.rs`: `events(before, after)`: round opened, balance short, won, dividend, defaulted. Posted to the Worker.
+* `tee.rs`: the private rollup's challenge and login.
+* `ix.rs`: instruction builders, compared with the same fixture as the TypeScript client.
+
+**Worker** (`worker`). Holds the CoinGecko key, the attester key and the Firebase service account. A wallet proves itself by signing a stateless HMAC nonce. A device registers for push by a signature of a session key that is live on chain for the wallet, so nobody can point another wallet's messages at their own phone.
+
+**App** (`mobile`). `src/` is the logic with every platform module passed in: `model.ts` turns decoded accounts into what the screens show; `chain.ts` reads both layers and composes steps (which layer, who signs, which instructions); `session.ts` keeps the session key in secure storage. The phone wallet signs mainnet transactions only.
+
+## Tests
+
+| File | What it runs |
+| --- | --- |
+| `src/*.rs` unit tests | the settlement maths, terms limits, the draw, `owed`, the commitment |
+| `runtime_circle.rs` | config, attestation, create, join, guarantee, leave, start, activate, cancel |
+| `runtime_round.rs` | open, pay, commit and reveal, plain bids, lottery, settlement, sessions, the other token |
+| `runtime_default.rs` | cover from stake, held payout and guarantor; forced win; default; records |
+| `runtime_custody.rs` | deposit, credit, withdraw, pay, one circle never pays from another, closing |
+| `runtime_reference.rs` | who creates and posts `Ref`; what a post may do |
+| `runtime_rollup.rs` | every rollup-mode path, against rollup-kit's mocks and the real delegation program |
+| `runtime_property.rs` | seeded random walk; the vault equation after every step |
+| `runtime_cu.rs` | compute units at 32 seats |
+| `abi_fixtures.rs` | writes and checks the client fixture |
+
+**Mutation pass.** 67 one-line changes to the program, each a dropped check or a flipped condition in a money or permission path, were applied one at a time to a copy of the repository; the program was rebuilt and the suites run. The first pass left 5 of 67 alive. Four were gaps in the tests and are closed (`runtime_reference.rs`, the per-bit session test, the record without a Genesis Token); the fifth was a check that could not fail (`join` looked for a full circle twice) and was removed. A second pass over the corrected tree was running when this was written; its result is in the README's table.
+
+## Where this differs from the design file
+
+* **`Sponsor` account.** `Ref` belongs to no circle, so something else must pay its ephemeral rent: a small delegated PDA funded at `init_config`.
+* **`schedule` and `close_receipt` instructions** (27, 28). The crank needs an instruction to create it; a receipt's rent needs a way back.
+* **`Circle` is 6,000 bytes**, not about 5,936: the header also holds the vault bumps, `guaranteed`, the discount of each round and the circle's id.
+* **`Live.alt_px`** is the price a round's automatic debit used; `pay_due` in the other token reads the current price from `Ref` instead, with a `max_amount` from the caller.
+* **`finish` releases everything into `withdrawn`** rather than paying: `pay` then pays each receipt from the committed circle, as for any withdrawal. An unused guarantee is paid to the guarantor's receipt the same way.
+* **Push.** `chitd` detects events and the Worker sends them. The Firebase service account lives in the Worker, where WebCrypto signs Google's token request, so the Rust service needs no RSA dependency and device tokens stay where they are registered.
+* **Worker authentication.** Wallets sign a nonce; devices register with a session key signature checked against the chain. The Worker does not verify Privy tokens, so `PRIVY_APP_ID` and `PRIVY_VERIFICATION_KEY` are not among its secrets. One nonce route (`/v1/nonce`, also at `/v1/sgt/nonce`) serves both.
+* **Reporter cadence.** A slot is posted when it moved 10 bps or is 120 s old, not 5 minutes: the program refuses a value older than 300 s, so a 5 minute cadence would leave it stale at every boundary.
+* **Private rollup token.** `chitd` exits before its token ends and systemd restarts it, instead of refreshing on a 401: feed-kit's clients take their URL at construction.
+* **`mobile/src` is a workspace package** of its own (`chit-mobile-core`) with platform modules injected, so the app's logic is type-checked and tested without installing Expo. `mobile/lib/platform.ts` is the one file that imports the Expo modules.
+* **`chitd` has three more files** than listed: `ix.rs` (instruction builders), `config.rs` (environment) and `runner.rs` (the RPC loops).

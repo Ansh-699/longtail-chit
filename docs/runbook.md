@@ -33,6 +33,8 @@ Nothing here has been done yet: there is no deployment. These are the steps the 
 
 **A withdrawal was requested and nothing arrived.** The commit landed and its action did not run. `pay` is idempotent and anyone can send it; chitd does within 30 s. If the commit itself has not landed, mainnet does not know the withdrawal yet and `pay` sends nothing: wait for the commit.
 
+**`pay` keeps failing for one member.** It pays only into the wallet's own associated token account, which existed when the member joined. If the member closed it since, they open it again (any wallet does this when it receives the token) and `pay` goes through.
+
 **The rollup restarted.** `Ref`, `Live` and any crank are gone; the circle is back at its last commit. Send `init_ref`; chitd posts, sends `seal` (which creates `Live` again and, in a `Tee` circle, the permission) and `schedule`. A round that was open opens again and its window restarts; seats that had paid stay paid. Bids placed before the restart are lost and must be placed again.
 
 **The reporter key is compromised.** `set_config` with a new reporter. A reporter can only post reference values inside the move cap (10% at most per post), so the damage in one round is a contribution that is off by that much.
