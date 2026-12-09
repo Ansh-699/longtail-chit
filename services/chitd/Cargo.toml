@@ -1,0 +1,11 @@
+[package]
+name = "chitd"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "Chit's off-chain service: reference reporter, round scheduler, practice bots and push messages"
+
+[dependencies]
+feed-kit = { path = "../../../rollup-kit/crates/feed-kit" }
+chit = { path = "../../programs/chit" }
