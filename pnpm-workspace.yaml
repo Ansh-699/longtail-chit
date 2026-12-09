@@ -1,0 +1,5 @@
+# The Expo app (mobile/) is not a workspace member: its install is large and
+# it is built by EAS, not here. It reads the client from clients/chit by path.
+packages:
+  - clients/chit
+  - worker

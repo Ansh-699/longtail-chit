@@ -1,0 +1,22 @@
+{
+  "name": "chit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=24.10.0"
+  },
+  "scripts": {
+    "build:chit": "cargo build-sbf --manifest-path programs/chit/Cargo.toml --features bpf-entrypoint --sbf-out-dir target/deploy",
+    "test:unit": "cargo test -p chit --lib",
+    "test:program": "pnpm run build:chit && cargo test -p chit --features runtime-tests",
+    "generate:fixtures": "pnpm run build:chit && GENERATE_FIXTURES=1 cargo test -p chit --features runtime-tests --test abi_fixtures",
+    "check:fixtures": "pnpm run build:chit && cargo test -p chit --features runtime-tests --test abi_fixtures",
+    "test:client": "pnpm --filter chit-client test",
+    "test:worker": "pnpm --filter chit-worker test",
+    "test:service": "cargo test -p chitd",
+    "typecheck": "pnpm -r typecheck",
+    "check:secrets": "bash scripts/secret-scan.sh"
+  }
+}

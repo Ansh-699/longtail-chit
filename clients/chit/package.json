@@ -1,0 +1,29 @@
+{
+  "name": "chit-client",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TypeScript client of the Chit program: accounts, instructions, PDAs, errors and the round maths",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "rollup-kit-web": "file:../../../rollup-kit"
+  },
+  "peerDependencies": {
+    "@solana/kit": "^5.5.1"
+  },
+  "devDependencies": {
+    "@solana/kit": "5.5.1",
+    "@types/node": "24.10.1",
+    "typescript": "5.8.3",
+    "vitest": "5.0.1"
+  }
+}
