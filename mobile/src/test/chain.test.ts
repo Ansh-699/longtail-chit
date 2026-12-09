@@ -1,0 +1,175 @@
+import { address, type Instruction } from "@solana/kit";
+import * as chit from "chit-client";
+import { DELEGATION_PROGRAM_ID, type Actor } from "rollup-kit-web";
+import { describe, expect, it } from "vitest";
+
+import * as chain from "../chain.ts";
+import { circleCard } from "../model.ts";
+import { fakeRpc, fixture, PROGRAM, sample, type FakeAccount } from "./helpers.ts";
+
+const { inputs, pdas } = fixture;
+const config: chain.ChainConfig = { program: PROGRAM, validator: address(inputs.validator), usdcMint: address(inputs.usdcMint), practiceMint: address(inputs.practiceMint), cluster: "solana:devnet" };
+const local = { ...config, validator: null };
+const [organiser, member1, circle] = [address(inputs.organiser), address(inputs.member1), address(pdas.circle)];
+const owner: Actor = { signer: organiser, owner: organiser };
+const session: Actor = { signer: address(inputs.sessionKey), owner: organiser, session: address(pdas.session) };
+
+const plain = (ix: Instruction) => ({ program: ix.programAddress, data: chit.toHex(ix.data ?? []), accounts: (ix.accounts ?? []).map((a) => `${a.address}:${a.role}`) });
+const recorded = (name: string) => fixture.instructions.find((i: { name: string }) => i.name === name);
+const dataOf = (ix: Instruction) => chit.toHex(ix.data ?? []);
+
+/** Both layers serving the fixture's accounts, the circle delegated. */
+async function world(delegated = true) {
+  const l1 = new Map<string, FakeAccount>([
+    [circle, { data: sample("circle"), owner: delegated ? DELEGATION_PROGRAM_ID : PROGRAM }],
+    [pdas.receipt, { data: sample("receipt"), owner: PROGRAM }],
+    [pdas.record, { data: sample("record"), owner: PROGRAM }],
+  ]);
+  // The rollup is one round ahead of what mainnet has.
+  const ahead = sample("circle");
+  ahead[chit.LAYOUTS.Circle.fields.round] = 3;
+  const rollup = new Map<string, FakeAccount>([
+    [circle, { data: ahead, owner: PROGRAM }],
+    [pdas.live, { data: sample("live"), owner: PROGRAM }],
+    [pdas.ref, { data: sample("ref"), owner: PROGRAM }],
+  ]);
+  const [a, b] = [fakeRpc(l1), fakeRpc(rollup)];
+  return { rpcs: { l1: a.rpc, rollup: b.rpc }, l1, rollup, calls: { l1: a.calls, rollup: b.calls } };
+}
+
+describe("reading a circle", () => {
+  it("takes the running copy from the rollup and the committed one from mainnet", async () => {
+    const w = await world();
+    const view = (await chain.readCircle(w.rpcs, config, circle, organiser))!;
+    expect([view.delegated, view.circle.round, view.committed.round]).toEqual([true, 3, 2]);
+    expect(view.receipt?.wallet).toBe(organiser);
+    expect([view.live?.round, view.ref?.slots.length]).toEqual([1, 16]);
+    // One call a layer.
+    expect([w.calls.l1.length, w.calls.rollup.length]).toEqual([1, 1]);
+    expect(w.calls.l1[0]).toEqual([circle, pdas.receipt]);
+    // The screens work on what was read.
+    expect(circleCard(view.circle, view.live, view.ref, view.receipt, organiser, 0).progress).toBe("Round 3 of 3");
+  });
+
+  it("reads a circle that is not delegated from mainnet alone", async () => {
+    const w = await world(false);
+    const view = (await chain.readCircle(w.rpcs, config, circle, null))!;
+    expect([view.delegated, view.circle.round, view.receipt]).toEqual([false, 2, null]);
+  });
+
+  it("returns nothing for an address that is not a circle", async () => {
+    const w = await world();
+    expect(await chain.readCircle(w.rpcs, config, address(pdas.receipt), null)).toBeNull();
+    expect(await chain.readCircle(w.rpcs, config, address(inputs.cancelled), null)).toBeNull();
+    expect((await chain.readRecord(w.rpcs, config, organiser))?.circlesDone).toBe(1);
+    expect(await chain.readRecord(w.rpcs, config, member1)).toBeNull();
+  });
+});
+
+describe("what the app sends", () => {
+  it("joins with one mainnet transaction: stake, first deposit, session key", async () => {
+    const open = await chit.openSession(PROGRAM, { owner: organiser, key: session.signer, expiresAt: inputs.sessionExpiresAt });
+    const steps = await chain.joinSteps(config, { wallet: organiser, circle, mint: config.usdcMint, deposit: 500_000_000n, openSession: open });
+    expect(steps.length).toBe(1);
+    expect(steps[0].layer).toBe("l1");
+    // The same three instructions the program accepted in the fixture run.
+    expect(steps[0].instructions.map(dataOf)).toEqual([recorded("join").data, recorded("deposit").data, recorded("openSession").data]);
+    // Without a deposit or a new session it is the join alone.
+    const bare = await chain.joinSteps(config, { wallet: organiser, circle, mint: config.usdcMint, deposit: 0n, openSession: null });
+    expect(bare[0].instructions.length).toBe(1);
+  });
+
+  it("creates a circle and takes its first seat in one transaction", async () => {
+    const { circle: made, steps } = await chain.createSteps(config, { organiser, terms: { ...inputs.terms, altIndex: chit.CONSTANTS.noAlt }, mint: config.usdcMint, openSession: null });
+    expect(made).toBe(circle);
+    expect(steps[0].instructions.map((ix) => ix.data?.[0])).toEqual([chit.OPCODES.createCircle, chit.OPCODES.join]);
+    expect(steps[0].layer).toBe("l1");
+  });
+
+  it("tops up on mainnet and credits in the rollup", async () => {
+    const view = (await chain.readCircle((await world()).rpcs, config, circle, organiser))!;
+    const steps = await chain.topUpSteps(config, view, { wallet: organiser, mint: config.usdcMint, k: 0, amount: 500_000_000n, openSession: null });
+    expect(steps.map((s) => [s.layer, s.instructions.map((ix) => ix.data?.[0])])).toEqual([
+      ["l1", [chit.OPCODES.deposit]],
+      ["rollup", [chit.OPCODES.credit]],
+    ]);
+    expect(dataOf(steps[0].instructions[0])).toBe(recorded("deposit").data);
+    // A circle that is still forming has no rollup ledger to credit.
+    const forming = { ...view, circle: { ...view.circle, status: chit.STATUS.forming } };
+    expect((await chain.topUpSteps(config, forming, { wallet: organiser, mint: config.usdcMint, k: 0, amount: 1n, openSession: null })).length).toBe(1);
+  });
+
+  it("commits a bid, keeps its salt, and reveals the same bid", async () => {
+    const view = (await chain.readCircle((await world()).rpcs, config, circle, organiser))!;
+    const salt = chit.fromHex(inputs.bid.salt);
+    const { steps, pending } = await chain.bidSteps(config, view, session, inputs.bid.seat, inputs.bid.discountBps, salt);
+    expect(plain(steps[0].instructions[0])).toEqual(plain(await chit.placeBid(PROGRAM, { actor: session, circle, seat: 0, commit: chit.fromHex(inputs.bid.commit) })));
+    expect(dataOf(steps[0].instructions[0])).toBe(recorded("placeBid").data);
+    expect(pending).toEqual({ round: 3, seat: 0, discountBps: 1_200, salt: inputs.bid.salt });
+    const reveal = await chain.revealSteps(config, view, session, pending!);
+    expect(dataOf(reveal[0].instructions[0])).toBe(recorded("revealBid").data);
+    expect([steps[0].layer, reveal[0].layer]).toEqual(["rollup", "rollup"]);
+  });
+
+  it("sends a plain bid to a sealed book, with the permission account in the rollup", async () => {
+    const view = (await chain.readCircle((await world()).rpcs, config, circle, organiser))!;
+    const tee = { ...view, circle: { ...view.circle, sealing: chit.SEALING.tee } };
+    const { steps, pending } = await chain.bidSteps(config, tee, owner, 1, 700, new Uint8Array(32));
+    expect(pending).toBeNull();
+    expect(steps[0].instructions[0].accounts?.at(-1)?.address).toBe(await chit.permissionPda(address(pdas.book)));
+    // Local mode: the same bid without it.
+    const flat = await chain.bidSteps(local, { ...tee, delegated: false }, owner, 1, 700, new Uint8Array(32));
+    expect(flat.steps[0].instructions[0].accounts?.length).toBe(5);
+  });
+
+  it("asks the rollup for a withdrawal and can collect it on mainnet itself", async () => {
+    const view = (await chain.readCircle((await world()).rpcs, config, circle, organiser))!;
+    const steps = await chain.withdrawSteps(config, view, session, config.usdcMint, 0, 25_000_000n);
+    expect(dataOf(steps[0].instructions[0])).toBe(recorded("requestWithdrawal").data);
+    expect(steps[0].instructions[0].accounts?.length).toBe(recorded("requestWithdrawal").accounts.length);
+    const pay = await chain.payStep(config, circle, organiser, config.usdcMint, 0);
+    expect([pay.layer, dataOf(pay.instructions[0])]).toEqual(["l1", recorded("pay").data]);
+    const due = await chain.payDueSteps(config, view, session, 0, 100_000_000n);
+    expect(dataOf(due[0].instructions[0])).toBe(recorded("payDue").data);
+  });
+
+  it("knows what a circle needs before its first round", async () => {
+    const view = (await chain.readCircle((await world()).rpcs, config, circle, organiser))!;
+    const seed = new Uint8Array(32).fill(9);
+    const at = (status: number, live = view.live) => chain.startSteps(config, { ...view, live, committed: { ...view.committed, status } }, organiser, seed);
+    expect((await at(chit.STATUS.forming))[0].instructions.map((ix) => ix.data?.[0])).toEqual([chit.OPCODES.start]);
+    const activate = (await at(chit.STATUS.drawn))[0];
+    // A compute limit of 400,000, then activate with both delegation tails.
+    expect(chit.toHex(activate.instructions[0].data ?? [])).toBe("02801a0600");
+    expect(activate.instructions[1].accounts?.length).toBe(recorded("activate").accounts.length);
+    expect((await at(chit.STATUS.active, null))[0].instructions[0].data?.[0]).toBe(chit.OPCODES.seal);
+    expect(await at(chit.STATUS.active)).toEqual([]);
+    expect(await at(chit.STATUS.closed)).toEqual([]);
+  });
+});
+
+describe("terms", () => {
+  const now = 1_800_000_000;
+  const good = chain.practiceTerms(now, 7n);
+
+  it("offers a practice circle the program accepts", () => {
+    expect(chain.termsProblem(good, now)).toBeNull();
+    expect([good.seatsMax, good.period, good.window]).toEqual([5, 60, 40]);
+  });
+
+  it("says what is wrong with terms the program would refuse", () => {
+    const problem = (changes: Partial<chit.Terms>) => chain.termsProblem({ ...good, ...changes }, now);
+    expect(problem({ seatsMax: 2 })).toContain("3 to 32 seats");
+    expect(problem({ seatsMax: 33 })).toContain("3 to 32 seats");
+    expect(problem({ contributionUnits: 0 })).toContain("more than zero");
+    expect(problem({ period: 59 })).toContain("period");
+    expect(problem({ window: 61 })).toContain("inside the period");
+    expect(problem({ window: 19 })).toContain("inside the period");
+    expect(problem({ onTime: 41 })).toContain("on-time");
+    expect(problem({ onTime: 0 })).toContain("on-time");
+    expect(problem({ fillDeadline: now })).toContain("has passed");
+    expect(problem({ maxDiscountBps: 4_001 })).toContain("40%");
+    expect(problem({ lateBps: 2_001 })).toContain("20%");
+    expect(problem({ holdbackNewBps: 10_001 })).toContain("100%");
+  });
+});

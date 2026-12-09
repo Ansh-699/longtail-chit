@@ -1,0 +1,215 @@
+/**
+ * Reading a circle from both layers and composing what the app sends.
+ *
+ * A circle's ledger lives in the rollup once it is active; mainnet holds
+ * the tokens, the receipts and the last committed copy. `readCircle`
+ * returns both views. Every action is a list of `Step`s: which layer, who
+ * signs (the wallet on mainnet, the session key in the rollup), and the
+ * instructions, built by the checked client.
+ */
+import { address, type Address, type Instruction, type Rpc, type SolanaRpcApi } from "@solana/kit";
+import * as chit from "chit-client";
+import { actor, DELEGATION_PROGRAM_ID, execute, fetchAccounts, instruction, tryDecode, ZERO_ADDRESS, type Actor, type Executed, type SessionKey, type SigningWallet } from "rollup-kit-web";
+
+import type { PendingBid } from "./session.ts";
+
+export interface ChainConfig {
+  program: Address;
+  /** The validator circles are delegated to; `null` in local mode. */
+  validator: Address | null;
+  usdcMint: Address;
+  practiceMint: Address;
+  cluster: "solana:devnet" | "solana:mainnet";
+}
+
+export interface Rpcs {
+  l1: Rpc<SolanaRpcApi>;
+  /** The rollup; the same endpoint as `l1` in local mode. */
+  rollup: Rpc<SolanaRpcApi>;
+}
+
+export interface CircleView {
+  address: Address;
+  /** The circle where it runs: the rollup copy while delegated, else mainnet's. */
+  circle: chit.Circle;
+  /** The last state committed to mainnet: what `pay` acts on. */
+  committed: chit.Circle;
+  delegated: boolean;
+  live: chit.Live | null;
+  ref: chit.Ref | null;
+  /** The wallet's receipt (mainnet), when it has one. */
+  receipt: chit.Receipt | null;
+}
+
+/** Both views of a circle, with the wallet's receipt and the round's reference accounts. */
+export async function readCircle(rpcs: Rpcs, config: ChainConfig, circle: Address, me: Address | null): Promise<CircleView | null> {
+  const receiptKey = me ? await chit.receiptPda(config.program, circle, me) : null;
+  const [main, receiptAccount] = await fetchAccounts(rpcs.l1, receiptKey ? [circle, receiptKey] : [circle]);
+  const committed = tryDecode(main, chit.decodeCircle);
+  if (!main || !committed) return null;
+  const delegated = main.owner === DELEGATION_PROGRAM_ID;
+  const [running, live, ref] = await fetchAccounts(rpcs.rollup, [circle, await chit.livePda(config.program, circle), await chit.refPda(config.program)]);
+  return {
+    address: circle,
+    circle: (delegated ? tryDecode(running, chit.decodeCircle) : null) ?? committed,
+    committed,
+    delegated,
+    live: tryDecode(live, chit.decodeLive),
+    ref: tryDecode(ref, chit.decodeRef),
+    receipt: tryDecode(receiptAccount, chit.decodeReceipt),
+  };
+}
+
+export async function readRecord(rpcs: Rpcs, config: ChainConfig, wallet: Address): Promise<chit.Record_ | null> {
+  const [account] = await fetchAccounts(rpcs.l1, [await chit.recordPda(config.program, wallet)]);
+  return tryDecode(account, chit.decodeRecord);
+}
+
+export type Layer = "l1" | "rollup";
+
+/** One transaction: its layer decides who signs it. */
+export interface Step {
+  layer: Layer;
+  label: string;
+  instructions: Instruction[];
+}
+
+/** `SetComputeUnitLimit`: `activate` delegates two accounts and asks for more than the default. */
+export function computeLimit(units: number): Instruction {
+  const data = new Uint8Array(5);
+  data[0] = 2;
+  new DataView(data.buffer).setUint32(1, units, true);
+  return instruction(address("ComputeBudget111111111111111111111111111111"), data, []);
+}
+
+/** The practice circle of the Practice screen: five seats, one-minute rounds, the valueless practice mint. */
+export function practiceTerms(now: number, id: bigint): chit.Terms {
+  return {
+    id,
+    unit: 0,
+    seatsMax: 5,
+    mode: chit.MODE.auction,
+    sealing: chit.SEALING.commitReveal,
+    altIndex: chit.CONSTANTS.noAlt,
+    contributionUnits: 10_000_000n,
+    stake: 5_000_000n,
+    period: 60,
+    window: 40,
+    onTime: 20,
+    fillDeadline: now + 600,
+    maxDiscountBps: 3_000,
+    lateBps: 500,
+    holdbackBps: 2_000,
+    holdbackNewBps: 5_000,
+  };
+}
+
+/** Whether `terms` are inside what the program accepts, and the first reason they are not. */
+export function termsProblem(terms: chit.Terms, now: number): string | null {
+  const c = chit.CONSTANTS;
+  const [period, window, onTime] = [Number(terms.period), Number(terms.window), Number(terms.onTime)];
+  if (terms.seatsMax < c.minSeats || terms.seatsMax > c.maxSeats) return `A circle has ${c.minSeats} to ${c.maxSeats} seats.`;
+  if (BigInt(terms.contributionUnits) <= 0n) return "The contribution must be more than zero.";
+  if (period < c.minPeriod || period > c.maxPeriod) return "The period is too short or too long.";
+  if (window < c.minWindow || window > period) return "The bidding window must fit inside the period.";
+  if (onTime < 1 || onTime > window) return "The on-time limit must fit inside the bidding window.";
+  if (Number(terms.fillDeadline) <= now) return "The date to fill the circle by has passed.";
+  if (terms.maxDiscountBps > c.maxDiscountBps) return `The largest discount allowed is ${c.maxDiscountBps / 100}%.`;
+  if (terms.lateBps > c.maxLateBps) return `The late fee is at most ${c.maxLateBps / 100}%.`;
+  if (terms.holdbackBps > c.bps || terms.holdbackNewBps > c.bps) return "A holdback is at most 100%.";
+  return null;
+}
+
+/** Create a circle and take its first seat, with a session key: one mainnet transaction. */
+export async function createSteps(config: ChainConfig, a: { organiser: Address; terms: chit.Terms; mint: Address; openSession: Instruction | null }): Promise<{ circle: Address; steps: Step[] }> {
+  const circle = await chit.circlePda(config.program, a.organiser, a.terms.id);
+  const instructions = [await chit.createCircle(config.program, { organiser: a.organiser, terms: a.terms, mint: a.mint }), await chit.join(config.program, { wallet: a.organiser, circle, mint: a.mint })];
+  if (a.openSession) instructions.push(a.openSession);
+  return { circle, steps: [{ layer: "l1", label: "Create the circle", instructions }] };
+}
+
+/** Join with one mainnet transaction: the stake, a first deposit and the session key. */
+export async function joinSteps(config: ChainConfig, a: { wallet: Address; circle: Address; mint: Address; deposit: bigint; openSession: Instruction | null }): Promise<Step[]> {
+  const instructions = [await chit.join(config.program, { wallet: a.wallet, circle: a.circle, mint: a.mint })];
+  if (a.deposit > 0n) instructions.push(await chit.deposit(config.program, { wallet: a.wallet, circle: a.circle, mint: a.mint, k: 0, amount: a.deposit }));
+  if (a.openSession) instructions.push(a.openSession);
+  return [{ layer: "l1", label: "Join the circle", instructions }];
+}
+
+/** Top up: a mainnet deposit, then a credit in the rollup (which needs no signature of the member). */
+export async function topUpSteps(config: ChainConfig, view: CircleView, a: { wallet: Address; mint: Address; k: number; amount: bigint; openSession: Instruction | null }): Promise<Step[]> {
+  const instructions = [await chit.deposit(config.program, { wallet: a.wallet, circle: view.address, mint: a.mint, k: a.k, amount: a.amount })];
+  if (a.openSession) instructions.push(a.openSession);
+  const steps: Step[] = [{ layer: "l1", label: "Deposit", instructions }];
+  if (view.circle.status === chit.STATUS.active) steps.push({ layer: "rollup", label: "Credit the deposit", instructions: [await chit.credit(config.program, { circle: view.address, wallet: a.wallet })] });
+  return steps;
+}
+
+/** Pay this round's contribution by hand (when the automatic debit found the balance short). */
+export async function payDueSteps(config: ChainConfig, view: CircleView, who: Actor, k: number, maxAmount: bigint): Promise<Step[]> {
+  return [{ layer: "rollup", label: "Pay this round", instructions: [await chit.payDue(config.program, { actor: who, circle: view.address, k, maxAmount })] }];
+}
+
+/**
+ * Place a bid. A Tee circle stores the discount in the sealed book. A
+ * commit and reveal circle stores its commitment: keep `pending` (it
+ * holds the salt) and send `revealSteps` in the last quarter of the window.
+ */
+export async function bidSteps(config: ChainConfig, view: CircleView, who: Actor, seat: number, discountBps: number, salt: Uint8Array, sha256?: chit.Sha256): Promise<{ steps: Step[]; pending: PendingBid | null }> {
+  if (view.circle.sealing === chit.SEALING.tee) {
+    const bid = await chit.placeBidPlain(config.program, { actor: who, circle: view.address, seat, discountBps }, view.delegated ? config.validator : null);
+    return { steps: [{ layer: "rollup", label: "Place the bid", instructions: [bid] }], pending: null };
+  }
+  const commit = await chit.commitment(discountBps, salt, seat, sha256);
+  const bid = await chit.placeBid(config.program, { actor: who, circle: view.address, seat, commit });
+  return { steps: [{ layer: "rollup", label: "Commit the bid", instructions: [bid] }], pending: { round: view.circle.round, seat, discountBps, salt: chit.toHex(salt) } };
+}
+
+export async function revealSteps(config: ChainConfig, view: CircleView, who: Actor, pending: PendingBid): Promise<Step[]> {
+  const reveal = await chit.revealBid(config.program, { actor: who, circle: view.address, seat: pending.seat, discountBps: pending.discountBps, salt: chit.fromHex(pending.salt) });
+  return [{ layer: "rollup", label: "Reveal the bid", instructions: [reveal] }];
+}
+
+/**
+ * Withdraw: the rollup releases the amount and commits with an action that
+ * pays on mainnet. If that action is dropped, `payStep` does the same and
+ * anyone may send it.
+ */
+export async function withdrawSteps(config: ChainConfig, view: CircleView, who: Actor, mint: Address, k: number, amount: bigint): Promise<Step[]> {
+  const request = await chit.requestWithdrawal(config.program, { actor: who, circle: view.address, mint, k, amount }, view.delegated ? config.validator : null);
+  return [{ layer: "rollup", label: "Withdraw", instructions: [request] }];
+}
+
+export async function payStep(config: ChainConfig, circle: Address, wallet: Address, mint: Address, k: number): Promise<Step> {
+  return { layer: "l1", label: "Collect the payout", instructions: [await chit.pay(config.program, { circle, wallet, mint, k })] };
+}
+
+/** What a circle needs before its first round; anyone may send these. */
+export async function startSteps(config: ChainConfig, view: CircleView, payer: Address, seed: Uint8Array): Promise<Step[]> {
+  const { status } = view.committed;
+  if (status === chit.STATUS.forming) return [{ layer: "l1", label: "Draw the order", instructions: [await chit.start(config.program, { payer, circle: view.address, seed }, config.validator)] }];
+  if (status === chit.STATUS.drawn) return [{ layer: "l1", label: "Start the circle", instructions: [computeLimit(400_000), await chit.activate(config.program, { payer, circle: view.address }, config.validator)] }];
+  if (status === chit.STATUS.active && !view.live) return [{ layer: "rollup", label: "Open the circle's accounts", instructions: [await chit.seal(config.program, { payer, circle: view.address })] }];
+  return [];
+}
+
+/** Who signs in the rollup for `owner`: the session key while it is usable, else the owner (which then needs the wallet). */
+export const rollupActor = (owner: Address, session: SessionKey | null, now: number): Actor => actor(owner, session, now);
+
+export interface Signers {
+  /** The phone wallet: mainnet. */
+  wallet: SigningWallet;
+  /** The session key: the rollup. */
+  session: SigningWallet;
+}
+
+/** Sends the steps in order; a failure stops the rest and says why in the program's words. */
+export async function run(rpcs: Rpcs, config: ChainConfig, signers: Signers, steps: Step[], onStep?: (step: Step, index: number) => void): Promise<Executed[]> {
+  const done: Executed[] = [];
+  for (const [index, step] of steps.entries()) {
+    onStep?.(step, index);
+    const rollup = step.layer === "rollup" && config.validator !== null && config.validator !== ZERO_ADDRESS;
+    done.push(await execute(rollup ? rpcs.rollup : rpcs.l1, rollup ? signers.session : signers.wallet, step.instructions, { chain: config.cluster, explain: chit.explain }));
+  }
+  return done;
+}
