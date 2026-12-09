@@ -501,6 +501,28 @@ impl World {
         self.env.send_payer(self.start_ix(c, seed))
     }
 
+    /// The VRF program's callback: `on_draw` signed by its identity for
+    /// this program. Nobody holds a key for that address, so the
+    /// transaction goes in with LiteSVM's signature checks off; the program
+    /// still sees who the message says signed.
+    pub fn deliver_draw(&mut self, c: &Address, randomness: [u8; 32]) -> Sent {
+        let mut data = vec![ON_DRAW];
+        data.extend_from_slice(&randomness);
+        let ix = self.env.ix(data, vec![rs(VRF_CALLBACK_SIGNER), w(*c)]);
+        let message = solana_message::Message::new(&[ix], Some(&self.admin()));
+        self.env.svm = self.env.svm.clone().with_sigverify(false);
+        self.env.svm.expire_blockhash();
+        let mut tx = solana_transaction::Transaction::new_unsigned(message);
+        tx.message.recent_blockhash = self.env.svm.latest_blockhash();
+        let sent = self
+            .env
+            .svm
+            .send_transaction(tx)
+            .map_err(|f| format!("{:?} | {}", f.err, f.meta.pretty_logs()));
+        self.env.svm = self.env.svm.clone().with_sigverify(true);
+        sent
+    }
+
     pub fn activate(&mut self, c: &Address) -> Sent {
         let mut accounts = vec![
             ws(self.admin()),

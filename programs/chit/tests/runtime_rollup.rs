@@ -34,8 +34,6 @@ use rollup_kit_test::magic::args::{
     ActionArgs, BaseActionArgs, CommitAndUndelegateArgs, CommitTypeArgs, MagicIntentBundleArgs,
     ShortAccountMeta, UndelegateTypeArgs,
 };
-use solana_message::Message;
-use solana_transaction::Transaction;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Dlp {
@@ -76,34 +74,12 @@ fn world(dlp: Dlp) -> Option<World> {
     Some(world)
 }
 
-/// The VRF program's callback: `on_draw` signed by its identity for this
-/// program. Nobody holds a key for that address, so the transaction goes in
-/// with signature checks off; the program still sees who the message says
-/// signed.
-fn deliver_draw(world: &mut World, c: &Address, randomness: [u8; 32]) -> Sent {
-    let mut data = vec![ON_DRAW];
-    data.extend_from_slice(&randomness);
-    let ix = world.env.ix(data, vec![rs(VRF_CALLBACK_SIGNER), w(*c)]);
-    let message = Message::new(&[ix], Some(&world.admin()));
-    world.env.svm = world.env.svm.clone().with_sigverify(false);
-    world.env.svm.expire_blockhash();
-    let mut tx = Transaction::new_unsigned(message);
-    tx.message.recent_blockhash = world.env.svm.latest_blockhash();
-    let sent = world
-        .env
-        .svm
-        .send_transaction(tx)
-        .map_err(|f| format!("{:?} | {}", f.err, f.meta.pretty_logs()));
-    world.env.svm = world.env.svm.clone().with_sigverify(true);
-    sent
-}
-
 /// A full circle, drawn through the callback, in seat order, delegated and
 /// shown as the rollup sees it; not sealed.
 fn delegated(world: &mut World, t: &Terms, funds: u64) -> (Address, Vec<Keypair>) {
     let (c, members) = world.forming(t, USDC, funds);
     world.start(&c, [1; 32]).expect("start");
-    deliver_draw(world, &c, [2; 32]).expect("on_draw");
+    world.deliver_draw(&c, [2; 32]).expect("on_draw");
     world.in_seat_order(&c);
     world.activate(&c).expect("activate");
     world.env.enter_rollup(&[c, book(&c)]);
@@ -366,13 +342,13 @@ fn start_asks_for_randomness_and_the_callback_draws() {
     // The callback: the order is the shuffle of the delivered randomness.
     let mut expected = world.circle(&c);
     draw(&mut expected, &[42; 32]);
-    deliver_draw(&mut world, &c, [42; 32]).expect("on_draw");
+    world.deliver_draw(&c, [42; 32]).expect("on_draw");
     let circle = world.circle(&c);
     assert_eq!((circle.status, circle.rounds), (STATUS_DRAWN, 4));
     assert_eq!(circle.order, expected.order);
     // A second delivery changes nothing.
     assert_err(
-        deliver_draw(&mut world, &c, [43; 32]),
+        world.deliver_draw(&c, [43; 32]),
         Error::CircleNotForming,
     );
     assert_eq!(world.circle(&c).order, expected.order);
@@ -384,7 +360,7 @@ fn start_asks_for_randomness_and_the_callback_draws() {
     let (c, members_2) = world.forming(&t, USDC, 200 * ONE);
     world.start(&c, [6; 32]).unwrap();
     world.leave(&members_2[3], &c).unwrap();
-    assert_err(deliver_draw(&mut world, &c, [44; 32]), Error::TooEarly);
+    assert_err(world.deliver_draw(&c, [44; 32]), Error::TooEarly);
     assert_eq!(world.circle(&c).status, STATUS_FORMING);
 }
 
@@ -396,7 +372,7 @@ fn activation_delegates(dlp: Dlp) {
     let (c, members) = world.forming(&t, USDC, 1_000 * ONE);
     let m = keys(&members);
     world.start(&c, [1; 32]).unwrap();
-    deliver_draw(&mut world, &c, [2; 32]).unwrap();
+    world.deliver_draw(&c, [2; 32]).unwrap();
     let drawn = world.circle(&c);
 
     // Both tails are needed, each for its own account.
