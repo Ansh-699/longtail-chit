@@ -130,12 +130,13 @@ fn take_alt(bucket: &mut u64, need: &mut u64, alt_px: u64) -> u64 {
     if *need == 0 || *bucket == 0 || alt_px == 0 {
         return 0;
     }
-    let want = alt_amount(*need, alt_px).unwrap_or(u64::MAX);
-    let taken = (*bucket).min(want);
+    // What the whole need costs; no amount fits when the price is tiny.
+    let want = alt_amount(*need, alt_px).ok();
+    let taken = want.map_or(*bucket, |want| (*bucket).min(want));
     *bucket -= taken;
     // A partial take is worth less than the need: `taken < want` means
     // `taken * alt_px < need * scale`.
-    *need = if taken == want {
+    *need = if want == Some(taken) {
         0
     } else {
         need.saturating_sub(alt_worth(taken, alt_px))
@@ -243,11 +244,14 @@ pub fn open_round(
         if seat.status != SEAT_ACTIVE || seat.paid_round == round {
             continue;
         }
+        // A price at which the contribution has no amount in the other
+        // token (none posted, or too small to count) means that token
+        // cannot pay; it must not stop the round from opening.
+        let alt = alt_amount(due, alt_px).ok();
         if seat.bal[0] >= due {
             seat.bal[0] -= due;
             add(&mut circle.pot[0], due)?;
-        } else if alt_px > 0 && seat.bal[1] >= alt_amount(due, alt_px)? {
-            let alt = alt_amount(due, alt_px)?;
+        } else if let Some(alt) = alt.filter(|alt| seat.bal[1] >= *alt) {
             seat.bal[1] -= alt;
             add(&mut circle.pot[1], alt)?;
         } else {
@@ -964,6 +968,42 @@ mod tests {
         assert_eq!(t.circle.seat[0].bal[1], 1_000_000_000);
         assert_eq!(t.circle.seat[1].paid_round, 0);
         assert_eq!(t.live.alt_px, px);
+    }
+
+    #[test]
+    fn a_price_too_small_to_pay_at_does_not_stop_a_round() {
+        // At one part in 1e12 of an atom, 100 USDC has no amount in the
+        // other token that fits. The seat simply has not paid.
+        let mut t = Table::new(3, 0);
+        t.circle.alt_index = 0;
+        for seat in t.circle.seat.iter_mut().take(3) {
+            seat.credited[0] = 0;
+        }
+        const HOARD: u64 = 1_000_000_000_000_000_000; // worth 1 USDC at that price
+        t.circle.seat[0].bal[1] = HOARD;
+        t.circle.seat[0].credited[1] = HOARD;
+        assert_eq!(alt_amount(DUE, 1), Err(Error::InvalidAmount));
+        open_round(&mut t.circle, &mut t.book, &mut t.live, USD, 1, 2_000).unwrap();
+        balanced(&t.circle);
+        assert_eq!((t.circle.phase, t.circle.pot), (PHASE_OPEN, [0, 0]));
+        assert_eq!(t.circle.seat[0].paid_round, 0);
+        // The cover takes the whole balance for what it is worth, which
+        // leaves 104 of the 105 owed unpaid.
+        let mut seat = t.circle.seat[0];
+        assert_eq!(
+            cover(&mut seat, 105_000_000, 1),
+            Cover {
+                pot: [0, HOARD],
+                short: 104_000_000,
+                backed: true
+            }
+        );
+        // Even the largest balance there can be does not count as paid.
+        seat.bal[1] = u64::MAX;
+        assert_eq!(cover(&mut seat, 105_000_000, 1).short, 105_000_000 - 18_446_744);
+        // So the settlement forces the seat instead of failing.
+        let outcome = t.settle();
+        assert_eq!((outcome.winner, outcome.forced), (0, true));
     }
 
     #[test]
