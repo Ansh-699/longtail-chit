@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import * as push from "../push.ts";
 import * as tee from "../tee.ts";
-import { accountAddress, connect, signMessage, walletSigner, type Transact } from "../wallet.ts";
+import { accountAddress, connect, SIGN_IN, signMessage, walletSigner, type Transact } from "../wallet.ts";
 import { pushMessage, sgtMessage, workerClient, WorkerError } from "../worker.ts";
 import { fixture, memoryStore } from "./helpers.ts";
 
@@ -153,10 +153,14 @@ describe("the phone wallet", () => {
 
   it("connects and signs in with one authorisation", async () => {
     const { transact, seen } = fakeWallet();
-    const connected = await connect(transact, "solana:devnet", "auth-1");
+    const connected = await connect(transact, "solana:devnet", "auth-1", SIGN_IN);
     expect(connected).toEqual({ address: wallet, authToken: "auth-2", signIn: { message: "bXNn", signature: "c2ln" } });
     expect(seen[0]).toMatchObject({ chain: "solana:devnet", auth_token: "auth-1", sign_in_payload: { statement: "Sign in to Chit" } });
     expect(accountAddress(base64)).toBe(wallet);
+    // Without a payload the wallet only connects.
+    const plain = await connect(transact, "solana:mainnet");
+    expect(plain.signIn).toBeNull();
+    expect("sign_in_payload" in seen[1]).toBe(false);
   });
 
   it("signs a transaction and a message through the same wallet", async () => {

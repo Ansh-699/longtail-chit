@@ -38,15 +38,17 @@ export interface Connected {
 /** Mobile Wallet Adapter returns the account as base64 of its 32 bytes. */
 export const accountAddress = (base64: string): Address => getAddressDecoder().decode(fromBase64(base64));
 
-/** Connects the wallet and signs in with one prompt. */
-export async function connect(transact: Transact, chain: "solana:devnet" | "solana:mainnet", authToken?: string): Promise<Connected> {
+export const SIGN_IN = { domain: "chit.ansht.in", statement: "Sign in to Chit", uri: APP_IDENTITY.uri };
+
+/**
+ * Connects the wallet. With `signIn` the same prompt also signs a
+ * Sign-In-With-Solana message of the wallet's making; a login that needs
+ * its own message (Privy's carries a server nonce) connects without it and
+ * asks for `signMessage` next.
+ */
+export async function connect(transact: Transact, chain: "solana:devnet" | "solana:mainnet", authToken?: string, signIn?: typeof SIGN_IN): Promise<Connected> {
   return transact(async (wallet) => {
-    const result = await wallet.authorize({
-      identity: APP_IDENTITY,
-      chain,
-      auth_token: authToken,
-      sign_in_payload: { domain: "chit.ansht.in", statement: "Sign in to Chit", uri: APP_IDENTITY.uri },
-    });
+    const result = await wallet.authorize({ identity: APP_IDENTITY, chain, auth_token: authToken, ...(signIn ? { sign_in_payload: signIn } : {}) });
     const account = result.accounts[0];
     if (!account) throw new Error("The wallet returned no account.");
     const signed = result.sign_in_result;

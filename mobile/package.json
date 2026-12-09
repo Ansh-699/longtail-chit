@@ -1,0 +1,45 @@
+{
+  "name": "chit-mobile",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Chit for Android (Seeker): savings circles with sealed-bid rounds. Written by hand to the layout of Solana Mobile's Expo template; not installed, built or run yet.",
+  "main": "expo-router/entry",
+  "scripts": {
+    "start": "expo start --dev-client",
+    "android": "expo run:android",
+    "typecheck": "tsc --noEmit",
+    "build:preview": "eas build --profile preview --platform android",
+    "build:production": "eas build --profile production --platform android"
+  },
+  "dependencies": {
+    "@privy-io/expo": "~0.81.1",
+    "@react-native-community/slider": "~5.2.2",
+    "@solana-mobile/mobile-wallet-adapter-protocol": "~3.0.2",
+    "@solana/kit": "5.5.1",
+    "@solana/webcrypto-ed25519-polyfill": "~8.6.0",
+    "chit-client": "file:../clients/chit",
+    "expo": "~58.1.2",
+    "expo-camera": "~58.0.14",
+    "expo-constants": "~58.0.16",
+    "expo-crypto": "~58.0.9",
+    "expo-dev-client": "~58.0.22",
+    "expo-linking": "~58.0.17",
+    "expo-notifications": "~58.1.11",
+    "expo-router": "~58.0.35",
+    "expo-secure-store": "~58.0.4",
+    "expo-status-bar": "~58.0.6",
+    "react": "19.3.1",
+    "react-native": "0.89.0",
+    "react-native-android-widget": "~0.26.1",
+    "react-native-get-random-values": "~2.1.0",
+    "react-native-qrcode-svg": "~6.3.58",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-screens": "~4.31.0",
+    "react-native-svg": "~15.16.2",
+    "rollup-kit-web": "file:../../rollup-kit"
+  },
+  "devDependencies": {
+    "@types/react": "~19.3.3",
+    "typescript": "5.8.3"
+  }
+}
