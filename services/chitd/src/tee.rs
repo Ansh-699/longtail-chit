@@ -109,7 +109,8 @@ mod tests {
                 "/auth/login",
                 post(|Json(body): Json<Value>| async move {
                     let pubkey = body["pubkey"].as_str().unwrap();
-                    let key: [u8; 32] = bs58::decode(pubkey).into_vec().unwrap().try_into().unwrap();
+                    let key: [u8; 32] =
+                        bs58::decode(pubkey).into_vec().unwrap().try_into().unwrap();
                     let signature: [u8; 64] = bs58::decode(body["signature"].as_str().unwrap())
                         .into_vec()
                         .unwrap()
@@ -122,9 +123,15 @@ mod tests {
                             .verify(challenge.as_bytes(), &Signature::from_bytes(&signature))
                             .is_ok();
                     if valid {
-                        (StatusCode::OK, Json(json!({"token": format!("token-{pubkey}"), "expiresAt": 2_000})))
+                        (
+                            StatusCode::OK,
+                            Json(json!({"token": format!("token-{pubkey}"), "expiresAt": 2_000})),
+                        )
                     } else {
-                        (StatusCode::UNAUTHORIZED, Json(json!({"error": "bad signature"})))
+                        (
+                            StatusCode::UNAUTHORIZED,
+                            Json(json!({"error": "bad signature"})),
+                        )
                     }
                 }),
             );
@@ -143,23 +150,38 @@ mod tests {
         let pubkey = b58(&key.verifying_key().to_bytes());
         assert_eq!(
             token,
-            Token { token: format!("token-{pubkey}"), expires_at: Some(2_000) }
+            Token {
+                token: format!("token-{pubkey}"),
+                expires_at: Some(2_000)
+            }
         );
         assert_eq!(
             rpc_url("https://rollup.example", &token.token),
             format!("https://rollup.example?token=token-{pubkey}")
         );
-        assert_eq!(rpc_url("https://rollup.example/?a=1", "t"), "https://rollup.example/?a=1&token=t");
+        assert_eq!(
+            rpc_url("https://rollup.example/?a=1", "t"),
+            "https://rollup.example/?a=1&token=t"
+        );
         assert!(!expiring(&token, 1_000, 600));
         assert!(expiring(&token, 1_400, 600));
-        assert!(!expiring(&Token { token: "t".into(), expires_at: None }, u64::MAX, 600));
+        assert!(!expiring(
+            &Token {
+                token: "t".into(),
+                expires_at: None
+            },
+            u64::MAX,
+            600
+        ));
     }
 
     #[tokio::test]
     async fn a_dead_endpoint_is_an_error_without_the_url() {
         let key = SigningKey::from_bytes(&[7; 32]);
         let http = reqwest::Client::new();
-        let error = login(&http, "http://127.0.0.1:9/secret-path", &key).await.unwrap_err();
+        let error = login(&http, "http://127.0.0.1:9/secret-path", &key)
+            .await
+            .unwrap_err();
         assert!(!format!("{error:#}").contains("secret-path"), "{error:#}");
     }
 

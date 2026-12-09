@@ -13,12 +13,25 @@ use feed_kit::solana::Pubkey;
 pub enum BotMove {
     Join,
     /// Enough of the practice mint for every round.
-    Deposit { amount: u64 },
+    Deposit {
+        amount: u64,
+    },
     /// Tee circles: a plain discount.
-    Bid { seat: u8, discount_bps: u16 },
+    Bid {
+        seat: u8,
+        discount_bps: u16,
+    },
     /// Commit and reveal circles.
-    Commit { seat: u8, discount_bps: u16, salt: [u8; 32] },
-    Reveal { seat: u8, discount_bps: u16, salt: [u8; 32] },
+    Commit {
+        seat: u8,
+        discount_bps: u16,
+        salt: [u8; 32],
+    },
+    Reveal {
+        seat: u8,
+        discount_bps: u16,
+        salt: [u8; 32],
+    },
 }
 
 /// A commitment the bot made this round and has to reveal.
@@ -107,7 +120,8 @@ pub fn bot_move(
 
 /// Two rolls in three bid, somewhere up to the circle's maximum discount.
 fn pick(circle: &Circle, roll: u64) -> Option<u16> {
-    (!roll.is_multiple_of(3)).then(|| ((roll / 3) % (u64::from(circle.max_discount_bps) + 1)) as u16)
+    (!roll.is_multiple_of(3))
+        .then(|| ((roll / 3) % (u64::from(circle.max_discount_bps) + 1)) as u16)
 }
 
 #[cfg(test)]
@@ -151,7 +165,10 @@ mod tests {
     #[test]
     fn a_bot_joins_and_funds_practice_circles_only() {
         let circle = practice(SEALING_TEE);
-        assert_eq!(bot_move(&circle, None, &BOT, 0, None, 0, 1), Some(BotMove::Join));
+        assert_eq!(
+            bot_move(&circle, None, &BOT, 0, None, 0, 1),
+            Some(BotMove::Join)
+        );
         let mut real = practice(SEALING_TEE);
         real.flags = 0;
         assert_eq!(bot_move(&real, None, &BOT, 0, None, 0, 1), None);
@@ -165,7 +182,9 @@ mod tests {
         joined.seat[1].member = BOT;
         assert_eq!(
             bot_move(&joined, None, &BOT, 1_000_000, None, 0, 1),
-            Some(BotMove::Deposit { amount: FUNDED - 1_000_000 })
+            Some(BotMove::Deposit {
+                amount: FUNDED - 1_000_000
+            })
         );
         assert_eq!(bot_move(&joined, None, &BOT, FUNDED, None, 0, 1), None);
     }
@@ -176,7 +195,10 @@ mod tests {
         // Roll 4: bids (4 % 3 != 0) one basis point (4 / 3).
         assert_eq!(
             bot_move(&circle, None, &BOT, FUNDED, None, 1_010, 4),
-            Some(BotMove::Bid { seat: 1, discount_bps: 1 })
+            Some(BotMove::Bid {
+                seat: 1,
+                discount_bps: 1
+            })
         );
         // Roll 3 sits the round out.
         assert_eq!(bot_move(&circle, None, &BOT, FUNDED, None, 1_010, 3), None);
@@ -189,8 +211,15 @@ mod tests {
             }
         }
         // Already in the book, the window over, not paid, or already won.
-        let placed = Entry { value: 1, at: 1_005, commit: [0; 32] };
-        assert_eq!(bot_move(&circle, Some(&placed), &BOT, FUNDED, None, 1_010, 4), None);
+        let placed = Entry {
+            value: 1,
+            at: 1_005,
+            commit: [0; 32],
+        };
+        assert_eq!(
+            bot_move(&circle, Some(&placed), &BOT, FUNDED, None, 1_010, 4),
+            None
+        );
         assert_eq!(bot_move(&circle, None, &BOT, FUNDED, None, 1_040, 4), None);
         let mut unpaid = seated(SEALING_TEE);
         unpaid.seat[1].paid_round = 0;
@@ -207,8 +236,11 @@ mod tests {
     fn a_bot_commits_early_and_reveals_in_the_last_quarter() {
         let circle = seated(SEALING_COMMIT_REVEAL);
         // The window is 1,000..1,040 and reveals start at 1,030.
-        let Some(BotMove::Commit { seat, discount_bps, salt }) =
-            bot_move(&circle, None, &BOT, FUNDED, None, 1_010, 4)
+        let Some(BotMove::Commit {
+            seat,
+            discount_bps,
+            salt,
+        }) = bot_move(&circle, None, &BOT, FUNDED, None, 1_010, 4)
         else {
             panic!("a commitment");
         };
@@ -216,14 +248,29 @@ mod tests {
         assert_ne!(salt, [0; 32]);
         // Too late to commit.
         assert_eq!(bot_move(&circle, None, &BOT, FUNDED, None, 1_030, 4), None);
-        let mut pending = Pending { round: 1, discount_bps, salt, revealed: false };
-        assert_eq!(bot_move(&circle, None, &BOT, FUNDED, Some(&pending), 1_029, 4), None);
+        let mut pending = Pending {
+            round: 1,
+            discount_bps,
+            salt,
+            revealed: false,
+        };
+        assert_eq!(
+            bot_move(&circle, None, &BOT, FUNDED, Some(&pending), 1_029, 4),
+            None
+        );
         assert_eq!(
             bot_move(&circle, None, &BOT, FUNDED, Some(&pending), 1_030, 4),
-            Some(BotMove::Reveal { seat, discount_bps, salt })
+            Some(BotMove::Reveal {
+                seat,
+                discount_bps,
+                salt
+            })
         );
         pending.revealed = true;
-        assert_eq!(bot_move(&circle, None, &BOT, FUNDED, Some(&pending), 1_031, 4), None);
+        assert_eq!(
+            bot_move(&circle, None, &BOT, FUNDED, Some(&pending), 1_031, 4),
+            None
+        );
         // A commitment from an earlier round is forgotten.
         pending.round = 0;
         assert!(matches!(

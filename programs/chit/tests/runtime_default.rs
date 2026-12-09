@@ -57,7 +57,12 @@ fn a_seat_that_cannot_pay_before_winning_is_forced_to_win() {
     // Pot: three contributions and its stake, 350. At 5% the payout is
     // 332.5, all of it held and none released.
     assert_eq!(
-        (forced.stake, forced.bal[0], forced.held[0], forced.release[0]),
+        (
+            forced.stake,
+            forced.bal[0],
+            forced.held[0],
+            forced.release[0]
+        ),
         (0, 0, 332_500_000, 0)
     );
     assert_eq!(
@@ -86,7 +91,10 @@ fn a_seat_that_cannot_pay_before_winning_is_forced_to_win() {
     }
     assert_eq!(world.circle(&c).phase, PHASE_DONE);
     let seat = world.seat(&c, &m[1]);
-    assert_eq!((seat.on_time, seat.late, seat.paid_total), (0, 0, 350 * ONE));
+    assert_eq!(
+        (seat.on_time, seat.late, seat.paid_total),
+        (0, 0, 350 * ONE)
+    );
 
     // What is left of the payout comes back at the end. Nobody lost money.
     let paid = finish_and_pay(&mut world, &c, &m);
@@ -310,7 +318,10 @@ fn a_defaulted_seat_is_out_of_the_circle() {
     }
     world.round(&c, &[(&members[5], 1_000)]);
     let seat = world.seat(&c, &m[0]);
-    assert_eq!((seat.status, seat.held[0], seat.stake), (SEAT_DEFAULTED, 0, 0));
+    assert_eq!(
+        (seat.status, seat.held[0], seat.stake),
+        (SEAT_DEFAULTED, 0, 0)
+    );
     world.assert_solvent(&c, &m);
 
     // Round 6: it is not charged, gets no share and cannot act.

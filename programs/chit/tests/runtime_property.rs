@@ -246,7 +246,11 @@ impl Walk {
         if self.world.post(UNIT_USD as u8, self.unit_px, 0).is_err() {
             self.unit_px = self.world.env.get::<Ref>(&reference()).slots[0].px.value;
         }
-        if self.world.post(UNIT_SLOTS as u8, self.alt_px, flags).is_err() {
+        if self
+            .world
+            .post(UNIT_SLOTS as u8, self.alt_px, flags)
+            .is_err()
+        {
             self.alt_px = self.world.env.get::<Ref>(&reference()).slots[UNIT_SLOTS]
                 .px
                 .value;
@@ -294,8 +298,7 @@ impl Walk {
         let winner = &after.seat[after.last_winner as usize];
         assert_eq!(winner.won, before.round, "the winner won this round");
         assert_eq!(
-            before.seat[after.last_winner as usize].won,
-            0,
+            before.seat[after.last_winner as usize].won, 0,
             "and had not won before"
         );
         if winner.flags & SEAT_FORCED != 0 && before.seat[after.last_winner as usize].flags == 0 {
@@ -348,8 +351,7 @@ impl Walk {
                 }
             }
             32..=45 => {
-                let discount =
-                    self.rng.below(u64::from(circle.max_discount_bps) + 40) as u16;
+                let discount = self.rng.below(u64::from(circle.max_discount_bps) + 40) as u16;
                 if self.tee {
                     if self.world.plain_bid(&member, &c, discount).is_ok() {
                         self.stats.bids += 1;
@@ -427,7 +429,10 @@ impl Walk {
         let mainnet: Circle = read(&self.l1);
         for k in 0..TOKENS {
             let (held, owed_side) = ledger(&circle, k);
-            assert_eq!(held, owed_side, "step {step}, token {k}: the circle's ledger");
+            assert_eq!(
+                held, owed_side,
+                "step {step}, token {k}: the circle's ledger"
+            );
             let mut total = u128::from(circle.pot[k]) + u128::from(circle.carry[k]);
             for member in &self.members {
                 let wallet = member.pubkey();
@@ -599,7 +604,10 @@ fn the_vaults_cover_every_claim_across_random_histories() {
     println!("total: {total:?}");
     // The walk went everywhere it was meant to.
     assert!(total.settled >= 40, "{total:?}");
-    assert!(total.forced > 0 && total.covered > 0 && total.defaults > 0, "{total:?}");
+    assert!(
+        total.forced > 0 && total.covered > 0 && total.defaults > 0,
+        "{total:?}"
+    );
     assert!(total.dividends > 0 && total.alt_pots > 0, "{total:?}");
     assert!(total.reveals > 0 && total.hand_payments > 0, "{total:?}");
     assert!(total.withdrawals > 20 && total.payouts > 20, "{total:?}");

@@ -83,7 +83,11 @@ async fn poll(client: Client, feed: SharedFeed, alt: Option<Alt>, every: Duratio
             ("vs_currencies", reporter::VS),
             ("include_last_updated_at", "true"),
         ];
-        match client.get::<Value>("simple/price", &query).await.and_then(|raw| reporter::parse_units(&raw)) {
+        match client
+            .get::<Value>("simple/price", &query)
+            .await
+            .and_then(|raw| reporter::parse_units(&raw))
+        {
             Ok(prices) => feed.lock().expect("feed lock").units = Some(prices),
             Err(error) => tracing::warn!("units: {error:#}"),
         }
@@ -100,9 +104,19 @@ async fn poll(client: Client, feed: SharedFeed, alt: Option<Alt>, every: Duratio
                         info_at = Some(std::time::Instant::now());
                     }
                 }
-                let thin = reporter::refused(&serde_json::json!({"data": {"attributes": {"freeze_authority": "no"}}}), &pool);
-                let usdc_usd = feed.lock().expect("feed lock").units.map(|prices| prices.usdc[0]);
-                if let (Some(price), Some(usdc_usd)) = (reporter::sale_price_usd(&pool, reporter::SALE_USD), usdc_usd) {
+                let thin = reporter::refused(
+                    &serde_json::json!({"data": {"attributes": {"freeze_authority": "no"}}}),
+                    &pool,
+                );
+                let usdc_usd = feed
+                    .lock()
+                    .expect("feed lock")
+                    .units
+                    .map(|prices| prices.usdc[0]);
+                if let (Some(price), Some(usdc_usd)) = (
+                    reporter::sale_price_usd(&pool, reporter::SALE_USD),
+                    usdc_usd,
+                ) {
                     let value = reporter::alt_value(price, usdc_usd, alt.decimals);
                     feed.lock().expect("feed lock").alt =
                         Some((value, now_s(), reporter::alt_flags(refuse || thin)));
@@ -129,7 +143,14 @@ async fn run(config: Config) -> Result<()> {
         // Rebuild the clients in place if restarts ever get in the way.
         if let Some(expires_at) = token.expires_at {
             tokio::spawn(async move {
-                while !tee::expiring(&tee::Token { token: String::new(), expires_at: Some(expires_at) }, now_s(), TOKEN_MARGIN_S) {
+                while !tee::expiring(
+                    &tee::Token {
+                        token: String::new(),
+                        expires_at: Some(expires_at),
+                    },
+                    now_s(),
+                    TOKEN_MARGIN_S,
+                ) {
                     tokio::time::sleep(Duration::from_secs(30)).await;
                 }
                 tracing::info!("the private rollup token is ending: restarting for a new one");
@@ -185,7 +206,14 @@ async fn run(config: Config) -> Result<()> {
             },
             move |post| {
                 let flags = reporter::flags(&flags.lock().expect("feed lock"), slot);
-                chit.post_ref(&me, slot, post.value, post.confidence, post.publish_time, flags)
+                chit.post_ref(
+                    &me,
+                    slot,
+                    post.value,
+                    post.confidence,
+                    post.publish_time,
+                    flags,
+                )
             },
         ));
     }
@@ -240,7 +268,10 @@ mod tests {
     #[test]
     fn a_slot_offset_points_at_its_value() {
         // 16 bytes of header, then 64 bytes a slot with the value first.
-        assert_eq!((slot_offset(0), slot_offset(1), slot_offset(14)), (16, 80, 912));
+        assert_eq!(
+            (slot_offset(0), slot_offset(1), slot_offset(14)),
+            (16, 80, 912)
+        );
         assert_eq!(slot_offset(15) + size_of::<RefSlot>(), size_of::<Ref>());
     }
 }

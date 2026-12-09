@@ -229,7 +229,10 @@ mod tests {
     fn a_circle_on_schedule_needs_nothing() {
         let (circle, live, receipts) = (circle(), live(0), receipts());
         // One second before the grace period ends the crank is still trusted.
-        assert_eq!(rollup(&circle, Some(&live), &receipts, 9_000 + GRACE - 1), []);
+        assert_eq!(
+            rollup(&circle, Some(&live), &receipts, 9_000 + GRACE - 1),
+            []
+        );
     }
 
     #[test]
@@ -243,7 +246,10 @@ mod tests {
         circle.phase = PHASE_OPEN;
         circle.round_open_at = 9_010;
         let open = live(1);
-        assert_eq!(rollup(&circle, Some(&open), &receipts, 9_410 + GRACE - 1), []);
+        assert_eq!(
+            rollup(&circle, Some(&open), &receipts, 9_410 + GRACE - 1),
+            []
+        );
         assert_eq!(
             rollup(&circle, Some(&open), &receipts, 9_410 + GRACE),
             [Action::Tick]
@@ -266,7 +272,10 @@ mod tests {
         // A new `Live` in the middle of a round: tick opens it again at once.
         circle.phase = PHASE_OPEN;
         circle.round_open_at = NOW - 5;
-        assert_eq!(rollup(&circle, Some(&live(0)), &receipts, NOW), [Action::Tick]);
+        assert_eq!(
+            rollup(&circle, Some(&live(0)), &receipts, NOW),
+            [Action::Tick]
+        );
         // The crank is gone.
         let view = View {
             now: NOW,
@@ -303,7 +312,10 @@ mod tests {
         assert_eq!(
             rollup(&circle, Some(&live(0)), &receipts, 9_000),
             [
-                Action::Pay { wallet: [8; 32], k: 0 },
+                Action::Pay {
+                    wallet: [8; 32],
+                    k: 0
+                },
                 Action::Credit { wallet: WALLETS[2] }
             ]
         );
@@ -393,7 +405,10 @@ mod tests {
         receipts[0].paid[0] = 550;
         let pays: Vec<Action> = WALLETS[1..]
             .iter()
-            .map(|wallet| Action::Pay { wallet: *wallet, k: 0 })
+            .map(|wallet| Action::Pay {
+                wallet: *wallet,
+                k: 0,
+            })
             .collect();
         assert_eq!(rollup(&circle, Some(&live(0)), &receipts, NOW), pays);
         // Back on mainnet: every seat not yet recorded.
@@ -448,7 +463,10 @@ mod tests {
         let organiser = key(&f["inputs"]["organiser"]);
         assert_eq!((circle.status, circle.round), (STATUS_ACTIVE, 2));
         assert_eq!(receipt.wallet, organiser);
-        assert_eq!((receipt.paid[0], circle.seat[0].withdrawn[0]), (25_000_000, 25_000_000));
+        assert_eq!(
+            (receipt.paid[0], circle.seat[0].withdrawn[0]),
+            (25_000_000, 25_000_000)
+        );
         // Not a circle, and not long enough.
         assert!(read::<Circle>(&bytes("receipt")).is_none());
         assert!(read::<Receipt>(&bytes("receipt")[..100]).is_none());

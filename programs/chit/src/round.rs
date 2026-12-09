@@ -1000,7 +1000,10 @@ mod tests {
         );
         // Even the largest balance there can be does not count as paid.
         seat.bal[1] = u64::MAX;
-        assert_eq!(cover(&mut seat, 105_000_000, 1).short, 105_000_000 - 18_446_744);
+        assert_eq!(
+            cover(&mut seat, 105_000_000, 1).short,
+            105_000_000 - 18_446_744
+        );
         // So the settlement forces the seat instead of failing.
         let outcome = t.settle();
         assert_eq!((outcome.winner, outcome.forced), (0, true));

@@ -122,7 +122,10 @@ impl Chit {
             .to_bytes()
     }
     pub fn permission(&self, account: &Pubkey) -> Pubkey {
-        find_program_address(&[b"permission:", account], &acl::PERMISSION_PROGRAM_ID.to_bytes())
+        find_program_address(
+            &[b"permission:", account],
+            &acl::PERMISSION_PROGRAM_ID.to_bytes(),
+        )
     }
 
     fn commit_tail(&self) -> Vec<AccountMeta> {
@@ -141,7 +144,10 @@ impl Chit {
         vec![
             w(self.pda(&[b"buffer", account])),
             w(find_program_address(&[b"delegation", account], &dlp)),
-            w(find_program_address(&[b"delegation-metadata", account], &dlp)),
+            w(find_program_address(
+                &[b"delegation-metadata", account],
+                &dlp,
+            )),
             r(dlp),
             r(self.program),
         ]
@@ -526,7 +532,13 @@ pub(crate) mod tests {
         same(
             &f,
             "deposit",
-            chit.deposit(&organiser, &circle, &usdc, number(&d["k"]) as u8, number(&d["amount"])),
+            chit.deposit(
+                &organiser,
+                &circle,
+                &usdc,
+                number(&d["k"]) as u8,
+                number(&d["amount"]),
+            ),
         );
         same(&f, "pay", chit.pay(&circle, &organiser, &usdc, 0));
         same(&f, "record", chit.record_seat(&circle, 0, &organiser));
@@ -546,7 +558,10 @@ pub(crate) mod tests {
         same(&f, "seal", chit.seal(&admin, &circle));
         same(&f, "credit", chit.credit(&circle, &member1));
         let bid = &i["bid"];
-        let (seat, bps) = (number(&bid["seat"]) as u8, number(&bid["discountBps"]) as u16);
+        let (seat, bps) = (
+            number(&bid["seat"]) as u8,
+            number(&bid["discountBps"]) as u16,
+        );
         let (salt, commit) = (array(&bid["salt"]), array(&bid["commit"]));
         assert_eq!(chit::sealed::commitment(bps, &salt, seat), commit);
         same(

@@ -40,11 +40,18 @@ fn init_config_sets_the_roles_once() {
     for index in [1, 2] {
         let mut bad = accounts.clone();
         bad[index] = w(record(&admin));
-        assert_err(init(&mut world, data.clone(), bad), KitError::InvalidAccount);
+        assert_err(
+            init(&mut world, data.clone(), bad),
+            KitError::InvalidAccount,
+        );
     }
     // Short or trailing data; no main mint; the same mint twice.
     assert_err(
-        init(&mut world, data[..data.len() - 1].to_vec(), accounts.clone()),
+        init(
+            &mut world,
+            data[..data.len() - 1].to_vec(),
+            accounts.clone(),
+        ),
         KitError::InvalidInstruction,
     );
     let mut long = data.clone();
@@ -116,16 +123,17 @@ fn only_the_admin_changes_the_config() {
         .unwrap();
     let state = world.env.get::<Config>(&config());
     assert_eq!(state.pause, PAUSE_CIRCLES | PAUSE_PAYOUTS);
-    assert_eq!(state.admin, admin.pubkey().to_bytes(), "zero keeps the admin");
+    assert_eq!(
+        state.admin,
+        admin.pubkey().to_bytes(),
+        "zero keeps the admin"
+    );
 
     // The admin hands the role over and loses it.
     world
         .set_config_as(&admin, stranger.pubkey().to_bytes(), 0)
         .unwrap();
-    assert_err(
-        world.set_config_as(&admin, [0; 32], 0),
-        Error::Unauthorized,
-    );
+    assert_err(world.set_config_as(&admin, [0; 32], 0), Error::Unauthorized);
     world
         .set_config_as(&stranger, [0; 32], PAUSE_DEPOSITS)
         .unwrap();
@@ -154,10 +162,7 @@ fn the_attester_writes_the_genesis_token_into_the_record() {
 
     world.attest_as(&attester, &wallet, [9; 32]).unwrap();
     let state = world.record(&wallet);
-    assert_eq!(
-        (state.wallet, state.sgt_mint),
-        (wallet.to_bytes(), [9; 32])
-    );
+    assert_eq!((state.wallet, state.sgt_mint), (wallet.to_bytes(), [9; 32]));
     assert_eq!((state.circles_done, state.defaults), (0, 0));
     // A second attestation replaces the mint and keeps the history.
     let mut history = world.record(&wallet);
@@ -228,7 +233,10 @@ fn create_circle_writes_the_terms_and_opens_the_vault() {
     assert!(circle.seat.iter().all(|seat| seat.status == SEAT_VACANT));
 
     let state = world.book(&c);
-    assert_eq!((state.circle, state.round, state.count), (c.to_bytes(), 0, 0));
+    assert_eq!(
+        (state.circle, state.round, state.count),
+        (c.to_bytes(), 0, 0)
+    );
     // The vault is a token account of the mint that is its own authority.
     let v = vault(&c, &USDC);
     assert_eq!(world.env.owner(&v), Some(TOKEN_PROGRAM));
@@ -237,10 +245,7 @@ fn create_circle_writes_the_terms_and_opens_the_vault() {
     assert_eq!(&data[32..64], v.as_ref());
     assert_eq!(world.vault_balance(&c, 0), 0);
     // Local mode: the organiser paid rent and the fee, no prefund.
-    let rent: u64 = [c, book(&c), v]
-        .iter()
-        .map(|a| world.env.lamports(a))
-        .sum();
+    let rent: u64 = [c, book(&c), v].iter().map(|a| world.env.lamports(a)).sum();
     assert_eq!(world.env.lamports(&o), before - rent - 5_000);
     assert_eq!(
         world.env.lamports(&c),
@@ -266,10 +271,7 @@ fn create_circle_refuses_bad_terms_mints_and_accounts() {
 
     for bad in [
         Terms { seats_max: 2, ..t },
-        Terms {
-            seats_max: 33,
-            ..t
-        },
+        Terms { seats_max: 33, ..t },
         Terms {
             max_discount_bps: 4_001,
             ..t
@@ -433,10 +435,7 @@ fn joining_takes_a_seat_and_moves_the_stake() {
     assert_err(world.join(&defaulter, &c), Error::HasDefault);
     // Not enough tokens for the stake.
     let poor = world.member(STAKE - 1);
-    assert_err(
-        world.join(&poor, &c),
-        token_error(TOKEN_INSUFFICIENT_FUNDS),
-    );
+    assert_err(world.join(&poor, &c), token_error(TOKEN_INSUFFICIENT_FUNDS));
     assert!(!world.env.exists(&receipt(&c, &poor.pubkey())));
 
     // A finished circle on the record makes an established member.
@@ -578,7 +577,10 @@ fn leaving_refunds_everything_and_frees_the_seat() {
     assert_eq!(held(&world, &c, leaver), 200 * ONE, "stake and deposit");
     assert_eq!(world.vault_balance(&c, 0), 2 * STAKE);
     assert!(!world.env.exists(&receipt(&c, &leaver.pubkey())));
-    assert_eq!(world.env.lamports(&leaver.pubkey()), lamports + rent - 5_000);
+    assert_eq!(
+        world.env.lamports(&leaver.pubkey()),
+        lamports + rent - 5_000
+    );
     let circle = world.circle(&c);
     assert_eq!(circle.seats, 2);
     assert_eq!(circle.seat[1].status, SEAT_VACANT);
@@ -732,7 +734,10 @@ fn a_circle_starts_when_full_or_after_its_deadline() {
 
     world.start(&c, [5; 32]).unwrap();
     let circle = world.circle(&c);
-    assert_eq!((circle.status, circle.rounds, circle.seats), (STATUS_DRAWN, 3, 3));
+    assert_eq!(
+        (circle.status, circle.rounds, circle.seats),
+        (STATUS_DRAWN, 3, 3)
+    );
     let mut order = circle.order[..3].to_vec();
     order.sort();
     assert_eq!(order, [0, 1, 2]);
@@ -785,9 +790,7 @@ fn only_the_vrf_program_delivers_a_draw() {
         .env
         .ix(data.clone(), vec![r(VRF_CALLBACK_SIGNER), w(c)]);
     assert_err(world.env.send_payer(unsigned), Error::Unauthorized);
-    let impostor = world
-        .env
-        .ix(data, vec![rs(members[0].pubkey()), w(c)]);
+    let impostor = world.env.ix(data, vec![rs(members[0].pubkey()), w(c)]);
     assert_err(
         world.env.send(impostor, &[&members[0]]),
         Error::Unauthorized,
@@ -819,9 +822,7 @@ fn activation_starts_the_clock_of_round_one() {
         r(SYSTEM),
     ];
     assert_err(
-        world
-            .env
-            .send_payer(world.env.ix(vec![ACTIVATE], accounts)),
+        world.env.send_payer(world.env.ix(vec![ACTIVATE], accounts)),
         KitError::InvalidAccount,
     );
 
@@ -833,7 +834,11 @@ fn activation_starts_the_clock_of_round_one() {
     );
     assert_eq!(circle.start_at, world.now());
     assert_eq!(opens_at(&circle), world.now());
-    assert_eq!(world.env.owner(&c), Some(ID), "local mode delegates nothing");
+    assert_eq!(
+        world.env.owner(&c),
+        Some(ID),
+        "local mode delegates nothing"
+    );
     assert_err(world.activate(&c), Error::NotEligible);
     assert_err(world.leave(&members[0], &c), Error::CircleNotForming);
     assert_err(world.start(&c, [3; 32]), Error::CircleNotForming);
@@ -908,10 +913,7 @@ fn a_circle_that_never_filled_is_cancelled_and_refunded() {
     world.close_receipt(&member, &c).unwrap();
     world.close_receipt(&guarantor, &c).unwrap();
 
-    assert_err(
-        world.close_circle_as(&member, &c),
-        Error::Unauthorized,
-    );
+    assert_err(world.close_circle_as(&member, &c), Error::Unauthorized);
     let before = world.env.lamports(&o);
     let rent: u64 = [c, book(&c), vault(&c, &USDC)]
         .iter()

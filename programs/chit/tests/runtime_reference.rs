@@ -147,7 +147,10 @@ fn a_post_names_a_slot_and_known_flags_and_nothing_more() {
     world
         .post_ref_as(&reporter, 15, ALT_PX, 0, now + 1, 0)
         .unwrap();
-    assert_eq!((slot(&world, 15).flags, slot(&world, 15).px.sequence), (0, 2));
+    assert_eq!(
+        (slot(&world, 15).flags, slot(&world, 15).px.sequence),
+        (0, 2)
+    );
     // Other slots were not touched.
     assert_eq!(slot(&world, 14).px.sequence, 0);
 }
@@ -200,7 +203,11 @@ fn a_post_cannot_jump_be_vague_or_lie_about_its_time() {
             KitError::MoveTooLarge,
         );
     }
-    assert_eq!(slot(&world, 0).px.value, USD_PX, "a refused post writes nothing");
+    assert_eq!(
+        slot(&world, 0).px.value,
+        USD_PX,
+        "a refused post writes nothing"
+    );
     world
         .post_ref_as(&reporter, 0, USD_PX + limit, 0, start + 10, 0)
         .expect("a move at the cap");
@@ -209,11 +216,25 @@ fn a_post_cannot_jump_be_vague_or_lie_about_its_time() {
     world.env.set_time(start + 100_000);
     let previous = USD_PX + limit;
     assert_err(
-        world.post_ref_as(&reporter, 0, previous + previous / 10 + 1, 0, start + 100_000, 0),
+        world.post_ref_as(
+            &reporter,
+            0,
+            previous + previous / 10 + 1,
+            0,
+            start + 100_000,
+            0,
+        ),
         KitError::MoveTooLarge,
     );
     world
-        .post_ref_as(&reporter, 0, previous + previous / 10, 0, start + 100_000, 0)
+        .post_ref_as(
+            &reporter,
+            0,
+            previous + previous / 10,
+            0,
+            start + 100_000,
+            0,
+        )
         .unwrap();
     // A slot's cap is its own: another slot starts from nothing.
     world

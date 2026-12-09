@@ -41,7 +41,10 @@ fn a_deposit_raises_the_receipt_and_moves_the_tokens() {
     // While the circle is forming a deposit waits on the receipt.
     world.deposit(alice, &c, 0, 120 * ONE).unwrap();
     let state = world.receipt(&c, &a);
-    assert_eq!((state.deposited, state.paid), ([STAKE + 120 * ONE, 0], [0, 0]));
+    assert_eq!(
+        (state.deposited, state.paid),
+        ([STAKE + 120 * ONE, 0], [0, 0])
+    );
     assert_eq!(world.vault_balance(&c, 0), 4 * STAKE + 120 * ONE);
     assert_eq!(world.balance(&c, &a, 0), 1_000 * ONE - STAKE - 120 * ONE);
     assert_eq!(world.seat(&c, &a).bal, [0, 0], "not credited yet");
@@ -60,7 +63,9 @@ fn a_deposit_raises_the_receipt_and_moves_the_tokens() {
     long.push(0);
     let accounts = deposit_accounts(&world, &c, &a);
     assert_err(
-        world.env.send(world.env.ix(long, accounts.clone()), &[alice]),
+        world
+            .env
+            .send(world.env.ix(long, accounts.clone()), &[alice]),
         KitError::InvalidInstruction,
     );
     // Another member's receipt, a stranger's missing one, another circle's
@@ -74,7 +79,11 @@ fn a_deposit_raises_the_receipt_and_moves_the_tokens() {
         circle_pda(&organiser.pubkey(), 2)
     };
     for (index, wrong, error) in [
-        (3, w(receipt(&c, &bob)), ProgramError::from(Error::Unauthorized)),
+        (
+            3,
+            w(receipt(&c, &bob)),
+            ProgramError::from(Error::Unauthorized),
+        ),
         (3, w(receipt(&other, &a)), KitError::InvalidAccount.into()),
         (5, w(vault(&other, &USDC)), KitError::InvalidAccount.into()),
         (6, r(SYSTEM), KitError::InvalidAccount.into()),
@@ -129,16 +138,11 @@ fn credit_copies_deposits_into_the_seat_once() {
     assert_eq!(world.seat(&c, &a).bal[0], 150 * ONE);
 
     // A guarantor's receipt credits nothing, nor does another circle's.
-    assert_err(
-        world.credit(&c, &guarantor.pubkey()),
-        Error::NotEligible,
-    );
+    assert_err(world.credit(&c, &guarantor.pubkey()), Error::NotEligible);
     let (other, others) = world.active(&terms(2, world.now()), 1_000 * ONE);
     let accounts = vec![w(c), r(receipt(&other, &others[0].pubkey()))];
     assert_err(
-        world
-            .env
-            .send_payer(world.env.ix(vec![CREDIT], accounts)),
+        world.env.send_payer(world.env.ix(vec![CREDIT], accounts)),
         KitError::InvalidAccount,
     );
     let mut wallets = keys(&members);
@@ -308,10 +312,7 @@ fn a_finished_circle_pays_everyone_and_closes_empty() {
         world.pay(&c, wallet, 0).unwrap();
         let extra = if index == 3 { 25 * ONE } else { 0 };
         assert_eq!(world.balance(&c, wallet, 0), 1_000 * ONE);
-        assert_eq!(
-            world.receipt(&c, wallet).paid[0],
-            500 * ONE + STAKE + extra
-        );
+        assert_eq!(world.receipt(&c, wallet).paid[0], 500 * ONE + STAKE + extra);
     }
     assert_eq!(world.vault_balance(&c, 0), 0);
     world.assert_solvent(&c, &m);
@@ -319,10 +320,7 @@ fn a_finished_circle_pays_everyone_and_closes_empty() {
     for member in &members[1..] {
         world.close_receipt(member, &c).unwrap();
     }
-    assert_err(
-        world.close_circle_as(&members[1], &c),
-        Error::Unauthorized,
-    );
+    assert_err(world.close_circle_as(&members[1], &c), Error::Unauthorized);
     let o = organiser.pubkey();
     let before = world.env.lamports(&o);
     let accounts = [c, book(&c), vault(&c, &USDC), live(&c)];

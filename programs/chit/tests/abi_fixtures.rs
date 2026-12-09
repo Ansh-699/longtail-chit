@@ -295,15 +295,19 @@ fn terms_json(t: &Terms) -> Value {
 /// The round maths the app shows before a member signs, from the program's
 /// own functions.
 fn vectors() -> Value {
-    let commitments: Vec<Value> = [(1_200u16, [0x11u8; 32], 0u8), (0, [0; 32], 31), (4_000, [0xAB; 32], 7)]
-        .iter()
-        .map(|(bps, salt, seat)| {
-            json!({
-                "discountBps": bps, "salt": hex(salt), "seat": seat,
-                "commit": hex(&commitment(*bps, salt, *seat)),
-            })
+    let commitments: Vec<Value> = [
+        (1_200u16, [0x11u8; 32], 0u8),
+        (0, [0; 32], 31),
+        (4_000, [0xAB; 32], 7),
+    ]
+    .iter()
+    .map(|(bps, salt, seat)| {
+        json!({
+            "discountBps": bps, "salt": hex(salt), "seat": seat,
+            "commit": hex(&commitment(*bps, salt, *seat)),
         })
-        .collect();
+    })
+    .collect();
     let splits: Vec<Value> = [
         (400_000_000u64, 2_500u16, 3u32),
         (1_000, 1_000, 3),
@@ -400,7 +404,11 @@ fn build() -> Value {
     let post_time = world.now();
     samples.insert(
         "ref".into(),
-        sample(&world, &reference(), ref_values(&world.env.get(&reference()))),
+        sample(
+            &world,
+            &reference(),
+            ref_values(&world.env.get(&reference())),
+        ),
     );
 
     // ---- circle 1: three seats, commit and reveal, accepts the other token ----

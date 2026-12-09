@@ -21,7 +21,12 @@ pub struct SchedulerStatus {
 
 pub type Reporters = Vec<(u8, Arc<Mutex<ReporterStatus>>)>;
 
-pub fn body(mode: &str, reporters: &Reporters, budget: &Budget, scheduler: &Mutex<SchedulerStatus>) -> Value {
+pub fn body(
+    mode: &str,
+    reporters: &Reporters,
+    budget: &Budget,
+    scheduler: &Mutex<SchedulerStatus>,
+) -> Value {
     let slots: Vec<Value> = reporters
         .iter()
         .map(|(slot, status)| json!({"slot": slot, "reporter": *status.lock().expect("status lock")}))
@@ -59,7 +64,10 @@ mod tests {
         let reporters: Reporters = vec![(0, slot(Some(50))), (1, slot(None)), (14, slot(Some(70)))];
         assert_eq!(last_landed(&reporters), Some(70));
         assert_eq!(last_landed(&vec![(0, slot(None))]), None);
-        let scheduler = Mutex::new(SchedulerStatus { passes: 3, ..SchedulerStatus::default() });
+        let scheduler = Mutex::new(SchedulerStatus {
+            passes: 3,
+            ..SchedulerStatus::default()
+        });
         let body = body("rollup", &reporters, &Budget::new(30, 10_000), &scheduler);
         assert_eq!(body["slots"].as_array().unwrap().len(), 3);
         assert_eq!(body["slots"][2]["slot"], 14);

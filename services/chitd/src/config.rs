@@ -44,7 +44,11 @@ impl Config {
 
     /// `get` looks a variable up; empty counts as unset.
     pub fn from(get: impl Fn(&str) -> Option<String>) -> Result<Self> {
-        let get = |name: &str| get(name).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+        let get = |name: &str| {
+            get(name)
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
         let need = |name: &str| get(name).ok_or_else(|| anyhow!("{name} is not set"));
         let validator = match get("VALIDATOR") {
             Some(text) => pubkey(&text).context("VALIDATOR")?,
@@ -84,14 +88,20 @@ impl Config {
                 pubkey(&mint).context("ALT_MINT")?;
                 let number = |name: &str, default: u32| -> Result<u32> {
                     get(name).map_or(Ok(default), |text| {
-                        text.parse().map_err(|_| anyhow!("{name} must be a whole number"))
+                        text.parse()
+                            .map_err(|_| anyhow!("{name} must be a whole number"))
                     })
                 };
                 let index = number("ALT_INDEX", 0)? as u8;
                 if index > 1 {
                     bail!("ALT_INDEX must be 0 or 1");
                 }
-                Some(Alt { index, pool, mint, decimals: number("ALT_DECIMALS", 6)? })
+                Some(Alt {
+                    index,
+                    pool,
+                    mint,
+                    decimals: number("ALT_DECIMALS", 6)?,
+                })
             }
             (None, None) => None,
             _ => bail!("ALT_POOL and ALT_MINT go together"),
@@ -118,7 +128,10 @@ impl Config {
                 .parse()
                 .map_err(|_| anyhow!("STATUS_ADDR must be host:port"))?,
             poll_seconds: get("POLL_SECONDS")
-                .map(|text| text.parse().map_err(|_| anyhow!("POLL_SECONDS must be a whole number")))
+                .map(|text| {
+                    text.parse()
+                        .map_err(|_| anyhow!("POLL_SECONDS must be a whole number"))
+                })
                 .transpose()?,
             circles,
         })
@@ -133,8 +146,10 @@ mod tests {
     const VALIDATOR: &str = "MAS1Dt9qreoRMQ14YQuhg8UTZMMzDdKhmkZMECCzk57";
 
     fn parse(pairs: &[(&str, &str)]) -> Result<Config> {
-        let vars: HashMap<String, String> =
-            pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let vars: HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
         Config::from(|name| vars.get(name).cloned())
     }
 
@@ -145,13 +160,19 @@ mod tests {
         }
     }
 
-    const BASE: [(&str, &str); 2] = [("L1_RPC_URL", "http://l1"), ("REPORTER_KEYPAIR_JSON", "[1]")];
+    const BASE: [(&str, &str); 2] = [
+        ("L1_RPC_URL", "http://l1"),
+        ("REPORTER_KEYPAIR_JSON", "[1]"),
+    ];
 
     #[test]
     fn local_mode_needs_one_endpoint_and_a_key() {
         let config = parse(&BASE).unwrap();
         assert_eq!(config.validator, [0; 32]);
-        assert_eq!((config.tee_rpc_url.as_str(), config.tee_login), ("http://l1", false));
+        assert_eq!(
+            (config.tee_rpc_url.as_str(), config.tee_login),
+            ("http://l1", false)
+        );
         assert_eq!(config.status_addr.to_string(), "127.0.0.1:8790");
         assert!(config.worker.is_none() && config.alt.is_none() && config.circles.is_empty());
         assert!(error(&BASE[..1]).contains("REPORTER_KEYPAIR_JSON is not set"));
@@ -196,12 +217,21 @@ mod tests {
         assert_eq!(config.worker, Some(("http://w".into(), "t".into())));
         assert_eq!(
             config.alt,
-            Some(Alt { index: 0, pool: "pool".into(), mint: VALIDATOR.into(), decimals: 9 })
+            Some(Alt {
+                index: 0,
+                pool: "pool".into(),
+                mint: VALIDATOR.into(),
+                decimals: 9
+            })
         );
         assert_eq!((config.poll_seconds, config.circles.len()), (Some(120), 2));
         assert_eq!(config.bot_keypairs_json, ["[1,2]", "[3]"]);
-        assert!(error(&with(&[("ALT_POOL", "p"), ("ALT_MINT", VALIDATOR), ("ALT_INDEX", "2")]))
-            .contains("ALT_INDEX"));
+        assert!(error(&with(&[
+            ("ALT_POOL", "p"),
+            ("ALT_MINT", VALIDATOR),
+            ("ALT_INDEX", "2")
+        ]))
+        .contains("ALT_INDEX"));
         assert!(error(&with(&[("BOT_KEYPAIRS_JSON", "{}")])).contains("BOT_KEYPAIRS_JSON"));
         assert!(error(&with(&[("STATUS_ADDR", "nowhere")])).contains("STATUS_ADDR"));
     }
@@ -209,7 +239,13 @@ mod tests {
     #[test]
     fn an_error_never_repeats_a_secret_value() {
         let secret = "[9,9,9,9]";
-        let message = error(&[("REPORTER_KEYPAIR_JSON", secret), ("BOT_KEYPAIRS_JSON", "{\"k\": 12345}")]);
-        assert!(!message.contains("9,9,9") && !message.contains("12345"), "{message}");
+        let message = error(&[
+            ("REPORTER_KEYPAIR_JSON", secret),
+            ("BOT_KEYPAIRS_JSON", "{\"k\": 12345}"),
+        ]);
+        assert!(
+            !message.contains("9,9,9") && !message.contains("12345"),
+            "{message}"
+        );
     }
 }

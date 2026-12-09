@@ -1,6 +1,6 @@
 # Cost
 
-Measured on 9 Dec 2026 in LiteSVM against the built `chit.so` (162,136 bytes). Nothing here was measured on a cluster.
+Measured on 9 Dec 2026 in LiteSVM against the built `chit.so` (162,376 bytes). Nothing here was measured on a cluster.
 
 ## Compute units
 
@@ -8,7 +8,7 @@ Measured on 9 Dec 2026 in LiteSVM against the built `chit.so` (162,136 bytes). N
 
 | Instruction | Case | Units | Ceiling in the test |
 | --- | --- | ---: | ---: |
-| `join` | the 32nd seat | 10,313 | 25,000 |
+| `join` | the 32nd seat | 10,246 | 25,000 |
 | `guarantee` | | 5,410 | 20,000 |
 | `start` | draws 32 seats (31 hashes) | 5,629 | 12,000 |
 | `on_draw` | the same draw, from the callback | 5,406 | 12,000 |
@@ -17,9 +17,9 @@ Measured on 9 Dec 2026 in LiteSVM against the built `chit.so` (162,136 bytes). N
 | `seal` | local mode | 6,834 | 15,000 |
 | `seal` | rollup: `Live` and the permission (mocks) | 11,300 | 30,000 |
 | `schedule` | (mock Hydra) | 12,190 | 30,000 |
-| `tick` | opens, 32 seats pay | 3,258 | 8,000 |
+| `tick` | opens, 32 seats pay | 3,389 | 8,000 |
 | `tick` | settles, 32 bids in the book | 6,163 | 15,000 |
-| `tick` | settles, all 32 seats unpaid and covered from stakes | 9,193 | 20,000 |
+| `tick` | settles, all 32 seats unpaid and covered from stakes | 9,161 | 20,000 |
 | `tick` | settles and commits (mock Magic program) | 8,428 | 25,000 |
 | `place_bid` | | 1,137 | 3,000 |
 | `request_withdrawal` | local mode | 1,144 | 3,000 |
@@ -47,7 +47,7 @@ At 6,960 lamports per byte for two years of rent exemption, 128 bytes of overhea
 
 Creating a circle costs the organiser about 0.057 SOL of rent, all of it returned when the circle closes, plus 0.03 SOL the circle takes into the rollup for its own fees (below). Joining costs a member 0.0033 SOL (receipt and session), returned.
 
-Deploying the program: about 1.13 SOL for 162,136 bytes at the same rate.
+Deploying the program: about 1.13 SOL for 162,376 bytes at the same rate.
 
 ## In the rollup
 

@@ -60,7 +60,11 @@ fn a_circle_of_thirty_two_fits_the_default_limit() {
         units(world.guarantee(&guarantor, &c, 31, 100 * ONE)),
         20_000,
     );
-    under("start (draws 32 seats)", units(world.start(&c, [7; 32])), 12_000);
+    under(
+        "start (draws 32 seats)",
+        units(world.start(&c, [7; 32])),
+        12_000,
+    );
     under("activate", units(world.activate(&c)), 3_000);
     under("seal", units(world.seal(&c)), 15_000);
     world.fund(&c, &members, 5_000 * ONE);
@@ -116,7 +120,11 @@ fn a_round_nobody_paid_fits_the_default_limit() {
     world.at(opens_at(&world.circle(&c)));
     under("tick, open, nobody can pay", units(world.tick(&c)), 8_000);
     world.env.set_time(closes_at(&world.circle(&c)));
-    under("tick, settle, 32 seats covered", units(world.tick(&c)), 20_000);
+    under(
+        "tick, settle, 32 seats covered",
+        units(world.tick(&c)),
+        20_000,
+    );
     let circle = world.circle(&c);
     assert!(circle.seat.iter().all(|seat| seat.covered == 1));
 }
@@ -159,7 +167,11 @@ fn the_rollup_paths_fit_too() {
         DEFAULT_LIMIT,
     );
     world.env.enter_rollup(&[c, book(&c)]);
-    under("seal, Live and the permission", units(world.seal(&c)), 30_000);
+    under(
+        "seal, Live and the permission",
+        units(world.seal(&c)),
+        30_000,
+    );
     under("schedule", units(world.schedule(&c)), 30_000);
     world.fund(&c, &members, 5_000 * ONE);
     world.at(opens_at(&world.circle(&c)));

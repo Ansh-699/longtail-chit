@@ -186,8 +186,10 @@ mod tests {
 
     fn recorded() -> UnitPrices {
         // Recorded from the keyless public API on 9 Dec 2026.
-        parse_units(&serde_json::from_str(include_str!("../fixtures/simple_price_units.json")).unwrap())
-            .unwrap()
+        parse_units(
+            &serde_json::from_str(include_str!("../fixtures/simple_price_units.json")).unwrap(),
+        )
+        .unwrap()
     }
 
     fn pool() -> Pool {
@@ -238,7 +240,10 @@ mod tests {
         let mut raw: Value =
             serde_json::from_str(include_str!("../fixtures/simple_price_units.json")).unwrap();
         raw["usd-coin"]["ngn"] = Value::Null;
-        assert!(parse_units(&raw).unwrap_err().to_string().contains("usd-coin.ngn"));
+        assert!(parse_units(&raw)
+            .unwrap_err()
+            .to_string()
+            .contains("usd-coin.ngn"));
         raw["usd-coin"]["ngn"] = serde_json::json!(0);
         assert!(parse_units(&raw).is_err());
         assert!(parse_units(&serde_json::json!({})).is_err());
@@ -247,7 +252,9 @@ mod tests {
     #[test]
     fn the_unit_slots_are_the_enum_order() {
         assert_eq!(Unit::ALL.map(Unit::slot), [0, 1, 2, 3, 4]);
-        assert!(Unit::ALL.iter().all(|unit| (unit.slot() as usize) < UNIT_SLOTS));
+        assert!(Unit::ALL
+            .iter()
+            .all(|unit| (unit.slot() as usize) < UNIT_SLOTS));
     }
 
     #[test]
@@ -305,6 +312,9 @@ mod tests {
         feed.alt = Some((0.021, 1_796_830_800, REF_REFUSE));
         let alt = reading(&feed, UNIT_SLOTS as u8);
         assert_eq!((alt.value, alt.as_of), (Some(0.021), Some(1_796_830_800)));
-        assert_eq!((flags(&feed, UNIT_SLOTS as u8), flags(&feed, 0)), (REF_REFUSE, 0));
+        assert_eq!(
+            (flags(&feed, UNIT_SLOTS as u8), flags(&feed, 0)),
+            (REF_REFUSE, 0)
+        );
     }
 }

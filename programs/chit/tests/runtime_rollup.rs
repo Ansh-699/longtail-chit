@@ -208,7 +208,9 @@ fn init_config_refuses_a_wrong_delegation_tail() {
         assert_err(send(&mut world, bad), KitError::MagicBlockInvalidAccount);
     }
     assert!(!world.env.exists(&config()) && !world.env.exists(&sponsor()));
-    world.init(VALIDATOR).expect("init_config with the right tail");
+    world
+        .init(VALIDATOR)
+        .expect("init_config with the right tail");
     assert!(world.env.is_delegated(&sponsor()));
 }
 
@@ -347,10 +349,7 @@ fn start_asks_for_randomness_and_the_callback_draws() {
     assert_eq!((circle.status, circle.rounds), (STATUS_DRAWN, 4));
     assert_eq!(circle.order, expected.order);
     // A second delivery changes nothing.
-    assert_err(
-        world.deliver_draw(&c, [43; 32]),
-        Error::CircleNotForming,
-    );
+    assert_err(world.deliver_draw(&c, [43; 32]), Error::CircleNotForming);
     assert_eq!(world.circle(&c).order, expected.order);
     assert_err(world.start(&c, [5; 32]), Error::CircleNotForming);
 
@@ -376,13 +375,7 @@ fn activation_delegates(dlp: Dlp) {
     let drawn = world.circle(&c);
 
     // Both tails are needed, each for its own account.
-    let head = [
-        ws(world.admin()),
-        r(config()),
-        w(c),
-        w(book(&c)),
-        r(SYSTEM),
-    ];
+    let head = [ws(world.admin()), r(config()), w(c), w(book(&c)), r(SYSTEM)];
     let circle_tail = world.env.delegation_tail(&c);
     let book_tail = world.env.delegation_tail(&book(&c));
     let send = |world: &mut World, tails: Vec<AccountMeta>| {
@@ -402,7 +395,10 @@ fn activation_delegates(dlp: Dlp) {
         ProgramError::NotEnoughAccountKeys,
     );
     let swapped = book_tail.iter().chain(&circle_tail).cloned().collect();
-    assert_err(send(&mut world, swapped), KitError::MagicBlockInvalidAccount);
+    assert_err(
+        send(&mut world, swapped),
+        KitError::MagicBlockInvalidAccount,
+    );
     assert_eq!(world.circle(&c).status, STATUS_DRAWN, "nothing changed");
 
     world.env.set_time(world.now() + 30);
@@ -507,10 +503,7 @@ fn seal_creates_live_and_a_private_permission_with_no_members() {
     ] {
         let mut bad = good.clone();
         bad[index] = wrong;
-        assert_err(
-            world.env.send_payer(world.env.ix(vec![SEAL], bad)),
-            error,
-        );
+        assert_err(world.env.send_payer(world.env.ix(vec![SEAL], bad)), error);
     }
     assert_ne!(world.env.owner(&live(&c)), Some(ID), "nothing was created");
 
@@ -558,10 +551,7 @@ fn seal_creates_live_and_a_private_permission_with_no_members() {
     assert_err(world.plain_bid(&members[1], &c, 900), Error::NotSealed);
     let meta = world.seal(&c).expect("seal again");
     assert!(magic_calls(&meta).is_empty(), "Live is already there");
-    assert_eq!(
-        recorded_calls(&meta, &acl::PERMISSION_PROGRAM_ID).len(),
-        1
-    );
+    assert_eq!(recorded_calls(&meta, &acl::PERMISSION_PROGRAM_ID).len(), 1);
 
     // A public permission, or the private permission of another account
     // at the same address, does not seal the book.
@@ -576,9 +566,11 @@ fn seal_creates_live_and_a_private_permission_with_no_members() {
     world.env.set_owner(permission, acl::PERMISSION_PROGRAM_ID);
     // Nor the right bytes at some other address of the permission program.
     let elsewhere = permission_address(&c);
-    world
-        .env
-        .install(elsewhere, world.env.data(&permission), acl::PERMISSION_PROGRAM_ID);
+    world.env.install(
+        elsewhere,
+        world.env.data(&permission),
+        acl::PERMISSION_PROGRAM_ID,
+    );
     let mut data = vec![PLACE_BID, 1];
     data.extend_from_slice(&900u16.to_le_bytes());
     let accounts = vec![
@@ -670,7 +662,11 @@ fn a_settlement_commits_the_circle_and_nothing_else_does() {
         bad[index] = wrong;
         assert_err(send(&mut world, bad), KitError::MagicBlockInvalidAccount);
     }
-    assert_eq!(world.circle(&c).phase, PHASE_OPEN, "a refused tick settles nothing");
+    assert_eq!(
+        world.circle(&c).phase,
+        PHASE_OPEN,
+        "a refused tick settles nothing"
+    );
 
     let meta = world.tick(&c).expect("tick settles the round");
     let calls = magic_calls(&meta);
@@ -683,7 +679,12 @@ fn a_settlement_commits_the_circle_and_nothing_else_does() {
     assert!(calls[0].undelegated().is_empty() && calls[0].actions().is_empty());
     let circle = world.circle(&c);
     assert_eq!(
-        (circle.round, circle.phase, circle.last_winner, circle.last_discount_bps),
+        (
+            circle.round,
+            circle.phase,
+            circle.last_winner,
+            circle.last_discount_bps
+        ),
         (2, PHASE_SETTLED, 2, 1_500)
     );
     // The book is never part of a commit.
@@ -830,7 +831,9 @@ fn a_finished_circle_returns_to_mainnet_and_closes() {
     world.env.leave_rollup(&[c, book(&c)]);
     assert_eq!(world.circle(&c).status, STATUS_CLOSED);
     assert_err(world.record_seat(&c, 0), KitError::InvalidAccount);
-    world.pay(&c, &m[1], 0).expect("pay from the committed copy");
+    world
+        .pay(&c, &m[1], 0)
+        .expect("pay from the committed copy");
     assert_eq!(world.receipt(&c, &m[1]).paid[0], 500 * ONE + STAKE);
 
     // The delegation program undelegates both: it calls back into the
@@ -867,7 +870,9 @@ fn a_finished_circle_returns_to_mainnet_and_closes() {
         world.record_seat(&c, seat).unwrap();
     }
     assert_eq!(world.record(&m[2]).circles_done, 1);
-    world.close_circle_as(&members[0], &c).expect("close_circle");
+    world
+        .close_circle_as(&members[0], &c)
+        .expect("close_circle");
     assert!(!world.env.exists(&c) && !world.env.exists(&book(&c)));
     assert!(!world.env.exists(&vault(&c, &USDC)));
 }
@@ -905,7 +910,11 @@ fn schedule_creates_the_crank_that_ticks() {
         );
     }
     // Every account the crank will pass to `tick` is checked now.
-    for (index, wrong) in [(1, r(book(&live(&c)))), (3, r(config())), (4, r(live(&SYSTEM)))] {
+    for (index, wrong) in [
+        (1, r(book(&live(&c)))),
+        (3, r(config())),
+        (4, r(live(&SYSTEM))),
+    ] {
         let mut bad = good.clone();
         bad[index] = wrong;
         assert_err(
@@ -955,9 +964,7 @@ fn schedule_creates_the_crank_that_ticks() {
     );
 
     // One crank at a time: while Hydra holds the account, no second one.
-    world
-        .env
-        .install(crank_address, vec![1; 64], HYDRA);
+    world.env.install(crank_address, vec![1; 64], HYDRA);
     assert_err(world.schedule(&c), KitError::AlreadyInitialized);
 }
 

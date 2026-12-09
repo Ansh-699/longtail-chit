@@ -132,7 +132,12 @@ impl Runner {
         Ok(())
     }
 
-    async fn send(&self, rpc: &Rpc, signer: &Keypair, instructions: &[Instruction]) -> Result<String> {
+    async fn send(
+        &self,
+        rpc: &Rpc,
+        signer: &Keypair,
+        instructions: &[Instruction],
+    ) -> Result<String> {
         let blockhash = rpc.latest_blockhash().await?;
         let (wire, _) = sign_transaction(signer, instructions, &blockhash)?;
         rpc.send_transaction(&wire).await
@@ -181,15 +186,23 @@ impl Runner {
                     data: vec![chit::opcode::CANCEL],
                 }],
             ),
-            Action::Pay { wallet, k } => ("pay", vec![chit.pay(circle, &wallet, &mint[k as usize], k)]),
-            Action::Record { seat, member } => ("record", vec![chit.record_seat(circle, seat, &member)]),
+            Action::Pay { wallet, k } => {
+                ("pay", vec![chit.pay(circle, &wallet, &mint[k as usize], k)])
+            }
+            Action::Record { seat, member } => {
+                ("record", vec![chit.record_seat(circle, seat, &member)])
+            }
             Action::Seal => ("seal", vec![chit.seal(&me, circle)]),
             Action::Schedule => ("schedule", vec![chit.schedule(circle)]),
             Action::Credit { wallet } => ("credit", vec![chit.credit(circle, &wallet)]),
             Action::Tick => ("tick", vec![chit.tick(circle)]),
             Action::Finish => ("finish", vec![chit.finish(circle)]),
         };
-        let rpc = if action.in_rollup() { &self.rollup } else { &self.l1 };
+        let rpc = if action.in_rollup() {
+            &self.rollup
+        } else {
+            &self.l1
+        };
         self.send(rpc, &self.key, &instructions)
             .await
             .with_context(|| format!("{name} for {}", b58(circle)))?;
@@ -197,7 +210,12 @@ impl Runner {
         Ok(())
     }
 
-    async fn bots(&mut self, address: &Pubkey, circle: &Circle, receipts: &[Receipt]) -> Result<()> {
+    async fn bots(
+        &mut self,
+        address: &Pubkey,
+        circle: &Circle,
+        receipts: &[Receipt],
+    ) -> Result<()> {
         if self.bots.is_empty() || !circle.practice() {
             return Ok(());
         }
@@ -230,24 +248,45 @@ impl Runner {
             let chit = self.chit;
             let (rpc, instruction) = match step {
                 BotMove::Join => (&self.l1, chit.join(&wallet, address, &circle.mint)),
-                BotMove::Deposit { amount } => {
-                    (&self.l1, chit.deposit(&wallet, address, &circle.mint, 0, amount))
-                }
-                BotMove::Bid { seat, discount_bps } => {
-                    (&self.rollup, chit.place_bid_plain(&wallet, None, address, seat, discount_bps))
-                }
-                BotMove::Commit { seat, discount_bps, salt } => {
+                BotMove::Deposit { amount } => (
+                    &self.l1,
+                    chit.deposit(&wallet, address, &circle.mint, 0, amount),
+                ),
+                BotMove::Bid { seat, discount_bps } => (
+                    &self.rollup,
+                    chit.place_bid_plain(&wallet, None, address, seat, discount_bps),
+                ),
+                BotMove::Commit {
+                    seat,
+                    discount_bps,
+                    salt,
+                } => {
                     let commit = chit::sealed::commitment(discount_bps, &salt, seat);
-                    (&self.rollup, chit.place_bid(&wallet, None, address, seat, &commit))
+                    (
+                        &self.rollup,
+                        chit.place_bid(&wallet, None, address, seat, &commit),
+                    )
                 }
-                BotMove::Reveal { seat, discount_bps, salt } => {
-                    (&self.rollup, chit.reveal_bid(&wallet, None, address, seat, discount_bps, &salt))
-                }
+                BotMove::Reveal {
+                    seat,
+                    discount_bps,
+                    salt,
+                } => (
+                    &self.rollup,
+                    chit.reveal_bid(&wallet, None, address, seat, discount_bps, &salt),
+                ),
             };
             self.send(rpc, &self.bots[index], &[instruction]).await?;
             match step {
-                BotMove::Commit { discount_bps, salt, .. } => {
-                    let pending = Pending { round: circle.round, discount_bps, salt, revealed: false };
+                BotMove::Commit {
+                    discount_bps, salt, ..
+                } => {
+                    let pending = Pending {
+                        round: circle.round,
+                        discount_bps,
+                        salt,
+                        revealed: false,
+                    };
                     self.pending.insert(slot, pending);
                 }
                 BotMove::Reveal { .. } => {
@@ -276,20 +315,32 @@ impl Runner {
             self.seen.remove(&address);
             return Ok(());
         };
-        let delegated = info["value"]["owner"].as_str() == Some(&b58(&DELEGATION_PROGRAM_ID.to_bytes()));
+        let delegated =
+            info["value"]["owner"].as_str() == Some(&b58(&DELEGATION_PROGRAM_ID.to_bytes()));
         let rollup_mode = self.rollup_mode();
         let rollup: Option<Circle> = if delegated {
-            self.rollup.account(&address).await?.and_then(|data| read(&data))
+            self.rollup
+                .account(&address)
+                .await?
+                .and_then(|data| read(&data))
         } else {
             None
         };
-        let running = if rollup_mode { rollup.as_ref() } else { Some(&l1) };
+        let running = if rollup_mode {
+            rollup.as_ref()
+        } else {
+            Some(&l1)
+        };
         let live: Option<Live> = match self.rollup.account(&self.chit.live(&address)).await? {
             Some(data) => read(&data),
             None => None,
         };
         let crank_exists = rollup_mode
-            && self.rollup.account(&self.chit.crank(&address)).await?.is_some();
+            && self
+                .rollup
+                .account(&self.chit.crank(&address))
+                .await?
+                .is_some();
         let circle_filter = json!({"memcmp": {"offset": 16, "bytes": b58(&address)}});
         let receipts: Vec<Receipt> = self
             .program_accounts(&self.chit.program, &Receipt::DISC, vec![circle_filter])

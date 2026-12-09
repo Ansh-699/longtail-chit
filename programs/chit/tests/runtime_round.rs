@@ -83,7 +83,9 @@ fn a_round_opens_at_its_time_on_a_fresh_reference() {
     assert_err(world.tick(&c), Error::StaleRef);
     assert_eq!(world.circle(&c).phase, PHASE_SETTLED);
     world.env.set_time(start + MAX_REF_AGE);
-    world.tick(&c).expect("a value exactly at the age limit opens");
+    world
+        .tick(&c)
+        .expect("a value exactly at the age limit opens");
 
     let circle = world.circle(&c);
     assert_eq!(
@@ -240,9 +242,7 @@ fn members_pay_during_the_window() {
         r(SYSTEM),
     ];
     assert_err(
-        world
-            .env
-            .send(world.env.ix(data, accounts), &[&members[3]]),
+        world.env.send(world.env.ix(data, accounts), &[&members[3]]),
         KitError::InvalidInstruction,
     );
     world.assert_solvent(&c, &keys(&members));
@@ -373,15 +373,16 @@ fn bids_are_committed_then_revealed() {
     data.push(0);
     let accounts = vec![rs(m[0]), r(c), w(book(&c)), r(SYSTEM)];
     assert_err(
-        world
-            .env
-            .send(world.env.ix(data, accounts), &[&members[0]]),
+        world.env.send(world.env.ix(data, accounts), &[&members[0]]),
         KitError::InvalidInstruction,
     );
 
     // The window ends: seat 0 never revealed its 30%, so it does not count.
     world.env.set_time(open_at + 400);
-    assert_err(world.reveal_bid(&members[0], &c, 3_000), Error::RoundNotOpen);
+    assert_err(
+        world.reveal_bid(&members[0], &c, 3_000),
+        Error::RoundNotOpen,
+    );
     world.tick(&c).unwrap();
     let circle = world.circle(&c);
     assert_eq!(
@@ -496,10 +497,7 @@ fn a_lottery_follows_the_draw() {
     world.put_circle(&c, &circle);
 
     world.open(&c);
-    assert_err(
-        world.commit_bid(&members[1], &c, 1_000),
-        Error::NotEligible,
-    );
+    assert_err(world.commit_bid(&members[1], &c, 1_000), Error::NotEligible);
     world.settle(&c);
     for expected in [0, 3, 1] {
         assert_eq!(world.circle(&c).last_discount_bps, 0);
@@ -508,10 +506,7 @@ fn a_lottery_follows_the_draw() {
     }
     let circle = world.circle(&c);
     assert_eq!(circle.phase, PHASE_DONE);
-    assert_eq!(
-        [2, 0, 3, 1].map(|seat| circle.seat[seat].won),
-        [1, 2, 3, 4]
-    );
+    assert_eq!([2, 0, 3, 1].map(|seat| circle.seat[seat].won), [1, 2, 3, 4]);
     assert_eq!(circle.discounts[..4], [0; 4]);
 }
 
@@ -639,7 +634,11 @@ fn a_circle_runs_to_its_end() {
         assert_eq!((seat.bal, seat.held, seat.stake), ([0, 0], [0, 0], 0));
         total += seat.withdrawn[0];
     }
-    assert_eq!(total, 4 * (500 * ONE + STAKE), "everything put in comes out");
+    assert_eq!(
+        total,
+        4 * (500 * ONE + STAKE),
+        "everything put in comes out"
+    );
     // Whoever bid for the pot early paid the others for it: seat 3 gave up
     // 80 in round 1 and got 6.666666 back from seat 1's bid in round 2.
     let net = |i: usize| circle.seat[i].withdrawn[0] as i64 - (550 * ONE) as i64;
@@ -707,9 +706,7 @@ fn a_session_key_pays_bids_and_withdraws() {
     );
     let circle = world.circle(&c);
     world.env.set_time(reveals_at(&circle));
-    world
-        .reveal_bid_as(&key, &c, 1, 1_200, salt(1), s)
-        .unwrap();
+    world.reveal_bid_as(&key, &c, 1, 1_200, salt(1), s).unwrap();
     world.settle(&c);
     assert_eq!(world.circle(&c).last_winner, 1);
 
@@ -743,7 +740,14 @@ fn a_session_key_pays_bids_and_withdraws() {
         .open_session(&members[2], &k, hour, ALL_ACTIONS)
         .unwrap();
     assert_err(
-        world.pay_due_as(&key, &o, &c, 0, u64::MAX, Some(session(&members[2].pubkey(), &k))),
+        world.pay_due_as(
+            &key,
+            &o,
+            &c,
+            0,
+            u64::MAX,
+            Some(session(&members[2].pubkey(), &k)),
+        ),
         KitError::Unauthorized,
     );
     // A session key does nothing that needs the wallet itself.

@@ -3,6 +3,8 @@
 //! the rollup tails when the world was initialised with a validator.
 #![allow(dead_code, unused_imports)]
 
+/// The opcode, not the harness's start-of-time constant of the same name.
+pub use chit::opcode::START;
 pub use chit::{
     circle::{draw, Terms, CIRCLE_PREFUND},
     custody::owed,
@@ -16,8 +18,6 @@ pub use chit::{
     state::*,
     Error, ID, PROGRAM_IDENTITY, VRF_CALLBACK_SIGNER,
 };
-/// The opcode, not the harness's start-of-time constant of the same name.
-pub use chit::opcode::START;
 pub use rollup_kit::{
     per::{acl, crank, vrf},
     pinocchio::error::ProgramError,
@@ -414,7 +414,9 @@ impl World {
         circle.seat[circle.seat_of(&wallet.to_bytes()).expect("a member")]
     }
     pub fn seat_index(&self, c: &Address, wallet: &Address) -> u8 {
-        self.circle(c).seat_of(&wallet.to_bytes()).expect("a member") as u8
+        self.circle(c)
+            .seat_of(&wallet.to_bytes())
+            .expect("a member") as u8
     }
     fn mint_of(&self, c: &Address, k: u8) -> Address {
         let circle = self.circle(c);
@@ -524,13 +526,7 @@ impl World {
     }
 
     pub fn activate(&mut self, c: &Address) -> Sent {
-        let mut accounts = vec![
-            ws(self.admin()),
-            r(config()),
-            w(*c),
-            w(book(c)),
-            r(SYSTEM),
-        ];
+        let mut accounts = vec![ws(self.admin()), r(config()), w(*c), w(book(c)), r(SYSTEM)];
         let mut instructions = vec![];
         if self.rollup() {
             accounts.extend(self.env.delegation_tail(c));
@@ -699,13 +695,7 @@ impl World {
     }
 
     pub fn tick_ix(&self, c: &Address) -> Instruction {
-        let mut accounts = vec![
-            w(*c),
-            w(book(c)),
-            r(config()),
-            r(reference()),
-            w(live(c)),
-        ];
+        let mut accounts = vec![w(*c), w(book(c)), r(config()), r(reference()), w(live(c))];
         accounts.extend(self.commit_tail());
         self.env.ix(vec![TICK], accounts)
     }
