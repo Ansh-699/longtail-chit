@@ -14,6 +14,8 @@
 mod bots;
 mod config;
 mod ix;
+#[cfg(test)]
+mod live;
 mod push;
 mod reporter;
 mod runner;
@@ -104,11 +106,12 @@ async fn poll(client: Client, feed: SharedFeed, alt: Option<Alt>, every: Duratio
                     .units
                     .map(|prices| prices.usdc[0]);
                 if let (Some(price), Some(usdc_usd)) = (
-                    reporter::sale_price_usd(&pool, reporter::SALE_USD),
+                    reporter::sale_price_usd(&pool, &alt.mint, reporter::SALE_USD),
                     usdc_usd,
                 ) {
                     let value = reporter::alt_value(price, usdc_usd, alt.decimals);
-                    let flags = reporter::alt_flags(reporter::refused(info.as_ref(), &pool));
+                    let flags =
+                        reporter::alt_flags(reporter::refused(info.as_ref(), &pool, &alt.mint));
                     feed.lock().expect("feed lock").alt = Some((value, now_s(), flags));
                 }
             } else {

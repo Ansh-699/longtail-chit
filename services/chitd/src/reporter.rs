@@ -108,27 +108,54 @@ pub fn unit_value(prices: &UnitPrices, unit: Unit) -> f64 {
     }
 }
 
-/// Dollars per token a sale of `sale_usd` gets from a constant-product
-/// pool, before its fee: `price * quote / (base + sale)`, both sides in
-/// dollars. `None` without the pool's composition. A concentrated pool pays
-/// more than this near its price, so the value errs low.
-pub fn sale_price_usd(pool: &Pool, sale_usd: f64) -> Option<f64> {
-    let price = pool.base_price_usd.filter(|p| *p > 0.0)?;
-    let base = pool.base_liquidity_usd.filter(|b| *b > 0.0)?;
-    let quote = pool.quote_liquidity_usd.filter(|q| *q > 0.0)?;
-    Some(price * quote / (base + sale_usd))
+/// `mint`'s side of `pool`: its price in dollars, the dollars on its own
+/// side and on the other side (with `include_composition=true`). `None`
+/// when the pool does not hold the token.
+fn sides(pool: &Pool, mint: &str) -> Option<(Option<f64>, Option<f64>, Option<f64>)> {
+    if pool.base_token.as_deref() == Some(mint) {
+        Some((
+            pool.base_price_usd,
+            pool.base_liquidity_usd,
+            pool.quote_liquidity_usd,
+        ))
+    } else if pool.quote_token.as_deref() == Some(mint) {
+        Some((
+            pool.quote_price_usd,
+            pool.quote_liquidity_usd,
+            pool.base_liquidity_usd,
+        ))
+    } else {
+        None
+    }
 }
 
-/// True when the pool is too thin to price a sale from.
-pub fn thin(pool: &Pool) -> bool {
-    pool.quote_liquidity_usd.unwrap_or(0.0) < MIN_QUOTE_LIQUIDITY_USD
+/// Dollars per token a sale of `sale_usd` of `mint` gets from a
+/// constant-product pool, before its fee: `price * other / (own + sale)`,
+/// both sides in dollars, on whichever side of the pool the token sits.
+/// `None` without the pool's composition or when the pool does not hold
+/// the token. A concentrated pool pays more than this near its price, so
+/// the value errs low.
+pub fn sale_price_usd(pool: &Pool, mint: &str, sale_usd: f64) -> Option<f64> {
+    let (price, own, other) = sides(pool, mint)?;
+    let price = price.filter(|p| *p > 0.0)?;
+    let own = own.filter(|b| *b > 0.0)?;
+    let other = other.filter(|q| *q > 0.0)?;
+    Some(price * other / (own + sale_usd))
+}
+
+/// True when what a sale of `mint` is paid from, the other side of the
+/// pool, is too thin (or the pool does not hold the token).
+pub fn thin(pool: &Pool, mint: &str) -> bool {
+    sides(pool, mint)
+        .and_then(|(_, _, other)| other)
+        .is_none_or(|other| other < MIN_QUOTE_LIQUIDITY_USD)
 }
 
 /// True when the token must not be accepted: its mint can freeze accounts,
 /// nobody said whether it can (no answer yet, or no field), or the pool is
 /// too thin.
-pub fn refused(info: Option<&TokenInfo>, pool: &Pool) -> bool {
-    info.and_then(TokenInfo::can_freeze) != Some(false) || thin(pool)
+pub fn refused(info: Option<&TokenInfo>, pool: &Pool, mint: &str) -> bool {
+    info.and_then(TokenInfo::can_freeze) != Some(false) || thin(pool, mint)
 }
 
 /// Atoms of token 0 (6 decimals) per atom of the other token, as the
@@ -275,21 +302,35 @@ mod tests {
             .all(|unit| (unit.slot() as usize) < UNIT_SLOTS));
     }
 
+    /// The sample pool's base token.
+    const SKR: &str = "SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3";
+    const USDC: &str = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+
     #[test]
     fn the_other_token_is_priced_for_a_sale_not_at_the_mid() {
         let pool = pool();
-        let price = sale_price_usd(&pool, SALE_USD).unwrap();
+        assert_eq!(
+            (pool.base_token.as_deref(), pool.quote_token.as_deref()),
+            (Some(SKR), Some(USDC))
+        );
+        let price = sale_price_usd(&pool, SKR, SALE_USD).unwrap();
         // 0.02104 * 420600.25 / (421400.25 + 100)
         assert!((price - 0.020_995_074).abs() < 1e-9, "{price}");
         assert!(price < pool.base_price_usd.unwrap());
         // A larger sale gets less per token.
-        assert!(sale_price_usd(&pool, 10_000.0).unwrap() < price);
+        assert!(sale_price_usd(&pool, SKR, 10_000.0).unwrap() < price);
+        // The token on the quote side is priced from that side:
+        // 0.9999 * 421400.25 / (420600.25 + 100).
+        let other_way = sale_price_usd(&pool, USDC, SALE_USD).unwrap();
+        assert!((other_way - 1.001_563_726).abs() < 1e-8, "{other_way}");
+        // A pool that does not hold the token prices nothing.
+        assert_eq!(sale_price_usd(&pool, "Unrelated1111", SALE_USD), None);
         // Without the composition there is no price.
         let bare = Pool {
             base_liquidity_usd: None,
             ..pool.clone()
         };
-        assert_eq!(sale_price_usd(&bare, SALE_USD), None);
+        assert_eq!(sale_price_usd(&bare, SKR, SALE_USD), None);
         // Six decimals against six: USDC atoms per atom is the price.
         assert!((alt_value(price, 1.0, 6) - price).abs() < 1e-12);
         assert!((alt_value(price, 1.0, 9) - price / 1_000.0).abs() < 1e-12);
@@ -299,24 +340,28 @@ mod tests {
     fn a_freezable_or_thin_token_is_refused() {
         let (info, pool) = (info(), pool());
         assert_eq!(info.can_freeze(), Some(false));
-        assert!(!refused(Some(&info), &pool));
+        assert!(!refused(Some(&info), &pool, SKR));
         let frozen = TokenInfo {
             freeze_authority: Some("yes".into()),
             ..info.clone()
         };
-        assert!(refused(Some(&frozen), &pool));
+        assert!(refused(Some(&frozen), &pool, SKR));
         // No answer, or an answer without the field, is not a "no".
-        assert!(refused(None, &pool));
+        assert!(refused(None, &pool, SKR));
         let silent = TokenInfo {
             freeze_authority: None,
             ..info.clone()
         };
-        assert!(refused(Some(&silent), &pool));
+        assert!(refused(Some(&silent), &pool, SKR));
+        // What a sale is paid from is the other side: thin USDC refuses SKR.
         let thin = Pool {
             quote_liquidity_usd: Some(9_999.0),
-            ..pool
+            ..pool.clone()
         };
-        assert!(refused(Some(&info), &thin));
+        assert!(refused(Some(&info), &thin, SKR));
+        assert!(!refused(Some(&info), &thin, USDC));
+        // A pool that does not hold the token is refused.
+        assert!(refused(Some(&info), &pool, "Unrelated1111"));
         assert_eq!((alt_flags(true), alt_flags(false)), (REF_REFUSE, 0));
     }
 
