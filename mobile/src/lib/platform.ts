@@ -30,7 +30,8 @@ export const store: SecureStore = {
   deleteItem: (key) => ExpoSecureStore.deleteItemAsync(key),
 };
 
-export const sha256: Sha256 = async (bytes) => new Uint8Array(await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, bytes));
+// Copied into its own ArrayBuffer: TypeScript 6 types `digest` for those only.
+export const sha256: Sha256 = async (bytes) => new Uint8Array(await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, new Uint8Array(bytes)));
 
 export const notifications: Notifications = {
   async requestPermission() {

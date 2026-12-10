@@ -54,7 +54,7 @@ export async function loadSession(store: SecureStore, program: Address, owner: A
  * instruction that authorises it. Put `open` in the next transaction the
  * wallet signs; until it lands the key is a stranger to the program.
  */
-export async function newSession(store: SecureStore, program: Address, owner: Address, now: number, random: (bytes: Uint8Array) => Uint8Array = (b) => crypto.getRandomValues(b)): Promise<{ session: SessionKey; open: Instruction }> {
+export async function newSession(store: SecureStore, program: Address, owner: Address, now: number, random: (bytes: Uint8Array<ArrayBuffer>) => Uint8Array = (b) => crypto.getRandomValues(b)): Promise<{ session: SessionKey; open: Instruction }> {
   const secret = random(new Uint8Array(32));
   const stored: Stored = { owner, secret: toHex(secret), expiresAt: now + SESSION_SECONDS };
   const session = await restore(program, stored);
