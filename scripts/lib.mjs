@@ -20,6 +20,10 @@ export function chitOptions(spec = {}) {
   return { ...o, program: address(o.program), validatorAddress: o.validator ? address(o.validator) : null };
 }
 
+const LOCAL = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/;
+/** True when both endpoints are on this machine. */
+export const isLocal = (o) => LOCAL.test(o.l1) && LOCAL.test(o.er);
+
 /** The user's keypair with --send; a throwaway key in a dry run. */
 export const signerFor = (o) => (o.send ? loadSigner(o.keypair) : generateKeyPairSigner());
 
