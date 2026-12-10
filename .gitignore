@@ -12,3 +12,4 @@ id.json
 .expo/
 .wrangler/
 google-services.json
+.local-rollup/
