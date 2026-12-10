@@ -6,10 +6,16 @@
 // post-commit action by hand. Exit code 1 if any check fails.
 //
 //   ID=$(solana-keygen pubkey <a throwaway keypair under target/e2e>)
+//   AUTHORITY=target/e2e/authority.json   # another throwaway keypair: the upgrade authority
 //   CHIT_PROGRAM_ID=$ID cargo build-sbf --manifest-path programs/chit/Cargo.toml \
 //     --features bpf-entrypoint,local-vrf --sbf-out-dir target/e2e
-//   LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base ../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so" -- \
-//     node scripts/local-e2e.mjs --program "$ID" --send
+//   LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base ../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so@$AUTHORITY" -- \
+//     node scripts/local-e2e.mjs --program "$ID" --authority "$AUTHORITY" --send
+//
+// `init_config` accepts only the program's upgrade authority, so the
+// launcher loads the program with one ("<id>=<so>@<keypair>"; a program
+// loaded as "<id>=<so>" has upgrades disabled and can never be
+// initialised) and that keypair is the run's admin.
 //
 // The program must be built with the address it is loaded at (the VRF
 // identities are derived from it at compile time) and with `local-vrf`;
@@ -49,7 +55,7 @@
 import { writeFileSync } from "node:fs";
 import { address, generateKeyPairSigner, getBase58Decoder, lamports } from "@solana/kit";
 import { computeUnitLimit, createSession, Data, DELEGATION_PROGRAM_ID, topUp, topUpRentPoolPda, transferInstruction, ZERO_ADDRESS } from "rollup-kit-web";
-import { CLUSTERS, createMint, login as doorLogin, mintTo } from "rollup-kit-web/scripts";
+import { CLUSTERS, createMint, loadSigner, login as doorLogin, mintTo } from "rollup-kit-web/scripts";
 
 import { accountBytes, banner, chit, chitOptions, isLocal, rpcFor, send } from "./lib.mjs";
 
@@ -58,7 +64,7 @@ const CLOCK = address("SysvarC1ock11111111111111111111111111111111");
 const USDC = 1_000_000n;
 const { STATUS, PHASE, SEALING } = chit;
 
-const o = chitOptions({ sealing: "tee", crank: "manual", door: "http://127.0.0.1:6699", out: "" });
+const o = chitOptions({ sealing: "tee", crank: "manual", door: "http://127.0.0.1:6699", out: "", authority: "" });
 if (!o.get("l1") && !process.env.L1_RPC_URL) o.l1 = CLUSTERS.localnet;
 if (!o.get("er") && !process.env.ER_RPC_URL) o.er = CLUSTERS["er-local"];
 o.validator ||= LOCAL_VALIDATOR;
@@ -67,6 +73,7 @@ const tee = o.sealing === "tee";
 const hydra = o.crank === "hydra";
 if (!["tee", "commit-reveal"].includes(o.sealing) || !["manual", "hydra"].includes(o.crank)) throw new Error("--sealing tee|commit-reveal, --crank manual|hydra");
 if (!isLocal(o) || !isLocal({ l1: o.door, er: o.door })) throw new Error(`local-e2e only runs against this machine: ${o.l1}, ${o.er}, ${o.door}`);
+if (o.send && !o.authority) throw new Error('--authority <keypair file>: the upgrade authority the launcher loaded the program with ("<id>=<so>@<file>")');
 banner(o, `Chit: local end to end (${o.sealing}, ${o.crank} crank)`);
 const program = o.program;
 const [l1, er] = [rpcFor(o.l1), rpcFor(o.er)];
@@ -146,8 +153,8 @@ const inRollup = async (label, instructions, signer, extra = []) => send(o, awai
 const onMainnet = (label, instructions, signer, extra = []) => send(o, l1, `L1 ${label}`, instructions, signer, extra);
 
 // ---- 0. Fresh wallets and a USDC of our own -----------------------------
-async function wallet(sol) {
-  const signer = await generateKeyPairSigner();
+async function wallet(sol, signer = null) {
+  signer ??= await generateKeyPairSigner();
   if (o.send) {
     const signature = await l1.requestAirdrop(signer.address, lamports(BigInt(sol) * 1_000_000_000n)).send();
     await until("the airdrop", async () => (await l1.getSignatureStatuses([signature]).send()).value[0]?.confirmationStatus ?? null, (s) => s === "confirmed" || s === "finalized", 30);
@@ -155,8 +162,9 @@ async function wallet(sol) {
   return signer;
 }
 if (o.send && (await accountBytes(l1, await chit.configPda(program)))) throw new Error(`the program at ${program} is already initialised; this run wants a fresh deployment`);
-// The admin is also the reporter, the attester, the organiser and the key that pays top-ups.
-const admin = await wallet(50);
+// The admin, the program's upgrade authority, is also the reporter, the
+// attester, the organiser and the key that pays top-ups.
+const admin = await wallet(50, o.send ? await loadSigner(o.authority) : null);
 const members = [await wallet(5), await wallet(5), await wallet(5)];
 const [A, B, C] = members;
 const usdc = await createMint(o, l1, admin, 6);
@@ -165,7 +173,11 @@ for (const member of members) await mintTo(o, l1, admin, usdc, member.address, s
 const atas = await Promise.all(members.map((m) => chit.ataPda(m.address, usdc)));
 
 // ---- 1. Config, the sponsor, the reference --------------------------------
-await onMainnet("init_config (delegates the sponsor)", [await chit.initConfig(program, { admin: admin.address, validator, reporter: admin.address, attester: admin.address, usdcMint: usdc, practiceMint: ZERO_ADDRESS, altMints: [ZERO_ADDRESS, ZERO_ADDRESS] })], admin);
+const initBy = async (signer) => chit.initConfig(program, { admin: signer.address, validator, reporter: admin.address, attester: admin.address, usdcMint: usdc, practiceMint: ZERO_ADDRESS, altMints: [ZERO_ADDRESS, ZERO_ADDRESS] });
+// Anyone else is refused, against the real loader's ProgramData account.
+const squatted = await refusal(onMainnet("init_config by a wallet that is not the upgrade authority", [await initBy(A)], A));
+check("init_config is refused from anyone but the upgrade authority (Unauthorized)", squatted === 0x6b04, `refused with ${squatted}`);
+await onMainnet("init_config by the upgrade authority (delegates the sponsor)", [await initBy(admin)], admin);
 const sponsor = await chit.sponsorPda(program);
 check("the sponsor is delegated on mainnet", o.send && (await accountBytes(l1, sponsor))?.owner === DELEGATION_PROGRAM_ID);
 

@@ -17,8 +17,9 @@ console.log(`
      CHIT_PROGRAM_ID=<id> cargo build-sbf --manifest-path programs/chit/Cargo.toml --features bpf-entrypoint --sbf-out-dir target/deploy
      solana program deploy target/deploy/chit.so --program-id <program keypair> --url <cluster>
    Build chitd and the app with the same CHIT_PROGRAM_ID.
-2. init_config, below. It is first come, first served: send it in the same sitting as the deploy.
-   In rollup mode it delegates the sponsor, which then gets its first top-up in the rollup.
+2. init_config, below, signed by the program's upgrade authority (--keypair): the program
+   checks its ProgramData account and refuses anyone else, and refuses for good once upgrades
+   are disabled. In rollup mode it delegates the sponsor, which then gets its first top-up in the rollup.
 3. init_ref in the rollup, below, by the reporter.
 `);
 

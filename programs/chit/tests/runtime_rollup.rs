@@ -194,15 +194,15 @@ fn init_config_refuses_a_wrong_delegation_tail() {
     };
     // No tail, or a short one.
     assert_err(
-        send(&mut world, good.accounts[..4].to_vec()),
+        send(&mut world, good.accounts[..5].to_vec()),
         ProgramError::NotEnoughAccountKeys,
     );
     assert_err(
-        send(&mut world, good.accounts[..8].to_vec()),
+        send(&mut world, good.accounts[..9].to_vec()),
         ProgramError::NotEnoughAccountKeys,
     );
     // Some other account as the buffer, the delegation program or this one.
-    for (index, wrong) in [(4, w(config())), (7, r(SYSTEM)), (8, r(SYSTEM))] {
+    for (index, wrong) in [(5, w(config())), (8, r(SYSTEM)), (9, r(SYSTEM))] {
         let mut bad = good.accounts.clone();
         bad[index] = wrong;
         assert_err(send(&mut world, bad), KitError::MagicBlockInvalidAccount);

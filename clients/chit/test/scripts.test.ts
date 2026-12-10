@@ -26,7 +26,9 @@ describe("local-e2e.mjs", () => {
     expect(code).toBe(0);
     const labels = steps(out).join("\n");
     for (const step of [
-      "init_config (delegates the sponsor)",
+      "init_config by a wallet that is not the upgrade authority",
+      "check: init_config is refused from anyone but the upgrade authority (Unauthorized)",
+      "init_config by the upgrade authority (delegates the sponsor)",
       "top up the sponsor",
       "init_ref",
       "create_circle",

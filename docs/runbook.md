@@ -10,14 +10,16 @@ Nothing here has been done on devnet yet: there is no deployment. These are the 
 export CARGO_TARGET_DIR=<a target directory> CARGO_INCREMENTAL=0
 mkdir -p target/e2e && solana-keygen new --no-bip39-passphrase --silent -o target/e2e/chit-keypair.json   # throwaway, gitignored
 ID=$(solana-keygen pubkey target/e2e/chit-keypair.json)
+solana-keygen new --no-bip39-passphrase --silent -o target/e2e/authority.json      # the upgrade authority, also throwaway
+AUTHORITY=target/e2e/authority.json
 CHIT_PROGRAM_ID=$ID cargo build-sbf --manifest-path programs/chit/Cargo.toml --features bpf-entrypoint,local-vrf --sbf-out-dir target/e2e
 export LOCAL_ROLLUP_DIR=<a directory outside the repository, on a disk with 8.6 GB free>
-LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base ../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so" -- \
-  node scripts/local-e2e.mjs --program "$ID" --send                            # 33 of 33
-LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base ../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so" -- \
-  node scripts/local-e2e.mjs --program "$ID" --send --sealing commit-reveal    # 29 of 29
-LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base LOCAL_ROLLUP_CRANKER=1 ../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so" -- \
-  node scripts/local-e2e.mjs --program "$ID" --send --crank hydra              # 34 of 34
+LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base ../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so@$AUTHORITY" -- \
+  node scripts/local-e2e.mjs --program "$ID" --authority "$AUTHORITY" --send                            # 33 of 33
+LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base ../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so@$AUTHORITY" -- \
+  node scripts/local-e2e.mjs --program "$ID" --authority "$AUTHORITY" --send --sealing commit-reveal    # 29 of 29
+LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base LOCAL_ROLLUP_CRANKER=1 ../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so@$AUTHORITY" -- \
+  node scripts/local-e2e.mjs --program "$ID" --authority "$AUTHORITY" --send --crank hydra              # 34 of 34
 ```
 
 `local-rollup.sh` starts the base validator, the rollup, the query filtering service on 6699 (`LOCAL_ROLLUP_PRIVATE=1`), the VRF oracle on Solana (`LOCAL_ROLLUP_VRF=base`) and Hydra's crank runner (`LOCAL_ROLLUP_CRANKER=1`), runs the script and removes the ledgers. The rollup preallocates 8.1 GB. The VRF oracle is required (only the VRF program signs the draw); `--crank manual`, the default, sends `tick` itself instead of the crank. `--out <file>` writes every check, the fee payers' balances at each step and the latencies. Every helper logs at `RUST_LOG` (default info) into `LOCAL_ROLLUP_DIR`. Exit code 1 means a check failed; each prints PASS or FAIL with what it saw.
@@ -29,7 +31,7 @@ LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base LOCAL_ROLLUP_CRANKER=1 ../rollup-ki
 1. **Keys.** Generate a program keypair, a reporter keypair (it also pays for the scheduler's transactions) and an attester keypair. Fund the reporter and the attester. Back them up; none goes in a repository.
 2. **Mints.** Devnet USDC, and a practice mint you create (6 decimals). Bots and testers hold the practice mint.
 3. **Build and deploy.** `node scripts/deploy.mjs` prints the commands. Build the program, `chitd` and the app with the same `CHIT_PROGRAM_ID`.
-4. **Initialise.** `node scripts/deploy.mjs --send ...` sends `init_config` (first come, first served: do it in the same sitting as the deploy), the sponsor's first top-up in the rollup (`--sponsor-topup`, 0.01 SOL by default) and `init_ref`. `--validator` picks rollup mode; without it the program is in local mode for good, since the validator cannot be changed afterwards. A delegated account holding only its rent cannot pay for anything in the rollup (seen on a local rollup), so every delegated payer gets lamports there before it is used: the sponsor here, each circle from `chitd` once it is active.
+4. **Initialise.** `node scripts/deploy.mjs --send ...` sends `init_config`, signed with `--keypair` by the program's upgrade authority (the program refuses any other signer, and everyone once upgrades are disabled, so initialise before making the program immutable), the sponsor's first top-up in the rollup (`--sponsor-topup`, 0.01 SOL by default) and `init_ref`. `--validator` picks rollup mode; without it the program is in local mode for good, since the validator cannot be changed afterwards. A delegated account holding only its rent cannot pay for anything in the rollup (seen on a local rollup), so every delegated payer gets lamports there before it is used: the sponsor here, each circle from `chitd` once it is active.
 5. **Spike.** Run `scripts/devnet-e2e.mjs --send` in commit and reveal mode against `devnet-as.magicblock.app` first. Then deploy a second copy against the private rollup and run `scripts/spike-sealed.mjs`. Only if its checks pass are `Tee` circles offered.
 6. **chitd.** Install `services/chitd/deploy/chitd.service`, write `/etc/chit/chitd.env` with the names in `.env.example`, start it, and watch `GET /status`: each slot's `lastLandedAt` should move within `POST_WHEN_AGE_S`.
 7. **Worker.** Create the KV namespace, put its id and the program id in `worker/wrangler.jsonc`, set the secrets with `wrangler secret put`, deploy. Check `GET /v1/units`.

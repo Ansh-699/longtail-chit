@@ -167,9 +167,12 @@ pub struct World {
 
 impl World {
     /// The program loaded and the three mints created; nothing initialised.
-    /// The admin is `env.payer`.
+    /// The admin is `env.payer`, which is also the program's upgrade
+    /// authority.
     pub fn new() -> Self {
         let mut env = Env::new(ID, program_so!("chit"));
+        let admin = env.payer.pubkey();
+        env.set_upgrade_authority(Some(admin));
         let reporter = env.funded(Keypair::new_from_array([3; 32]));
         let attester = env.funded(Keypair::new_from_array([4; 32]));
         for mint in [USDC, PRACTICE, ALT] {
@@ -224,11 +227,22 @@ impl World {
             data.extend_from_slice(mint.as_ref());
         }
         data.extend_from_slice(&[0; 32]);
-        let mut accounts = vec![ws(self.admin()), w(config()), w(sponsor()), r(SYSTEM)];
+        let mut accounts = self.init_accounts();
         if validator != LOCAL {
             accounts.extend(self.env.delegation_tail(&sponsor()));
         }
         self.env.ix(data, accounts)
+    }
+
+    /// `init_config`'s accounts before the delegation tail.
+    pub fn init_accounts(&self) -> Vec<AccountMeta> {
+        vec![
+            ws(self.admin()),
+            w(config()),
+            w(sponsor()),
+            r(SYSTEM),
+            r(self.env.program_data()),
+        ]
     }
 
     pub fn init(&mut self, validator: [u8; 32]) -> Sent {

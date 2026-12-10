@@ -14,6 +14,7 @@ import {
   MAGIC_PROGRAM_ID,
   MAGIC_VAULT_ID,
   openSessionInstruction,
+  programDataPda,
   r,
   rs,
   SYSTEM_PROGRAM_ID,
@@ -43,12 +44,16 @@ export interface Roles {
 }
 const roles = (data: Data, a: Roles) => data.key(a.reporter).key(a.attester).key(a.usdcMint).key(a.practiceMint).key(a.altMints[0]).key(a.altMints[1]);
 
-/** 0. Mainnet, once. `validator` unset or zero initialises local mode. */
+/**
+ * 0. Mainnet, once, signed by the program's upgrade authority as `admin`
+ * (the program checks its ProgramData account). `validator` unset or zero
+ * initialises local mode.
+ */
 export async function initConfig(program: Address, a: Roles & { admin: Address; validator?: Validator }): Promise<Instruction> {
   const sponsor = await sponsorPda(program);
   const data = roles(new Data(OPCODES.initConfig).key(a.validator ?? ZERO_ADDRESS), a);
   const tail = rollup(a.validator) ? await delegationTail(sponsor, program) : [];
-  return instruction(program, data, [ws(a.admin), w(await configPda(program)), w(sponsor), r(SYSTEM_PROGRAM_ID), ...tail]);
+  return instruction(program, data, [ws(a.admin), w(await configPda(program)), w(sponsor), r(SYSTEM_PROGRAM_ID), r(await programDataPda(program)), ...tail]);
 }
 
 /** 1. Mainnet, the admin. `newAdmin` unset keeps the admin. */

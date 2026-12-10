@@ -3,7 +3,7 @@
 use pinocchio::{cpi::Signer, error::ProgramError, AccountView, Address, ProgramResult};
 use pinocchio_system::instructions::Transfer;
 use rollup_kit::{
-    account::{bytes_mut, create_pda, init_header, load_mut, Layout},
+    account::{bytes_mut, create_pda, init_header, load_mut, require_upgrade_authority, Layout},
     magicblock::{self, DelegationTail},
     seeds, Error as KitError, Reader,
 };
@@ -14,17 +14,21 @@ use crate::{error::Error, state::*};
 /// can be created again after a rollup restart.
 pub const SPONSOR_LAMPORTS: u64 = 2 * magicblock::ephemeral_rent(size_of::<Ref>());
 
-/// 0 `init_config` (mainnet; first come, so deploy and initialise in one
-/// script): `[admin (s,w), config (w), sponsor (w), system_program]`, then
-/// in rollup mode a delegation tail for the sponsor. Data `validator [32]`
-/// (zero = local mode), `reporter [32]`, `attester [32]`, `usdc_mint [32]`,
-/// `practice_mint [32]`, `alt_mint [32]` twice.
+/// 0 `init_config` (mainnet; once, by the program's upgrade authority):
+/// `[admin (s,w), config (w), sponsor (w), system_program, program_data]`,
+/// then in rollup mode a delegation tail for the sponsor. Data `validator
+/// [32]` (zero = local mode), `reporter [32]`, `attester [32]`, `usdc_mint
+/// [32]`, `practice_mint [32]`, `alt_mint [32]` twice.
+///
+/// The admin must be the upgrade authority recorded in `program_data`, the
+/// program's ProgramData account: otherwise anyone could initialise a fresh
+/// deploy first and own its roles and mints.
 pub fn init_config(
     program_id: &Address,
     accounts: &[AccountView],
     data: &mut Reader,
 ) -> ProgramResult {
-    let [admin, config, sponsor, system, tail @ ..] = accounts else {
+    let [admin, config, sponsor, system, program_data, tail @ ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
     let validator = data.key()?;
@@ -34,9 +38,7 @@ pub fn init_config(
     let practice_mint = data.key()?;
     let alt_mints = [data.key()?, data.key()?];
     data.end()?;
-    if !admin.is_signer() {
-        return Err(ProgramError::MissingRequiredSignature);
-    }
+    require_upgrade_authority(program_id, program_data, admin)?;
     check_mints(&usdc_mint, &practice_mint, &alt_mints)?;
     let (config_address, config_bump) = Address::find_program_address(&[CONFIG_SEED], program_id);
     let (sponsor_address, sponsor_bump) =

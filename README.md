@@ -107,11 +107,11 @@ bash scripts/secret-scan.sh
 
 # 9. A whole circle on MagicBlock's validators run locally (8.6 GB free; see docs/runbook.md)
 CHIT_PROGRAM_ID=$ID cargo build-sbf --manifest-path programs/chit/Cargo.toml --features bpf-entrypoint,local-vrf --sbf-out-dir target/e2e
-LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base ../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so" -- \
-  node scripts/local-e2e.mjs --program "$ID" --send       # also --sealing commit-reveal; LOCAL_ROLLUP_CRANKER=1 with --crank hydra
+LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base ../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so@$AUTHORITY" -- \
+  node scripts/local-e2e.mjs --program "$ID" --authority "$AUTHORITY" --send       # also --sealing commit-reveal; LOCAL_ROLLUP_CRANKER=1 with --crank hydra
 ```
 
-`$ID` is the address of a throwaway keypair under `target/e2e` (gitignored). `local-vrf` is for that local build only: it makes `start` ask the VRF queue the local oracle serves, whose key ships inside `vrf-oracle`. A deployed build asks only MagicBlock's default queue.
+`$ID` is the address of a throwaway keypair under `target/e2e` (gitignored), and `$AUTHORITY` another throwaway keypair file there: the launcher loads the program with it as the upgrade authority, the only key `init_config` accepts. `local-vrf` is for that local build only: it makes `start` ask the VRF queue the local oracle serves, whose key ships inside `vrf-oracle`. A deployed build asks only MagicBlock's default queue.
 
 `REQUIRE_REAL_DLP=1` makes the tests that need MagicBlock's delegation program fail, rather than skip, when its binary is missing. It is found in `$DLP_SO`, `target/deploy/dlp.so`, `../rollup-kit/target/deploy/dlp.so`, or the globally installed `@magicblock-labs/ephemeral-validator` package (`npm i -g @magicblock-labs/ephemeral-validator`).
 
