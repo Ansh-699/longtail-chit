@@ -7,9 +7,9 @@
  * signs (the wallet on mainnet, the session key in the rollup), and the
  * instructions, built by the checked client.
  */
-import { address, type Address, type Instruction, type Rpc, type SolanaRpcApi } from "@solana/kit";
+import { type Address, type Instruction, type Rpc, type SolanaRpcApi } from "@solana/kit";
 import * as chit from "chit-client";
-import { actor, DELEGATION_PROGRAM_ID, execute, fetchAccounts, instruction, tryDecode, ZERO_ADDRESS, type Actor, type Executed, type SessionKey, type SigningWallet } from "rollup-kit-web";
+import { actor, computeUnitLimit, DELEGATION_PROGRAM_ID, execute, fetchAccounts, tryDecode, ZERO_ADDRESS, type Actor, type Executed, type SessionKey, type SigningWallet } from "rollup-kit-web";
 
 import type { PendingBid } from "./session.ts";
 
@@ -72,14 +72,6 @@ export interface Step {
   layer: Layer;
   label: string;
   instructions: Instruction[];
-}
-
-/** `SetComputeUnitLimit`: `activate` delegates two accounts and asks for more than the default. */
-export function computeLimit(units: number): Instruction {
-  const data = new Uint8Array(5);
-  data[0] = 2;
-  new DataView(data.buffer).setUint32(1, units, true);
-  return instruction(address("ComputeBudget111111111111111111111111111111"), data, []);
 }
 
 /** The practice circle of the Practice screen: five seats, one-minute rounds, the valueless practice mint. */
@@ -188,7 +180,7 @@ export async function payStep(config: ChainConfig, circle: Address, wallet: Addr
 export async function startSteps(config: ChainConfig, view: CircleView, payer: Address, seed: Uint8Array): Promise<Step[]> {
   const { status } = view.committed;
   if (status === chit.STATUS.forming) return [{ layer: "l1", label: "Draw the order", instructions: [await chit.start(config.program, { payer, circle: view.address, seed }, config.validator)] }];
-  if (status === chit.STATUS.drawn) return [{ layer: "l1", label: "Start the circle", instructions: [computeLimit(400_000), await chit.activate(config.program, { payer, circle: view.address }, config.validator)] }];
+  if (status === chit.STATUS.drawn) return [{ layer: "l1", label: "Start the circle", instructions: [computeUnitLimit(400_000), await chit.activate(config.program, { payer, circle: view.address }, config.validator)] }];
   if (status === chit.STATUS.active && !view.live) return [{ layer: "rollup", label: "Open the circle's accounts", instructions: [await chit.seal(config.program, { payer, circle: view.address })] }];
   return [];
 }
