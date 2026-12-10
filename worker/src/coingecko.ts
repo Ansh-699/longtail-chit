@@ -6,6 +6,7 @@
  */
 export const ATTRIBUTION = "Powered by CoinGecko";
 export const UNITS_TTL_S = 60;
+export const USER_AGENT = "chit-worker/0.1";
 export const TOKEN_TTL_S = 300;
 const IDS = "usd-coin,bitcoin,pax-gold";
 const VS = "usd,inr,ngn";
@@ -121,7 +122,8 @@ async function cached<T>(key: string, ttl: number, now: number, load: () => Prom
 
 async function get(env: CgEnv, fetcher: Fetch, path: string, query: string): Promise<unknown> {
   const { base, headers } = plan(env);
-  const response = await fetcher(`${base}${path}${query ? `?${query}` : ""}`, { headers: { accept: "application/json", ...headers } });
+  // The keyless API answers 403 to a request without a User-Agent.
+  const response = await fetcher(`${base}${path}${query ? `?${query}` : ""}`, { headers: { accept: "application/json", "user-agent": USER_AGENT, ...headers } });
   // The status only: an error body could echo the request.
   if (!response.ok) throw new Error(`CoinGecko answered ${response.status}`);
   return response.json();

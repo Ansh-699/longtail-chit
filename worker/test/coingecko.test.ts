@@ -3,17 +3,18 @@ import { beforeEach, describe, expect, it } from "vitest";
 import * as cg from "../src/coingecko.ts";
 import { fakeFetch, fixture, NOW } from "./helpers.ts";
 
-// Recorded from the keyless public API on 9 Dec 2026; the same file the
+// Invented values in the shape `simple/price` returns; the same file the
 // Rust service is tested on.
-const recorded = fixture("simple_price_units.json");
+const recorded = fixture("simple_price_units.sample.json");
 const KEY = "CG-test-key-not-real";
 
 beforeEach(() => cg.forget());
 
 describe("units", () => {
-  it("turns one recorded response into USDC per unit", () => {
+  it("turns one response into USDC per unit", () => {
     const body = cg.unitsFrom(recorded);
-    expect(body.asOf).toBe(1_796_830_736);
+    // The oldest of the three update times.
+    expect(body.asOf).toBe(1_796_817_590);
     expect(body.attribution).toBe("Powered by CoinGecko");
     expect(body.units.map((u) => [u.slot, u.code])).toEqual([
       [0, "USD"],
@@ -23,11 +24,12 @@ describe("units", () => {
       [4, "BTC"],
     ]);
     const value = Object.fromEntries(body.units.map((u) => [u.code, u.usdcPerUnit]));
-    expect(value.USD).toBeCloseTo(1 / 0.999882, 12);
-    expect(value.INR).toBeCloseTo(1 / 92.6, 12);
-    expect(value.NGN).toBeCloseTo(1 / 1364.96, 12);
-    expect(value["XAU-G"]).toBeCloseTo(3769.53 / 31.1034768 / 0.999882, 9);
-    expect(value.BTC).toBeCloseTo(50757 / 0.999882, 6);
+    expect(value.USD).toBeCloseTo(1 / 1.0002, 12);
+    expect(value.INR).toBeCloseTo(1 / 84, 12);
+    expect(value.NGN).toBeCloseTo(1 / 1500, 12);
+    // 3,110.34768 dollars an ounce is 100 dollars a gram.
+    expect(value["XAU-G"]).toBeCloseTo(100 / 1.0002, 9);
+    expect(value.BTC).toBeCloseTo(60000 / 1.0002, 6);
   });
 
   it("refuses a response with a missing or zero number", () => {
@@ -51,6 +53,7 @@ describe("units", () => {
     expect(url).toBe("https://api.coingecko.com/api/v3/simple/price?ids=usd-coin,bitcoin,pax-gold&vs_currencies=usd,inr,ngn&include_last_updated_at=true");
     expect(url).not.toContain(KEY);
     expect((init?.headers as Record<string, string>)["x-cg-demo-api-key"]).toBe(KEY);
+    expect((init?.headers as Record<string, string>)["user-agent"]).toBe(cg.USER_AGENT);
     expect(JSON.stringify(first)).not.toContain(KEY);
   });
 

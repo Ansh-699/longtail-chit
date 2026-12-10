@@ -19,11 +19,12 @@ pub struct SchedulerStatus {
     pub last_error: Option<String>,
 }
 
-pub type Reporters = Vec<(u8, Arc<Mutex<ReporterStatus>>)>;
+/// Each `Ref` slot and its reporter's status.
+pub type Slots = Vec<(u8, Arc<Mutex<ReporterStatus>>)>;
 
 pub fn body(
     mode: &str,
-    reporters: &Reporters,
+    reporters: &Slots,
     budget: &Budget,
     scheduler: &Mutex<SchedulerStatus>,
 ) -> Value {
@@ -42,7 +43,7 @@ pub fn body(
 }
 
 /// The newest landed post of any slot.
-pub fn last_landed(reporters: &Reporters) -> Option<u64> {
+pub fn last_landed(reporters: &Slots) -> Option<u64> {
     reporters
         .iter()
         .filter_map(|(_, status)| status.lock().expect("status lock").last_landed_at)
@@ -61,7 +62,7 @@ mod tests {
                 ..ReporterStatus::default()
             }))
         };
-        let reporters: Reporters = vec![(0, slot(Some(50))), (1, slot(None)), (14, slot(Some(70)))];
+        let reporters: Slots = vec![(0, slot(Some(50))), (1, slot(None)), (14, slot(Some(70)))];
         assert_eq!(last_landed(&reporters), Some(70));
         assert_eq!(last_landed(&vec![(0, slot(None))]), None);
         let scheduler = Mutex::new(SchedulerStatus {

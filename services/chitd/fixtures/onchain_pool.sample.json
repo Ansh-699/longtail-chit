@@ -1,5 +1,5 @@
 {
-  "_note": "Hand-written from the documented shape of GET /onchain/networks/solana/pools/multi/{addresses}?include_composition=true. The keyless API answers 401 for onchain endpoints, so this is not a recording.",
+  "_note": "Invented values in the shape of GET /onchain/networks/solana/pools/multi/{addresses}?include_composition=true. The field names are checked against the live API by the ignored tests in services/chitd/src/live.rs; the values here are not a recording.",
   "data": [
     {
       "id": "solana_PooL111111111111111111111111111111111111111",

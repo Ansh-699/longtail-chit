@@ -1,6 +1,6 @@
 //! Reference values from CoinGecko. Pure functions turn responses into
-//! [`Reading`]s; one feed-kit `Reporter` per `Ref` slot posts them, inside
-//! the program's move cap, and stops when its source goes stale.
+//! [`Reading`]s; one feed-kit `Reporters` loop posts every `Ref` slot, inside
+//! the program's move cap, and stops a slot when its source goes stale.
 //!
 //! | Slot | Unit | Source |
 //! | --- | --- | --- |
@@ -14,15 +14,20 @@
 //! Every value is USDC per unit. Nothing here is written to disk: a
 //! response lives in memory until the next poll replaces it.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
 use anyhow::{anyhow, Result};
 use chit::state::{REF_REFUSE, UNIT_SLOTS};
-use feed_kit::{client::Pool, reference::Reading};
-use serde_json::Value;
+use feed_kit::{
+    client::{Pool, SimplePrices, TokenInfo},
+    reference::Reading,
+};
 
-pub const IDS: &str = "usd-coin,bitcoin,pax-gold";
-pub const VS: &str = "usd,inr,ngn";
+pub const IDS: [&str; 3] = ["usd-coin", "bitcoin", "pax-gold"];
+pub const VS: [&str; 3] = ["usd", "inr", "ngn"];
 const GRAMS_PER_TROY_OUNCE: f64 = 31.103_476_8;
 /// The sale the other token is priced for.
 pub const SALE_USD: f64 = 100.0;
@@ -57,27 +62,33 @@ pub struct UnitPrices {
     pub as_of: u64,
 }
 
-/// Parses `simple/price?ids=IDS&vs_currencies=VS&include_last_updated_at=true`.
-/// Any missing or non-positive number refuses the whole response.
-pub fn parse_units(raw: &Value) -> Result<UnitPrices> {
-    let number = |id: &str, field: &str| -> Result<f64> {
-        raw[id][field]
-            .as_f64()
-            .filter(|n| n.is_finite() && *n > 0.0)
-            .ok_or_else(|| anyhow!("simple/price has no {id}.{field}"))
+/// The unit prices in one `simple/price` response for [`IDS`] in [`VS`],
+/// as feed-kit's `simple_prices` decodes it. Any missing price or update
+/// time refuses the whole response.
+pub fn units(rows: &HashMap<String, SimplePrices>) -> Result<UnitPrices> {
+    let row = |id: &str| rows.get(id).ok_or_else(|| anyhow!("simple/price has no {id}"));
+    let price = |id: &str, vs: &str| -> Result<f64> {
+        row(id)?
+            .prices
+            .get(vs)
+            .copied()
+            .ok_or_else(|| anyhow!("simple/price has no {id}.{vs}"))
     };
     let mut as_of = u64::MAX;
-    for id in IDS.split(',') {
-        as_of = as_of.min(number(id, "last_updated_at")? as u64);
+    for id in IDS {
+        let at = row(id)?
+            .last_updated_at
+            .ok_or_else(|| anyhow!("simple/price has no {id}.last_updated_at"))?;
+        as_of = as_of.min(at);
     }
     Ok(UnitPrices {
         usdc: [
-            number("usd-coin", "usd")?,
-            number("usd-coin", "inr")?,
-            number("usd-coin", "ngn")?,
+            price("usd-coin", "usd")?,
+            price("usd-coin", "inr")?,
+            price("usd-coin", "ngn")?,
         ],
-        btc_usd: number("bitcoin", "usd")?,
-        paxg_usd: number("pax-gold", "usd")?,
+        btc_usd: price("bitcoin", "usd")?,
+        paxg_usd: price("pax-gold", "usd")?,
         as_of,
     })
 }
@@ -105,12 +116,16 @@ pub fn sale_price_usd(pool: &Pool, sale_usd: f64) -> Option<f64> {
     Some(price * quote / (base + sale_usd))
 }
 
-/// True when the token must not be accepted: its mint can freeze accounts
-/// (or the answer is missing), or the pool is too thin.
-pub fn refused(token_info: &Value, pool: &Pool) -> bool {
-    let frozen = token_info["data"]["attributes"]["freeze_authority"].as_str() != Some("no");
-    let thin = pool.quote_liquidity_usd.unwrap_or(0.0) < MIN_QUOTE_LIQUIDITY_USD;
-    frozen || thin
+/// True when the pool is too thin to price a sale from.
+pub fn thin(pool: &Pool) -> bool {
+    pool.quote_liquidity_usd.unwrap_or(0.0) < MIN_QUOTE_LIQUIDITY_USD
+}
+
+/// True when the token must not be accepted: its mint can freeze accounts,
+/// nobody said whether it can (no answer yet, or no field), or the pool is
+/// too thin.
+pub fn refused(info: Option<&TokenInfo>, pool: &Pool) -> bool {
+    info.and_then(TokenInfo::can_freeze) != Some(false) || thin(pool)
 }
 
 /// Atoms of token 0 (6 decimals) per atom of the other token, as the
@@ -183,70 +198,70 @@ pub fn alt_flags(refuse: bool) -> u8 {
 mod tests {
     use super::*;
     use chit::{reference::PRICE_SCALE, round::due_amount};
+    use feed_kit::client::parse_simple_prices;
+    use serde_json::Value;
 
-    fn recorded() -> UnitPrices {
-        // Recorded from the keyless public API on 9 Dec 2026.
-        parse_units(
-            &serde_json::from_str(include_str!("../fixtures/simple_price_units.json")).unwrap(),
-        )
-        .unwrap()
+    /// Invented values in the shape `simple/price` returns.
+    fn sample() -> Value {
+        serde_json::from_str(include_str!("../fixtures/simple_price_units.sample.json")).unwrap()
+    }
+
+    fn prices_of(raw: &Value) -> Result<UnitPrices> {
+        units(&parse_simple_prices(raw, &VS)?)
     }
 
     fn pool() -> Pool {
         let raw: Value =
             serde_json::from_str(include_str!("../fixtures/onchain_pool.sample.json")).unwrap();
-        let a = &raw["data"][0]["attributes"];
-        let number = |name: &str| a[name].as_str().and_then(|text| text.parse().ok());
-        Pool {
-            address: a["address"].as_str().unwrap().to_string(),
-            name: None,
-            dex: None,
-            base_token: None,
-            quote_token: None,
-            created_at: None,
-            base_price_usd: number("base_token_price_usd"),
-            quote_price_usd: number("quote_token_price_usd"),
-            reserve_usd: number("reserve_in_usd"),
-            base_liquidity_usd: number("base_token_liquidity_usd"),
-            quote_liquidity_usd: number("quote_token_liquidity_usd"),
-            fdv_usd: None,
-            market_cap_usd: None,
-            volume_usd_h24: None,
-            attributes: a.clone(),
-        }
+        Pool::list_from_json(&raw).unwrap().remove(0)
+    }
+
+    fn info() -> TokenInfo {
+        let raw: Value =
+            serde_json::from_str(include_str!("../fixtures/onchain_token_info.sample.json"))
+                .unwrap();
+        TokenInfo::from_json(&raw).unwrap()
     }
 
     #[test]
-    fn a_recorded_response_gives_every_unit_in_usdc() {
-        let prices = recorded();
-        assert_eq!(prices.usdc, [0.999882, 92.6, 1364.96]);
-        assert_eq!(prices.as_of, 1_796_830_736);
+    fn a_response_gives_every_unit_in_usdc() {
+        let prices = prices_of(&sample()).unwrap();
+        assert_eq!(prices.usdc, [1.0002, 84.0, 1500.0]);
+        assert_eq!((prices.btc_usd, prices.paxg_usd), (60_000.0, 3_110.347_68));
+        // The oldest of the three update times.
+        assert_eq!(prices.as_of, 1_796_817_590);
         let close = |a: f64, b: f64| (a - b).abs() < b * 1e-9;
-        assert!(close(unit_value(&prices, Unit::Usd), 1.0 / 0.999882));
-        assert!(close(unit_value(&prices, Unit::Inr), 1.0 / 92.6));
-        assert!(close(unit_value(&prices, Unit::Ngn), 1.0 / 1364.96));
-        assert!(close(unit_value(&prices, Unit::Btc), 50_757.0 / 0.999882));
-        assert!(close(
-            unit_value(&prices, Unit::GoldGram),
-            3_769.53 / 31.1034768 / 0.999882
-        ));
-        // 5,000 rupees a round is about 54 USDC at the program's scale.
+        assert!(close(unit_value(&prices, Unit::Usd), 1.0 / 1.0002));
+        assert!(close(unit_value(&prices, Unit::Inr), 1.0 / 84.0));
+        assert!(close(unit_value(&prices, Unit::Ngn), 1.0 / 1_500.0));
+        assert!(close(unit_value(&prices, Unit::Btc), 60_000.0 / 1.0002));
+        // 3,110.34768 dollars an ounce is 100 dollars a gram.
+        assert!(close(unit_value(&prices, Unit::GoldGram), 100.0 / 1.0002));
+        // 5,000 rupees a round at 84 rupees a USDC, at the program's scale.
         let value = (unit_value(&prices, Unit::Inr) * PRICE_SCALE as f64) as i64;
-        assert_eq!(due_amount(5_000_000_000, value), Ok(53_995_680));
+        assert_eq!(due_amount(5_000_000_000, value), Ok(59_523_809));
     }
 
     #[test]
     fn a_response_missing_a_number_is_refused_whole() {
-        let mut raw: Value =
-            serde_json::from_str(include_str!("../fixtures/simple_price_units.json")).unwrap();
+        let mut raw = sample();
         raw["usd-coin"]["ngn"] = Value::Null;
-        assert!(parse_units(&raw)
+        assert!(prices_of(&raw)
             .unwrap_err()
             .to_string()
             .contains("usd-coin.ngn"));
         raw["usd-coin"]["ngn"] = serde_json::json!(0);
-        assert!(parse_units(&raw).is_err());
-        assert!(parse_units(&serde_json::json!({})).is_err());
+        assert!(prices_of(&raw).is_err());
+        let mut raw = sample();
+        raw["pax-gold"]["last_updated_at"] = Value::Null;
+        assert!(prices_of(&raw)
+            .unwrap_err()
+            .to_string()
+            .contains("pax-gold.last_updated_at"));
+        let mut raw = sample();
+        raw.as_object_mut().unwrap().remove("bitcoin");
+        assert!(prices_of(&raw).is_err());
+        assert!(prices_of(&serde_json::json!({})).is_err());
     }
 
     #[test]
@@ -279,21 +294,26 @@ mod tests {
 
     #[test]
     fn a_freezable_or_thin_token_is_refused() {
-        let info: Value =
-            serde_json::from_str(include_str!("../fixtures/onchain_token_info.sample.json"))
-                .unwrap();
-        let pool = pool();
-        assert!(!refused(&info, &pool));
-        let mut frozen = info.clone();
-        frozen["data"]["attributes"]["freeze_authority"] = serde_json::json!("yes");
-        assert!(refused(&frozen, &pool));
-        // No answer is not a "no".
-        assert!(refused(&serde_json::json!({}), &pool));
+        let (info, pool) = (info(), pool());
+        assert_eq!(info.can_freeze(), Some(false));
+        assert!(!refused(Some(&info), &pool));
+        let frozen = TokenInfo {
+            freeze_authority: Some("yes".into()),
+            ..info.clone()
+        };
+        assert!(refused(Some(&frozen), &pool));
+        // No answer, or an answer without the field, is not a "no".
+        assert!(refused(None, &pool));
+        let silent = TokenInfo {
+            freeze_authority: None,
+            ..info.clone()
+        };
+        assert!(refused(Some(&silent), &pool));
         let thin = Pool {
             quote_liquidity_usd: Some(9_999.0),
             ..pool
         };
-        assert!(refused(&info, &thin));
+        assert!(refused(Some(&info), &thin));
         assert_eq!((alt_flags(true), alt_flags(false)), (REF_REFUSE, 0));
     }
 
@@ -302,10 +322,10 @@ mod tests {
         let mut feed = Feed::default();
         assert!(reading(&feed, 1).degraded);
         assert!(reading(&feed, UNIT_SLOTS as u8).degraded);
-        feed.units = Some(recorded());
+        feed.units = Some(prices_of(&sample()).unwrap());
         let inr = reading(&feed, 1);
-        assert_eq!((inr.degraded, inr.as_of), (false, Some(1_796_830_736)));
-        assert!((inr.value.unwrap() - 1.0 / 92.6).abs() < 1e-12);
+        assert_eq!((inr.degraded, inr.as_of), (false, Some(1_796_817_590)));
+        assert!((inr.value.unwrap() - 1.0 / 84.0).abs() < 1e-12);
         // A unit slot nobody feeds, and the other token before its pool.
         assert!(reading(&feed, 9).degraded);
         assert!(reading(&feed, UNIT_SLOTS as u8).degraded);

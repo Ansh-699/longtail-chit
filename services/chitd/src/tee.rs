@@ -7,8 +7,7 @@
 //! mock in the tests below.
 
 use anyhow::{anyhow, bail, Context, Result};
-use ed25519_dalek::{Signer, SigningKey};
-use feed_kit::solana::b58;
+use feed_kit::solana::{b58, Keypair};
 use serde_json::{json, Value};
 
 /// A token, and when it stops working (unix seconds) if the server said.
@@ -16,16 +15,6 @@ use serde_json::{json, Value};
 pub struct Token {
     pub token: String,
     pub expires_at: Option<u64>,
-}
-
-/// The signing key in `solana-keygen`'s JSON form. feed-kit's `Keypair`
-/// signs transactions only; the login needs a signature over a message.
-pub fn signing_key(json_text: &str) -> Result<SigningKey> {
-    let bytes: Vec<u8> = serde_json::from_str(json_text.trim()).context("keypair JSON")?;
-    let bytes: [u8; 64] = bytes
-        .try_into()
-        .map_err(|_| anyhow!("keypair JSON must hold 64 bytes"))?;
-    SigningKey::from_keypair_bytes(&bytes).map_err(|_| anyhow!("keypair bytes are inconsistent"))
 }
 
 /// `base` with the token as a query parameter, which is how the private
@@ -36,9 +25,9 @@ pub fn rpc_url(base: &str, token: &str) -> String {
 }
 
 /// Logs `key` in at the private rollup at `base`.
-pub async fn login(http: &reqwest::Client, base: &str, key: &SigningKey) -> Result<Token> {
+pub async fn login(http: &reqwest::Client, base: &str, key: &Keypair) -> Result<Token> {
     let base = base.trim_end_matches('/');
-    let pubkey = b58(&key.verifying_key().to_bytes());
+    let pubkey = b58(&key.pubkey());
     let challenge: Value = http
         .get(format!("{base}/auth/challenge"))
         .query(&[("pubkey", &pubkey)])
@@ -54,7 +43,7 @@ pub async fn login(http: &reqwest::Client, base: &str, key: &SigningKey) -> Resu
     let challenge = challenge["challenge"]
         .as_str()
         .ok_or_else(|| anyhow!("auth/challenge: no challenge"))?;
-    let signature = bs58::encode(key.sign(challenge.as_bytes()).to_bytes()).into_string();
+    let signature = bs58::encode(key.sign_message(challenge.as_bytes())).into_string();
     let response = http
         .post(format!("{base}/auth/login"))
         .json(&json!({"pubkey": pubkey, "challenge": challenge, "signature": signature}))
@@ -144,10 +133,10 @@ mod tests {
     #[tokio::test]
     async fn a_signed_challenge_gets_a_token() {
         let base = mock().await;
-        let key = SigningKey::from_bytes(&[7; 32]);
+        let key = Keypair::from_seed(&[7; 32]);
         let http = reqwest::Client::new();
         let token = login(&http, &format!("{base}/"), &key).await.unwrap();
-        let pubkey = b58(&key.verifying_key().to_bytes());
+        let pubkey = b58(&key.pubkey());
         assert_eq!(
             token,
             Token {
@@ -177,24 +166,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_dead_endpoint_is_an_error_without_the_url() {
-        let key = SigningKey::from_bytes(&[7; 32]);
+        let key = Keypair::from_seed(&[7; 32]);
         let http = reqwest::Client::new();
         let error = login(&http, "http://127.0.0.1:9/secret-path", &key)
             .await
             .unwrap_err();
         assert!(!format!("{error:#}").contains("secret-path"), "{error:#}");
-    }
-
-    #[test]
-    fn the_keypair_file_format_is_checked() {
-        let key = SigningKey::from_bytes(&[7; 32]);
-        let text = serde_json::to_string(&key.to_keypair_bytes().to_vec()).unwrap();
-        assert_eq!(signing_key(&text).unwrap().to_bytes(), [7; 32]);
-        assert!(signing_key("[1,2,3]").is_err());
-        assert!(signing_key("not json").is_err());
-        // A public half that does not belong to the secret half.
-        let mut wrong = key.to_keypair_bytes().to_vec();
-        wrong[40] ^= 1;
-        assert!(signing_key(&serde_json::to_string(&wrong).unwrap()).is_err());
     }
 }

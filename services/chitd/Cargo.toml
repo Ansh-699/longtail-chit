@@ -17,7 +17,6 @@ chit = { path = "../../programs/chit" }
 anyhow = "1"
 base64 = "0.22"
 bs58 = "0.5"
-ed25519-dalek = "2"
 rand = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "http2"] }
 serde = { version = "1", features = ["derive"] }
@@ -28,3 +27,5 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
 axum = "0.8"
+# Verifies the login signature in the mock private rollup.
+ed25519-dalek = "2"

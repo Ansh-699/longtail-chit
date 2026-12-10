@@ -1,8 +1,8 @@
 //! chitd: Chit's off-chain service.
 //!
-//! * reporter: CoinGecko prices into the rollup-only `Ref` account, one
-//!   feed-kit reporter per slot. It stops posting when its source is stale;
-//!   the program then opens no round.
+//! * reporter: CoinGecko prices into the rollup-only `Ref` account, every
+//!   slot in one feed-kit `Reporters` loop. A slot stops posting when its
+//!   source is stale; the program then opens no round.
 //! * scheduler: every 30 s, for every circle: credits, a tick when the
 //!   crank is late, payouts a post-commit action dropped, records.
 //! * bots: practice-circle members.
@@ -23,7 +23,7 @@ mod tee;
 
 use std::{
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result};
@@ -33,21 +33,20 @@ use chit::{
 };
 use feed_kit::{
     budget::{Budget, Poll},
-    client::Client,
+    client::{Client, TokenInfo},
     now_s,
     plan::Plan,
-    reporter::{Reporter, ReporterConfig},
+    reporter::{ReporterConfig, Reporters},
     rpc::Rpc,
-    solana::Keypair,
+    solana::{Keypair, Pubkey},
 };
-use serde_json::Value;
 
 use crate::{
     config::{Alt, Config},
     ix::Chit,
     reporter::{Feed, SharedFeed, Unit},
     runner::Runner,
-    status::{Reporters, SchedulerStatus},
+    status::{SchedulerStatus, Slots},
 };
 
 const SCHEDULER_EVERY: Duration = Duration::from_secs(30);
@@ -75,18 +74,14 @@ fn slot_offset(slot: u8) -> usize {
 /// hour. A failed poll leaves the old data, which ages until its reporter
 /// refuses it.
 async fn poll(client: Client, feed: SharedFeed, alt: Option<Alt>, every: Duration) {
-    let mut refuse = true;
-    let mut info_at: Option<std::time::Instant> = None;
+    // Until the first answer the other token is refused.
+    let mut info: Option<TokenInfo> = None;
+    let mut info_at: Option<Instant> = None;
     loop {
-        let query = [
-            ("ids", reporter::IDS),
-            ("vs_currencies", reporter::VS),
-            ("include_last_updated_at", "true"),
-        ];
         match client
-            .get::<Value>("simple/price", &query)
+            .simple_prices(&reporter::IDS, &reporter::VS)
             .await
-            .and_then(|raw| reporter::parse_units(&raw))
+            .and_then(|rows| reporter::units(&rows))
         {
             Ok(prices) => feed.lock().expect("feed lock").units = Some(prices),
             Err(error) => tracing::warn!("units: {error:#}"),
@@ -97,17 +92,12 @@ async fn poll(client: Client, feed: SharedFeed, alt: Option<Alt>, every: Duratio
                 .await;
             if let Ok(Some(pool)) = pools.map(|mut pools| pools.pop()) {
                 if info_at.is_none_or(|at| at.elapsed() >= TOKEN_INFO_EVERY) {
-                    let path = format!("onchain/networks/solana/tokens/{}/info", alt.mint);
-                    // No answer keeps the last verdict; the first one is "refuse".
-                    if let Ok(info) = client.get::<Value>(&path, &[]).await {
-                        refuse = reporter::refused(&info, &pool);
-                        info_at = Some(std::time::Instant::now());
+                    // No answer keeps the last verdict.
+                    if let Ok(answer) = client.onchain_token_info("solana", &alt.mint).await {
+                        info = Some(answer);
+                        info_at = Some(Instant::now());
                     }
                 }
-                let thin = reporter::refused(
-                    &serde_json::json!({"data": {"attributes": {"freeze_authority": "no"}}}),
-                    &pool,
-                );
                 let usdc_usd = feed
                     .lock()
                     .expect("feed lock")
@@ -118,8 +108,8 @@ async fn poll(client: Client, feed: SharedFeed, alt: Option<Alt>, every: Duratio
                     usdc_usd,
                 ) {
                     let value = reporter::alt_value(price, usdc_usd, alt.decimals);
-                    feed.lock().expect("feed lock").alt =
-                        Some((value, now_s(), reporter::alt_flags(refuse || thin)));
+                    let flags = reporter::alt_flags(reporter::refused(info.as_ref(), &pool));
+                    feed.lock().expect("feed lock").alt = Some((value, now_s(), flags));
                 }
             } else {
                 tracing::warn!("alt pool: no data");
@@ -132,12 +122,11 @@ async fn poll(client: Client, feed: SharedFeed, alt: Option<Alt>, every: Duratio
 async fn run(config: Config) -> Result<()> {
     let chit = Chit::new(config.validator);
     let rollup_mode = config.validator != [0; 32];
-    let key = || Keypair::from_json(&config.reporter_keypair_json).context("REPORTER_KEYPAIR_JSON");
+    let key = Keypair::from_json(&config.reporter_keypair_json).context("REPORTER_KEYPAIR_JSON")?;
 
     // The rollup endpoint, with a token when it is the private rollup.
     let rollup_url = if config.tee_login {
-        let signing = tee::signing_key(&config.reporter_keypair_json)?;
-        let token = tee::login(&reqwest::Client::new(), &config.tee_rpc_url, &signing).await?;
+        let token = tee::login(&reqwest::Client::new(), &config.tee_rpc_url, &key).await?;
         // ponytail: the token is fixed in the RPC clients, so the process
         // exits before it ends and systemd starts it again with a new one.
         // Rebuild the clients in place if restarts ever get in the way.
@@ -176,7 +165,7 @@ async fn run(config: Config) -> Result<()> {
     let feed: SharedFeed = Arc::new(Mutex::new(Feed::default()));
     tokio::spawn(poll(client, feed.clone(), config.alt.clone(), every));
 
-    // One reporter per slot. The program refuses a value older than 300 s,
+    // Every slot in one loop. The program refuses a value older than 300 s,
     // so a slot is posted again well before that.
     let reporter_config = ReporterConfig {
         post_when_age_s: env_number("POST_WHEN_AGE_S", 120)?,
@@ -187,36 +176,38 @@ async fn run(config: Config) -> Result<()> {
     };
     let mut slots: Vec<u8> = Unit::ALL.iter().map(|unit| unit.slot()).collect();
     slots.extend(config.alt.iter().map(|alt| UNIT_SLOTS as u8 + alt.index));
-    let mut reporters: Reporters = vec![];
-    for slot in slots {
-        let reporter = Arc::new(Reporter::new(
-            &rollup_url,
-            &rollup_url,
-            key()?,
-            chit.reference(),
-            slot_offset(slot),
-            reporter_config.clone(),
-        )?);
-        reporters.push((slot, reporter.status()));
-        let (reader, flags, me) = (feed.clone(), feed.clone(), key()?.pubkey());
-        tokio::spawn(reporter.run(
-            move || {
-                let reading = reporter::reading(&reader.lock().expect("feed lock"), slot);
-                async move { Ok(reading) }
-            },
-            move |post| {
-                let flags = reporter::flags(&flags.lock().expect("feed lock"), slot);
-                chit.post_ref(
-                    &me,
-                    slot,
-                    post.value,
-                    post.confidence,
-                    post.publish_time,
-                    flags,
-                )
-            },
-        ));
-    }
+    let accounts: Vec<(Pubkey, usize)> = slots
+        .iter()
+        .map(|&slot| (chit.reference(), slot_offset(slot)))
+        .collect();
+    let reporters = Arc::new(Reporters::new(
+        &rollup_url,
+        &rollup_url,
+        &key,
+        &accounts,
+        reporter_config,
+    )?);
+    let statuses: Slots = slots.iter().copied().zip(reporters.statuses()).collect();
+    let (reader, flags, me) = (feed.clone(), feed.clone(), key.pubkey());
+    let (read_slots, post_slots) = (slots.clone(), slots);
+    tokio::spawn(reporters.run(
+        move |index| {
+            let reading = reporter::reading(&reader.lock().expect("feed lock"), read_slots[index]);
+            async move { Ok(reading) }
+        },
+        move |index, post| {
+            let slot = post_slots[index];
+            let flags = reporter::flags(&flags.lock().expect("feed lock"), slot);
+            chit.post_ref(
+                &me,
+                slot,
+                post.value,
+                post.confidence,
+                post.publish_time,
+                flags,
+            )
+        },
+    ));
 
     let scheduler_status = Arc::new(Mutex::new(SchedulerStatus::default()));
     let bots = config
@@ -227,7 +218,7 @@ async fn run(config: Config) -> Result<()> {
     let mut runner = Runner::new(
         Rpc::new(&config.l1_rpc_url)?,
         Rpc::new(&rollup_url)?,
-        key()?,
+        key,
         chit,
         bots,
         config.worker.clone(),
@@ -242,9 +233,9 @@ async fn run(config: Config) -> Result<()> {
     });
 
     let mode = if rollup_mode { "rollup" } else { "local" };
-    let landed = reporters.clone();
+    let landed = statuses.clone();
     let router = feed_kit::status::router(
-        move || status::body(mode, &reporters, &budget, &scheduler_status),
+        move || status::body(mode, &statuses, &budget, &scheduler_status),
         move || status::last_landed(&landed),
     );
     tracing::info!("chitd: {mode} mode, status on {}", config.status_addr);

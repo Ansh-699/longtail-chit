@@ -5,7 +5,7 @@ import { forget } from "../src/coingecko.ts";
 import { handle, type Deps, type Env } from "../src/index.ts";
 import { fakeFetch, fixture, kv, NOW, PROGRAM, SECRET, wallet } from "./helpers.ts";
 
-const recorded = fixture("simple_price_units.json");
+const recorded = fixture("simple_price_units.sample.json");
 const KEY = "CG-test-key-not-real";
 
 function world(respond: Parameters<typeof fakeFetch>[0] = () => recorded) {

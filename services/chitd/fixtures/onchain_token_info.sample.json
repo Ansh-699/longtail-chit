@@ -1,5 +1,5 @@
 {
-  "_note": "Hand-written from the documented shape of GET /onchain/networks/solana/tokens/{address}/info. Not a recording: the endpoint needs a key.",
+  "_note": "Invented values in the shape of GET /onchain/networks/solana/tokens/{address}/info. The field names are checked against the live API by the ignored tests in services/chitd/src/live.rs; the values here are not a recording.",
   "data": {
     "id": "solana_SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3",
     "type": "token",
