@@ -619,3 +619,159 @@ fn the_vaults_cover_every_claim_across_random_histories() {
     assert!(total.withdrawals > 20 && total.payouts > 20, "{total:?}");
     assert!(total.resets > 0 && total.late_commits > 0, "{total:?}");
 }
+
+/// Hostile histories around what the walk above starts after: wallets
+/// joining, leaving and joining again, guarantors standing behind seats
+/// whose members then leave (and whose seats new members take), deposits
+/// in both tokens while the circle forms, payouts and receipt closes sent
+/// at any moment, by anyone. Then the circle either never fills and is
+/// cancelled, or runs every round with whoever is left. After every step
+/// each vault holds what the receipts still claim and the ledger
+/// balances; at the end both vaults are empty, every receipt was paid
+/// exactly what the circle owes it, and every wallet's tokens add up to
+/// what they held at the start.
+#[test]
+fn forming_histories_refund_or_carry_every_atom() {
+    let mut outcomes = [0usize; 2];
+    let mut totals = [0usize; 8];
+    for seed in [5u64, 6, 8, 11, 13, 21, 34, 55, 89, 144] {
+        outcomes[usize::from(forming_walk(seed, &mut totals))] += 1;
+    }
+    println!(
+        "cancelled {}, ran {}; done {totals:?}",
+        outcomes[0], outcomes[1]
+    );
+    assert!(outcomes[0] > 0 && outcomes[1] > 0, "{outcomes:?}");
+    // The walk went everywhere it was meant to.
+    assert!(totals.iter().all(|&count| count > 0), "{totals:?}");
+}
+
+/// One hostile history; true when the circle ran, false when cancelled.
+fn forming_walk(seed: u64, totals: &mut [usize; 8]) -> bool {
+    let mut rng = Rng(seed);
+    let mut world = World::local();
+    let seats = 3 + rng.below(3) as u8;
+    let t = Terms {
+        seats_max: seats,
+        alt_index: 0,
+        stake: [0, 20 * ONE, 50 * ONE][rng.below(3) as usize],
+        late_bps: [0, 500, 2_000][rng.below(3) as usize],
+        holdback_bps: [0, 5_000][rng.below(2) as usize],
+        holdback_new_bps: [0, 5_000, 10_000][rng.below(3) as usize],
+        ..terms(1, world.now())
+    };
+    let organiser = world.member(0);
+    world.create_circle(&organiser, &t, USDC).unwrap();
+    let c = circle_pda(&organiser.pubkey(), 1);
+    let members: Vec<Keypair> = (0..seats + 2).map(|_| world.member(5_000 * ONE)).collect();
+    let guarantors: Vec<Keypair> = (0..3).map(|_| world.wallet(5_000 * ONE)).collect();
+    let all: Vec<&Keypair> = members.iter().chain(&guarantors).collect();
+    let everyone: Vec<Address> = all.iter().map(|k| k.pubkey()).collect();
+    for wallet in &everyone {
+        world.env.mint_to(&ALT, wallet, 1_000_000 * ONE);
+    }
+    let holdings = |world: &World| -> [u128; 2] {
+        let mut sum = [0u128; 2];
+        for wallet in &everyone {
+            sum[0] += u128::from(world.env.token_balance(&world.env.ata(wallet, &USDC)));
+            sum[1] += u128::from(world.env.token_balance(&world.env.ata(wallet, &ALT)));
+        }
+        sum
+    };
+    let start = holdings(&world);
+    // Joins, leaves, guarantees, deposits, pays, closes, leaves of a
+    // guaranteed seat, second guarantees of the same seat.
+    let done = &mut [0usize; 8];
+
+    for _ in 0..150 {
+        let who = all[rng.below(all.len() as u64) as usize].insecure_clone();
+        let seat = rng.below(u64::from(seats)) as u8;
+        let k = rng.below(2) as u8;
+        let backed = world.circle(&c).seat[seat as usize].guarantee > 0;
+        let (kind, sent) = match rng.below(100) {
+            0..=24 => (0, world.join(&who, &c)),
+            25..=36 => {
+                let index = world.circle(&c).seat_of(&who.pubkey().to_bytes());
+                let backed = index.is_some_and(|i| world.circle(&c).seat[i].guarantee > 0);
+                (if backed { 6 } else { 1 }, world.leave(&who, &c))
+            }
+            37..=51 => (
+                2,
+                world.guarantee(&who, &c, seat, (1 + rng.below(120)) * ONE),
+            ),
+            52..=66 => (3, world.deposit(&who, &c, k, (1 + rng.below(400)) * ONE)),
+            67..=81 => (4, world.pay(&c, &who.pubkey(), k)),
+            _ => (5, world.close_receipt(&who, &c)),
+        };
+        if sent.is_ok() {
+            done[kind] += 1;
+            done[7] += usize::from(kind == 2 && backed);
+        }
+        world.assert_solvent(&c, &everyone);
+    }
+
+    let circle = world.circle(&c);
+    let ran = circle.seats >= MIN_SEATS;
+    world.env.set_time(t.fill_deadline + 1);
+    world.refresh();
+    if ran {
+        world.start(&c, [seed as u8; 32]).unwrap();
+        world.activate(&c).unwrap();
+        world.seal(&c).unwrap();
+        let circle = world.circle(&c);
+        // Some members fund every round, some a little, some nothing.
+        for seat in circle.seat.iter().filter(|seat| seat.status == SEAT_ACTIVE) {
+            let member = all
+                .iter()
+                .find(|k| k.pubkey().to_bytes() == seat.member)
+                .unwrap()
+                .insecure_clone();
+            let amount = [0, 150 * ONE, 2_000 * ONE][rng.below(3) as usize];
+            if amount > 0 {
+                world.deposit(&member, &c, 0, amount).unwrap();
+            }
+            world.credit(&c, &member.pubkey()).unwrap();
+        }
+        while world.circle(&c).phase != PHASE_DONE {
+            world.round(&c, &[]);
+            world.assert_solvent(&c, &everyone);
+        }
+        world.finish(&c).unwrap();
+    } else {
+        world.cancel(&c).unwrap();
+    }
+    let closed = world.circle(&c);
+    let holders: Vec<Address> = everyone
+        .iter()
+        .copied()
+        .filter(|wallet| world.env.exists(&receipt(&c, wallet)))
+        .collect();
+    for wallet in &holders {
+        for k in 0..TOKENS as u8 {
+            world.pay(&c, wallet, k).expect("everyone can be paid");
+        }
+    }
+    for k in 0..TOKENS {
+        assert_eq!(
+            world.vault_balance(&c, k as u8),
+            0,
+            "seed {seed}, token {k}: the vault is empty"
+        );
+        for wallet in &everyone {
+            if world.env.exists(&receipt(&c, wallet)) {
+                let state = world.receipt(&c, wallet);
+                assert_eq!(state.paid[k], owed(&closed, &state, k), "seed {seed}");
+            }
+        }
+    }
+    assert_eq!(
+        holdings(&world),
+        start,
+        "seed {seed}: no token made or lost"
+    );
+    println!("seed {seed}: ran {ran}, done {done:?}");
+    for (kind, count) in done.iter().enumerate() {
+        totals[kind] += count;
+    }
+    ran
+}
