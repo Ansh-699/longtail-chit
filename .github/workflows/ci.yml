@@ -42,10 +42,14 @@ jobs:
       - name: Build the program for SBF
         working-directory: chit
         run: cargo build-sbf --manifest-path programs/chit/Cargo.toml --features bpf-entrypoint --sbf-out-dir target/deploy
-      # The real delegation program is not fetched here: the two tests that
-      # use it print a notice and pass; the mock runs the same checks.
+      # The real delegation program ships in MagicBlock's validator package;
+      # REQUIRE_REAL_DLP=1 fails the run instead of skipping without it.
+      - name: MagicBlock's delegation program
+        run: npm i -g @magicblock-labs/ephemeral-validator@2.0.3
       - name: LiteSVM tests, the property test and the fixture check
         working-directory: chit
+        env:
+          REQUIRE_REAL_DLP: "1"
         run: cargo test -p chit --features runtime-tests
       - name: Service tests
         working-directory: chit
@@ -77,4 +81,32 @@ jobs:
         working-directory: chit
       - name: The scripts' dry runs
         working-directory: chit
-        run: node scripts/deploy.mjs && node scripts/devnet-e2e.mjs && node scripts/spike-sealed.mjs
+        run: node scripts/deploy.mjs && node scripts/devnet-e2e.mjs && node scripts/spike-sealed.mjs && node scripts/local-e2e.mjs
+
+  app:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: chit
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/rollup-kit
+          path: rollup-kit
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: chit/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+        working-directory: rollup-kit
+      - run: pnpm install --frozen-lockfile --ignore-workspace
+        working-directory: chit/mobile
+      - run: pnpm typecheck
+        working-directory: chit/mobile
+      - run: pnpm export:android
+        working-directory: chit/mobile
+      - name: No key in the bundle
+        working-directory: chit
+        run: bash scripts/bundle-scan.sh mobile/dist/android

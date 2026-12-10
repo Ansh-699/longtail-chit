@@ -1,6 +1,6 @@
 # Cost
 
-Measured on 9 Dec 2026 in LiteSVM against the built `chit.so` (162,376 bytes). Nothing here was measured on a cluster.
+Measured on 9 Dec 2026 in LiteSVM against the built `chit.so`, and the compute units again on 10 Dec 2026 against the round-2 build (163,648 bytes): two rows moved with rollup-kit's round-2 changes (its commit encoder and the bounded crank `schedule` now calls). Nothing here was measured on a cluster.
 
 ## Compute units
 
@@ -16,14 +16,14 @@ Measured on 9 Dec 2026 in LiteSVM against the built `chit.so` (162,376 bytes). N
 | `activate` | delegating both accounts, real delegation program binary | 53,285 | 200,000 |
 | `seal` | local mode | 6,834 | 15,000 |
 | `seal` | rollup: `Live` and the permission (mocks) | 11,300 | 30,000 |
-| `schedule` | (mock Hydra) | 12,190 | 30,000 |
+| `schedule` | (mock Hydra) | 12,283 | 30,000 |
 | `tick` | opens, 32 seats pay | 3,389 | 8,000 |
 | `tick` | settles, 32 bids in the book | 6,163 | 15,000 |
 | `tick` | settles, all 32 seats unpaid and covered from stakes | 9,161 | 20,000 |
 | `tick` | settles and commits (mock Magic program) | 8,428 | 25,000 |
 | `place_bid` | | 1,137 | 3,000 |
 | `request_withdrawal` | local mode | 1,144 | 3,000 |
-| `request_withdrawal` | with its commit and action (mock Magic program) | 5,290 | 20,000 |
+| `request_withdrawal` | with its commit and action (mock Magic program) | 5,381 | 20,000 |
 | `pay` | the post-commit action | 3,988 | 30,000 |
 | `finish` | 32 seats | 2,898 | 8,000 |
 | `record` | | 681 | 3,000 |
