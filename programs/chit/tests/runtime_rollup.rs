@@ -799,6 +799,46 @@ fn a_withdrawal_commits_with_an_action_that_pays_on_mainnet() {
     assert_eq!(world.seat(&c, &m[1]).withdrawn[0], 30 * ONE);
 }
 
+/// The circle pays for every commit in the rollup, so a member asking for
+/// one atom at a time must not make it pay for a commit each time (a
+/// drain of its lamports, then of the key that tops it up). A seat's first
+/// withdrawal in a round commits; the rest of that round's reach mainnet
+/// with the next commit, and `pay` sends them.
+#[test]
+fn a_seat_has_the_circle_pay_for_one_withdrawal_commit_a_round() {
+    let (mut world, c, members) = running();
+    let m = keys(&members);
+    let meta = world.withdraw(&members[0], &c, 0, 1).unwrap();
+    assert_eq!(magic_calls(&meta).len(), 1, "the first one commits");
+    for _ in 0..5 {
+        let meta = world.withdraw(&members[0], &c, 0, 1).unwrap();
+        assert!(
+            magic_calls(&meta).is_empty(),
+            "another withdrawal this round made the circle pay for a commit"
+        );
+    }
+    assert_eq!(world.seat(&c, &m[0]).withdrawn[0], 6);
+    // Another seat's first one still commits.
+    let meta = world.withdraw(&members[1], &c, 0, ONE).unwrap();
+    assert_eq!(magic_calls(&meta).len(), 1);
+
+    // The settlement commits the circle, and with it all six atoms.
+    world.at(opens_at(&world.circle(&c)));
+    world.tick(&c).unwrap();
+    world.env.set_time(closes_at(&world.circle(&c)));
+    let meta = world.tick(&c).expect("tick settles the round");
+    assert_eq!(magic_calls(&meta).len(), 1);
+    world.env.leave_rollup(&[c]);
+    let before = world.balance(&c, &m[0], 0);
+    world.pay(&c, &m[0], 0).unwrap();
+    assert_eq!(world.balance(&c, &m[0], 0), before + 6);
+    world.env.enter_rollup(&[c]);
+    // A new round: the seat's first withdrawal commits again.
+    let meta = world.withdraw(&members[0], &c, 0, 1).unwrap();
+    assert_eq!(magic_calls(&meta).len(), 1);
+    world.assert_solvent(&c, &m);
+}
+
 #[test]
 fn a_finished_circle_returns_to_mainnet_and_closes() {
     let (mut world, c, members) = running();

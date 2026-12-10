@@ -190,8 +190,9 @@ pub fn credit_seat(program_id: &Address, accounts: &[AccountView]) -> ProgramRes
 /// fee_vault (w), magic_program]`. Data `k u8, amount u64`.
 ///
 /// Moves `amount` out of the seat's balance and commits the circle with a
-/// post-commit action that calls `pay` on mainnet. `vault` and
-/// `wallet_token` are only named in that action: `pay` checks them.
+/// post-commit action that calls `pay` on mainnet, for the seat's first
+/// withdrawal of the round only. `vault` and `wallet_token` are only named
+/// in that action: `pay` checks them.
 pub fn request_withdrawal(
     program_id: &Address,
     accounts: &[AccountView],
@@ -231,24 +232,32 @@ pub fn request_withdrawal(
     seat.withdrawn[k] = seat.withdrawn[k]
         .checked_add(amount)
         .ok_or(KitError::ArithmeticOverflow)?;
+    // The circle pays for each commit, so a seat has it commit once a
+    // round. Its later withdrawals that round reach mainnet with the next
+    // commit (another seat's, the settlement's, the finish's), where
+    // anyone's `pay` sends them.
+    let first = seat.flags & SEAT_WITHDREW == 0;
+    seat.flags |= SEAT_WITHDREW;
 
     if config.rollup() {
         let commit = Commit::parse(rest, circle_view, &config.validator)?;
-        let key = CircleKey::of(circle);
-        commit.commit_with_action(
-            circle_view,
-            &Signer::from(&key.seeds()),
-            program_id,
-            &[crate::opcode::PAY, k as u8],
-            &[
-                (config_view.address(), false),
-                (circle_view.address(), false),
-                (receipt_view.address(), true),
-                (vault.address(), true),
-                (wallet_token.address(), true),
-                (&pinocchio_token::ID, false),
-            ],
-        )?;
+        if first {
+            let key = CircleKey::of(circle);
+            commit.commit_with_action(
+                circle_view,
+                &Signer::from(&key.seeds()),
+                program_id,
+                &[crate::opcode::PAY, k as u8],
+                &[
+                    (config_view.address(), false),
+                    (circle_view.address(), false),
+                    (receipt_view.address(), true),
+                    (vault.address(), true),
+                    (wallet_token.address(), true),
+                    (&pinocchio_token::ID, false),
+                ],
+            )?;
+        }
     }
     Ok(())
 }

@@ -53,7 +53,7 @@ All `repr(C)`, padded by hand, with rollup-kit's header (`disc [8], version, bum
 | 18 | `place_bid` | rollup | member or session | a discount (`Tee`) or its commitment (`CommitReveal`); writes only `Book` |
 | 19 | `reveal_bid` | rollup | member or session | `CommitReveal`, last quarter of the window |
 | 20 | `tick` | rollup | none | opens the round when due, settles it when its window is over, commits after settling |
-| 21 | `request_withdrawal` | rollup | member or session | `bal` down, `withdrawn` up, commit with an action that calls `pay` |
+| 21 | `request_withdrawal` | rollup | member or session | `bal` down, `withdrawn` up; a seat's first request of the round commits with an action that calls `pay`, later ones that round go with the next commit |
 | 22 | `finish` | rollup | anyone | after the last round: everything becomes withdrawn; commit and undelegate |
 | 23 | `pay` | mainnet | anyone | pays what the committed circle owes a receipt, into the wallet's own associated token account |
 | 24 | `record` | mainnet | anyone | folds a closed circle's seat into its wallet's `Record`, once |

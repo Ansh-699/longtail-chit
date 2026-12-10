@@ -415,6 +415,9 @@ pub fn settle_round(
     sealed::clear(book, 0);
     live.due = 0;
     live.alt_px = 0;
+    for seat in circle.seat.iter_mut() {
+        seat.flags &= !SEAT_WITHDREW;
+    }
     if last {
         circle.phase = PHASE_DONE;
     } else {

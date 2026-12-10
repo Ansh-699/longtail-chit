@@ -58,7 +58,7 @@ Deploying the program: about 1.13 SOL for 162,376 bytes at the same rate.
 | the book's permission and the crank | not known | the circle |
 | a commit, after an account's free allowance | 1,000,000 (as MagicBlock documents it; not measured) | the circle |
 
-The circle's 0.03 SOL prefund (`CIRCLE_PREFUND`) is what pays these. A circle commits once per settled round, once per withdrawal request and once at the end. With 25 free commits per account (as documented; not checked), a circle of 12 seats with one withdrawal a member stays inside the allowance; a circle of 32 with many withdrawals does not, and its prefund covers about 30 paid commits. Top the circle up with a delegated lamports transfer (`feed_kit::topup`) if it runs low: a circle with no lamports left cannot commit, and then cannot settle. That number is the first thing to measure on devnet.
+The circle's 0.03 SOL prefund (`CIRCLE_PREFUND`) is what pays these. A circle commits once per settled round, once per seat that asks for a withdrawal in a round (its later requests that round wait for the next commit, so asking for one atom at a time cannot drain it) and once at the end. With 25 free commits per account (as documented; not checked), a circle of 12 seats with one withdrawal a member stays inside the allowance; a circle of 32 with many withdrawals does not, and its prefund covers about 30 paid commits. Top the circle up with a delegated lamports transfer (`feed_kit::topup`) if it runs low: a circle with no lamports left cannot commit, and then cannot settle. That number is the first thing to measure on devnet.
 
 ## CoinGecko calls
 

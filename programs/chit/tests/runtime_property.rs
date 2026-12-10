@@ -13,8 +13,8 @@
 //!
 //! Payouts read the mainnet copy of the circle: its bytes as of the last
 //! commit that landed, owned by the delegation program. The program commits
-//! after a settlement, a withdrawal request and the finish; the walk lets
-//! a commit land late or not at all. A reset puts the circle back to the
+//! after a settlement, a seat's first withdrawal request of the round and
+//! the finish; the walk lets a commit land late or not at all. A reset puts the circle back to the
 //! mainnet copy and empties the rollup-only accounts.
 //!
 //! At the end the circle is finished and everyone is paid: both vaults
@@ -301,7 +301,9 @@ impl Walk {
             before.seat[after.last_winner as usize].won, 0,
             "and had not won before"
         );
-        if winner.flags & SEAT_FORCED != 0 && before.seat[after.last_winner as usize].flags == 0 {
+        if winner.flags & SEAT_FORCED != 0
+            && before.seat[after.last_winner as usize].flags & SEAT_FORCED == 0
+        {
             self.stats.forced += 1;
         }
         if after.last_discount_bps > 0 {
@@ -402,7 +404,11 @@ impl Walk {
                 };
                 if self.world.withdraw(&member, &c, k, amount).is_ok() {
                     self.stats.withdrawals += 1;
-                    self.commit();
+                    // Only a seat's first withdrawal of the round commits;
+                    // the next commit carries the others.
+                    if seat.flags & SEAT_WITHDREW == 0 {
+                        self.commit();
+                    }
                 }
             }
             85..=92 => {

@@ -160,6 +160,9 @@ pub const TIER_ESTABLISHED: u8 = 1;
 pub const SEAT_RECORDED: u8 = 1;
 /// Won by force: could not pay before winning.
 pub const SEAT_FORCED: u8 = 2;
+/// A withdrawal this round already had the circle pay for a commit;
+/// cleared when the round settles.
+pub const SEAT_WITHDREW: u8 = 4;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
