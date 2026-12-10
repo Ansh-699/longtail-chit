@@ -152,7 +152,9 @@ export default function CircleScreen() {
           ) : (
             <>
               <Text style={[ui.text, { marginTop: 6 }]}>Give up {(discount / 100).toFixed(1)}% of the pot</Text>
-              <Slider accessibilityLabel="Discount" minimumValue={0} maximumValue={panel.maxDiscountBps} step={10} value={discount} onValueChange={setDiscount} minimumTrackTintColor={color.accent} />
+              <View style={{ overflow: "hidden" }}>
+                <Slider accessibilityLabel="Discount" minimumValue={0} maximumValue={panel.maxDiscountBps} step={10} value={discount} onValueChange={setDiscount} minimumTrackTintColor={color.accent} />
+              </View>
               {panel.summary && <Text style={ui.text}>{panel.summary}</Text>}
               <View style={{ height: 10 }} />
               <Button label={pending ? "Change my bid" : "Place bid"} onPress={() => void bid()} />

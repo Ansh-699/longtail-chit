@@ -13,6 +13,7 @@
       "permissions": ["CAMERA", "POST_NOTIFICATIONS"],
       "intentFilters": [{ "action": "VIEW", "data": [{ "scheme": "chit", "host": "join" }], "category": ["BROWSABLE", "DEFAULT"] }]
     },
+    "web": { "bundler": "metro", "output": "single" },
     "plugins": [
       "expo-router",
       "expo-secure-store",
