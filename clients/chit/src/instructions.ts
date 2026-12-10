@@ -222,9 +222,16 @@ export async function postRef(program: Address, a: { reporter: Address; slot: nu
   return instruction(program, data, [rs(a.reporter), r(await configPda(program)), w(await refPda(program))]);
 }
 
-/** 15. Rollup, anyone: creates `Live` and, in a Tee circle, the book's private permission. */
-export async function seal(program: Address, a: { payer: Address; circle: Address }): Promise<Instruction> {
+/**
+ * 15. Rollup, anyone: creates `Live` and, in a Tee circle, the book's
+ * private permission. `sealing` is the circle's: the permission is writable
+ * only in a Tee circle, which creates it. The rollup refuses a transaction
+ * that lists a non-delegated account writable and leaves it as it was
+ * (`InvalidWritableAccount`, a local rollup, 10 Dec 2026).
+ */
+export async function seal(program: Address, a: { payer: Address; circle: Address; sealing: number }): Promise<Instruction> {
   const book = await bookPda(program, a.circle);
+  const permission = await permissionPda(book);
   return instruction(program, new Data(OPCODES.seal), [
     ws(a.payer),
     r(await configPda(program)),
@@ -234,7 +241,7 @@ export async function seal(program: Address, a: { payer: Address; circle: Addres
     r(SYSTEM_PROGRAM_ID),
     w(MAGIC_VAULT_ID),
     r(MAGIC_PROGRAM_ID),
-    w(await permissionPda(book)),
+    a.sealing === CONSTANTS.sealing.tee ? w(permission) : r(permission),
     r(PERMISSION_PROGRAM_ID),
   ]);
 }

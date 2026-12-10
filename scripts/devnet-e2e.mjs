@@ -35,7 +35,7 @@ await until(o, "the VRF callback drew the order", () => circleOn(l1, circle), (c
 await send(o, l1, "activate (delegates the circle and its book)", [await chit.activate(o.program, { payer: payer.address, circle }, v)], payer);
 
 // The rollup: seal, schedule the crank, credit, and let rounds run.
-await send(o, er, "seal", [await chit.seal(o.program, { payer: payer.address, circle })], payer);
+await send(o, er, "seal", [await chit.seal(o.program, { payer: payer.address, circle, sealing: terms.sealing })], payer);
 if (v) await send(o, er, "schedule (the crank that ticks)", [await chit.schedule(o.program, { circle })], payer);
 for (const member of members) await send(o, er, "credit", [await chit.credit(o.program, { circle, wallet: member.address })], payer);
 for (let round = 1; round <= members.length; round++) {

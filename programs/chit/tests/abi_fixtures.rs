@@ -559,6 +559,7 @@ fn build() -> Value {
     world.activate(&tee).unwrap();
     world.env.enter_rollup(&[tee, book(&tee)]);
     world.seal(&tee).unwrap();
+    rec!("sealTee");
     // The permission program is a recorder here: write what it would have.
     let mut permission = vec![0u8; acl::EphemeralPermission::size_of(0)];
     permission[2..34].copy_from_slice(book(&tee).as_ref());

@@ -86,8 +86,11 @@ fn is_sealed(permission: &AccountView, book: &Address) -> bool {
 }
 
 /// 15 `seal` (rollup; anyone): `[payer (s,w), config, circle (w), book,
-/// live (w), system_program, magic_vault (w), magic_program, permission (w),
-/// permission_program]`.
+/// live (w), system_program, magic_vault (w), magic_program, permission,
+/// permission_program]`. `permission` is writable in a Tee circle only:
+/// MagicBlock's rollup refuses a transaction that lists a non-delegated
+/// account writable and leaves it unchanged (`InvalidWritableAccount`,
+/// local rollup, 10 Dec 2026), which a commit and reveal circle would.
 ///
 /// Creates what the circle needs in the rollup and does not have: `Live`,
 /// and in Tee mode the book's private permission with no members, the book

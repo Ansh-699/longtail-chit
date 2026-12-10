@@ -40,7 +40,11 @@ pub enum Action {
         member: Pubkey,
     },
     // The rollup (mainnet too in local mode).
-    Seal,
+    /// `tee`: the circle is a Tee one, so `seal` creates the book's
+    /// permission and must list it writable (and only then).
+    Seal {
+        tee: bool,
+    },
     Schedule,
     Credit {
         wallet: Pubkey,
@@ -54,7 +58,11 @@ impl Action {
     pub fn in_rollup(&self) -> bool {
         matches!(
             self,
-            Action::Seal | Action::Schedule | Action::Credit { .. } | Action::Tick | Action::Finish
+            Action::Seal { .. }
+                | Action::Schedule
+                | Action::Credit { .. }
+                | Action::Tick
+                | Action::Finish
         )
     }
 }
@@ -184,7 +192,9 @@ pub fn decide(view: &View) -> Vec<Action> {
     };
     let Some(live) = view.live else {
         // Nothing else works without `Live` (a rollup restart drops it).
-        actions.push(Action::Seal);
+        actions.push(Action::Seal {
+            tee: circle.sealing == SEALING_TEE,
+        });
         return actions;
     };
     if view.rollup_mode && !view.crank_exists && circle.phase != PHASE_DONE {
@@ -342,8 +352,17 @@ mod tests {
     #[test]
     fn a_rollup_that_lost_its_accounts_is_repaired() {
         let (mut circle, receipts) = (circle(), receipts());
-        // No `Live`: seal first, and nothing else.
-        assert_eq!(rollup(&circle, None, &receipts, NOW), [Action::Seal]);
+        // No `Live`: seal first, and nothing else; only a Tee circle's seal
+        // creates (and so writes) the book's permission.
+        let sealing = circle.sealing;
+        for (kind, tee) in [(SEALING_TEE, true), (SEALING_COMMIT_REVEAL, false)] {
+            circle.sealing = kind;
+            assert_eq!(
+                rollup(&circle, None, &receipts, NOW),
+                [Action::Seal { tee }]
+            );
+        }
+        circle.sealing = sealing;
         // A new `Live` in the middle of a round: tick opens it again at once.
         circle.phase = PHASE_OPEN;
         circle.round_open_at = NOW - 5;

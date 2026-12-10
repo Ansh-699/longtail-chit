@@ -780,7 +780,7 @@
         [
           "GEGVkN4NUdsMF3ANa4nKBxFaiffynzwur7HK8gMFpuur",
           false,
-          true
+          false
         ],
         [
           "ACLseoPoyC3cBqoUtkbjZ4aDrkurZW86v19pXz2XQnp1",
@@ -1218,6 +1218,62 @@
       ],
       "data": "0c",
       "name": "closeSession"
+    },
+    {
+      "accounts": [
+        [
+          "AKnL4NNf3DGWZJS6cPknBuEGnVsV4A4m5tgebLHaRSZ9",
+          true,
+          true
+        ],
+        [
+          "DwTQYq9uX4HVMg6a7V9aiP1jMvBqg5CeWDr5QY8Td2aX",
+          false,
+          false
+        ],
+        [
+          "Dziy2grBm3w9T2chek2HdNkhXht1fLQeTZz3Zuf4hsAQ",
+          false,
+          true
+        ],
+        [
+          "6oi3x4Do9Gr4qHaJtWfWEwsATWxXwwUL3BvkCSFHmRVj",
+          false,
+          false
+        ],
+        [
+          "5Ja34vnbw66dCNU9PmcTJKQHB26uRPxR5zMhv7Q6ZDcZ",
+          false,
+          true
+        ],
+        [
+          "11111111111111111111111111111111",
+          false,
+          false
+        ],
+        [
+          "MagicVau1t999999999999999999999999999999999",
+          false,
+          true
+        ],
+        [
+          "Magic11111111111111111111111111111111111111",
+          false,
+          false
+        ],
+        [
+          "Emr3ypcLJsidibemiVuditKe2JdQ7KF9iEkgHuM8U1A9",
+          false,
+          true
+        ],
+        [
+          "ACLseoPoyC3cBqoUtkbjZ4aDrkurZW86v19pXz2XQnp1",
+          false,
+          false
+        ]
+      ],
+      "data": "0f",
+      "name": "sealTee"
     },
     {
       "accounts": [

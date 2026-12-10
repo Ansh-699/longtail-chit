@@ -183,7 +183,7 @@ export async function startSteps(config: ChainConfig, view: CircleView, payer: A
   const { status } = view.committed;
   if (status === chit.STATUS.forming) return [{ layer: "l1", label: "Draw the order", instructions: [await chit.start(config.program, { payer, circle: view.address, seed }, config.validator)] }];
   if (status === chit.STATUS.drawn) return [{ layer: "l1", label: "Start the circle", instructions: [computeUnitLimit(400_000), await chit.activate(config.program, { payer, circle: view.address }, config.validator)] }];
-  if (status === chit.STATUS.active && !view.live) return [{ layer: "rollup", label: "Open the circle's accounts", instructions: [await chit.seal(config.program, { payer, circle: view.address })] }];
+  if (status === chit.STATUS.active && !view.live) return [{ layer: "rollup", label: "Open the circle's accounts", instructions: [await chit.seal(config.program, { payer, circle: view.address, sealing: view.committed.sealing })] }];
   return [];
 }
 

@@ -244,7 +244,7 @@ const circleAfter = await timed("circleTopUp", "the circle's top-up in the rollu
 check("a top-up reaches the delegated circle in the rollup", circleAfter !== null, `${circleBefore} -> ${circleAfter} lamports, ${latency.circleTopUp} ms after the mainnet transaction`);
 
 // ---- 3. The rollup: seal, crank, credit ------------------------------------
-await inRollup(`seal (Live${tee ? ", and the book's private permission with no members" : ""})`, [await chit.seal(program, { payer: admin.address, circle })], admin);
+await inRollup(`seal (Live${tee ? ", and the book's private permission with no members" : ""})`, [await chit.seal(program, { payer: admin.address, circle, sealing: terms.sealing })], admin);
 const live = await chit.livePda(program, circle);
 check("Live exists in the rollup only", o.send && (await accountBytes(er, live))?.owner === program && (await accountBytes(l1, live)) === null);
 if (tee) {

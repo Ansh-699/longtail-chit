@@ -675,10 +675,14 @@ impl World {
 
     // ---- rounds ----
 
+    /// The book's permission is writable only in a Tee circle, which
+    /// creates it: a real rollup refuses a transaction that lists a
+    /// non-delegated account writable and leaves it as it was.
     pub fn seal(&mut self, c: &Address) -> Sent {
         if self.rollup() && !self.env.exists(&live(c)) {
             self.env.stage_ephemeral(live(c), size_of::<Live>());
         }
+        let permission = permission_address(&book(c));
         let accounts = vec![
             ws(self.admin()),
             r(config()),
@@ -688,7 +692,11 @@ impl World {
             r(SYSTEM),
             w(MAGIC_VAULT),
             r(MAGIC_PROGRAM),
-            w(permission_address(&book(c))),
+            if self.circle(c).sealing == SEALING_TEE {
+                w(permission)
+            } else {
+                r(permission)
+            },
             r(acl::PERMISSION_PROGRAM_ID),
         ];
         self.env.send_payer(self.env.ix(vec![SEAL], accounts))

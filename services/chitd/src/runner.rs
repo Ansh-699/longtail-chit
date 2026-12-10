@@ -266,7 +266,7 @@ impl Runner {
             Action::Record { seat, member } => {
                 ("record", vec![chit.record_seat(circle, seat, &member)])
             }
-            Action::Seal => ("seal", vec![chit.seal(&me, circle)]),
+            Action::Seal { tee } => ("seal", vec![chit.seal(&me, circle, tee)]),
             Action::Schedule => ("schedule", vec![chit.schedule(circle)]),
             Action::Credit { wallet } => ("credit", vec![chit.credit(circle, &wallet)]),
             Action::Tick => ("tick", vec![chit.tick(circle)]),

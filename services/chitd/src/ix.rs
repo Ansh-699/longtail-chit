@@ -276,8 +276,13 @@ impl Chit {
     }
 
     /// 15.
-    pub fn seal(&self, payer: &Pubkey, circle: &Pubkey) -> Instruction {
+    ///
+    /// The book's permission is writable only in a Tee circle (`tee`),
+    /// which creates it: the rollup refuses a transaction that lists a
+    /// non-delegated account writable and leaves it as it was.
+    pub fn seal(&self, payer: &Pubkey, circle: &Pubkey, tee: bool) -> Instruction {
         let book = self.book(circle);
+        let permission = self.permission(&book);
         self.ix(
             vec![opcode::SEAL],
             vec![
@@ -289,7 +294,7 @@ impl Chit {
                 r(SYSTEM),
                 w(EPHEMERAL_VAULT_ID.to_bytes()),
                 r(MAGIC_PROGRAM_ID.to_bytes()),
-                w(self.permission(&book)),
+                if tee { w(permission) } else { r(permission) },
                 r(acl::PERMISSION_PROGRAM_ID.to_bytes()),
             ],
         )
@@ -559,7 +564,7 @@ pub(crate) mod tests {
                 number(&post["flags"]) as u8,
             ),
         );
-        same(&f, "seal", chit.seal(&admin, &circle));
+        same(&f, "seal", chit.seal(&admin, &circle, false));
         same(&f, "credit", chit.credit(&circle, &member1));
         let bid = &i["bid"];
         let (seat, bps) = (
@@ -579,6 +584,7 @@ pub(crate) mod tests {
             chit.reveal_bid(&session_key, session, &circle, seat, bps, &salt),
         );
         let tee = &i["tee"];
+        same(&f, "sealTee", chit.seal(&admin, &key(&tee["circle"]), true));
         same(
             &f,
             "placeBidPlain",
