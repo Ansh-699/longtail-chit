@@ -960,3 +960,41 @@ fn unknown_instructions_are_refused() {
         assert_err(world.env.send_payer(ix), ProgramError::NotEnoughAccountKeys);
     }
 }
+
+/// Once a circle is closed its address is an empty system account that
+/// anyone may send lamports to. That must not stop the receipts still
+/// left from closing: nothing can be owed on them any more.
+#[test]
+fn lamports_sent_to_a_closed_circle_do_not_lock_its_receipts() {
+    let mut world = World::local();
+    let t = terms(1, world.now());
+    let organiser = world.member(200 * ONE);
+    world.create_circle(&organiser, &t, USDC).unwrap();
+    let c = circle_pda(&organiser.pubkey(), 1);
+    let member = world.member(200 * ONE);
+    world.join(&organiser, &c).unwrap();
+    world.join(&member, &c).unwrap();
+    world.env.set_time(t.fill_deadline + 1);
+    world.cancel(&c).unwrap();
+    for wallet in [organiser.pubkey(), member.pubkey()] {
+        world.pay(&c, &wallet, 0).unwrap();
+    }
+    world.close_circle_as(&organiser, &c).unwrap();
+    assert!(!world.env.exists(&c));
+
+    // A stranger funds the empty address with an account's rent.
+    let stranger = world.env.funded(Keypair::new());
+    let mut data = vec![2, 0, 0, 0];
+    data.extend_from_slice(&1_000_000u64.to_le_bytes());
+    let transfer = Instruction {
+        program_id: SYSTEM,
+        accounts: vec![ws(stranger.pubkey()), w(c)],
+        data,
+    };
+    world.env.send(transfer, &[&stranger]).unwrap();
+    assert_eq!(world.env.owner(&c), Some(SYSTEM));
+
+    world.close_receipt(&member, &c).unwrap();
+    world.close_receipt(&organiser, &c).unwrap();
+    assert!(!world.env.exists(&receipt(&c, &member.pubkey())));
+}

@@ -300,7 +300,8 @@ pub fn pay(program_id: &Address, accounts: &[AccountView], data: &mut Reader) ->
 /// receipt (w)]`. Returns the receipt's rent once nothing more can be owed
 /// on it: it is paid in full and the circle is closed or cancelled, or the
 /// member it guaranteed has left; or the circle account is gone (its vaults
-/// were empty when it closed).
+/// were empty when it closed), whatever lamports were sent to its address
+/// since.
 pub fn close_receipt(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
     let [wallet, circle_view, receipt_view, ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
@@ -312,7 +313,7 @@ pub fn close_receipt(program_id: &Address, accounts: &[AccountView]) -> ProgramR
     if receipt.wallet != wallet.address().to_bytes() {
         return Err(Error::Unauthorized.into());
     }
-    if circle_view.lamports() != 0 {
+    if circle_view.data_len() != 0 {
         let circle = load_circle(circle_view, program_id, true)?;
         let orphan = receipt.kind == RECEIPT_GUARANTOR
             && circle
