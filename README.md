@@ -26,7 +26,7 @@ Fixture data, not a cluster: these are the app's real screens (`mobile/app`), bu
 | Worker (Cloudflare) | `worker` | Handlers tested; every route answered on a local workerd; never deployed |
 | App logic | `mobile/src` | Type-checked and tested without Expo |
 | App (Expo Router, Android) | `mobile/` | Installed, type-checked, its Android JavaScript bundle built and scanned for keys; screens rendered on the web for the screenshots; no APK, never on a device |
-| End-to-end script | `scripts/local-e2e.mjs` | Written and dry-run against a local MagicBlock rollup; not run |
+| End-to-end script | `scripts/local-e2e.mjs` | Run on MagicBlock's own validators on this machine: a whole circle passes with sealed bids (33 of 33 checks), with commit and reveal (29 of 29) and on Hydra's crank (34 of 34) |
 
 ## How it works
 
@@ -91,7 +91,14 @@ bash scripts/bundle-scan.sh mobile/dist/android
 node scripts/local-e2e.mjs
 node scripts/deploy.mjs
 bash scripts/secret-scan.sh
+
+# 9. A whole circle on MagicBlock's validators run locally (8.6 GB free; see docs/runbook.md)
+CHIT_PROGRAM_ID=$ID cargo build-sbf --manifest-path programs/chit/Cargo.toml --features bpf-entrypoint,local-vrf --sbf-out-dir target/e2e
+LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base ../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so" -- \
+  node scripts/local-e2e.mjs --program "$ID" --send       # also --sealing commit-reveal; LOCAL_ROLLUP_CRANKER=1 with --crank hydra
 ```
+
+`$ID` is the address of a throwaway keypair under `target/e2e` (gitignored). `local-vrf` is for that local build only: it makes `start` ask the VRF queue the local oracle serves, whose key ships inside `vrf-oracle`. A deployed build asks only MagicBlock's default queue.
 
 `REQUIRE_REAL_DLP=1` makes the tests that need MagicBlock's delegation program fail, rather than skip, when its binary is missing. It is found in `$DLP_SO`, `target/deploy/dlp.so`, `../rollup-kit/target/deploy/dlp.so`, or the globally installed `@magicblock-labs/ephemeral-validator` package (`npm i -g @magicblock-labs/ephemeral-validator`).
 
@@ -132,9 +139,9 @@ One Pinocchio program, 29 instructions, three kinds of account:
 * **Delegated** to a MagicBlock ephemeral rollup at `activate`: `Circle` (terms, round, pot and 32 inline seats, 6,000 bytes) and `Book` (one bid per seat). Rounds run there in single transactions without fees or wallet prompts; mainnet sees a circle again only when the program commits it, after a settlement, a seat's first withdrawal request of a round and the finish.
 * **Ephemeral**, rollup only: `Ref` (16 reference slots) and `Live` (the open round's contribution).
 
-What the program uses from MagicBlock, all through rollup-kit: delegation on activation; commits on outcomes, never on a timer; a commit with a post-commit action (`request_withdrawal` schedules `pay`); commit and undelegate at the end; ephemeral accounts; the VRF for the draw; a private permission with an empty member list for the bid book; a Hydra crank for `tick` that stops after a set number of runs. Session keys let the phone wallet sign once on mainnet and then pay, bid and ask for withdrawals in the rollup silently; a withdrawal only ever pays the owner's own associated token account.
+What the program uses from MagicBlock, all through rollup-kit: delegation on activation; commits on outcomes, never on a timer; a commit with a post-commit action (`request_withdrawal` schedules `pay`); commit and undelegate at the end; ephemeral accounts; the VRF for the draw, asked for on Solana while the circle is still forming and before it is delegated (inside the rollup a wallet cannot pay the VRF fee), and only on MagicBlock's default queue, so nobody can bring an oracle of their own; a private permission with an empty member list for the bid book; a Hydra crank for `tick` that stops after a set number of runs. Session keys let the phone wallet sign once on mainnet and then pay, bid and ask for withdrawals in the rollup silently; a withdrawal only ever pays the owner's own associated token account.
 
-**Delegated fee payers.** A delegated account that holds only its rent cannot pay for anything in the rollup (MagicBlock's validators, run locally, refuse its commit with `InsufficientFundsForRent`). Each circle pays for its own commits, `Live`, its book's permission and its crank; a small `Sponsor` pays for `Ref`. `deploy.mjs` gives the sponsor its first top-up, and `chitd` reads every running circle's and the sponsor's balance in the rollup each pass, tops up any under `TOPUP_BELOW_SOL` with MagicBlock's delegated lamports transfer from the reporter key, and shows the balances on `/status`.
+**Delegated fee payers.** A delegated account that holds only its rent cannot pay for anything in the rollup (MagicBlock's validators, run locally, refuse its commit with `InsufficientFundsForRent`). Each circle pays for its own commits, `Live`, its book's permission and its crank; a small `Sponsor` pays for `Ref`. `deploy.mjs` gives the sponsor its first top-up, and `chitd` reads every running circle's and the sponsor's balance in the rollup each pass, tops up any under `TOPUP_BELOW_SOL` with MagicBlock's delegated lamports transfer from the reporter key, and shows the balances on `/status`. On the local rollup a whole circle spent 14,064 to 29,456 lamports of its 0.03 SOL prefund and the sponsor 35,200 of its 70,400, so neither top-up was needed there; commits were free and a commit with an action cost 6,000 ([docs/cost.md](docs/cost.md)).
 
 **Local mode.** When the configured validator is all zeros nothing is delegated and no MagicBlock call is made, so LiteSVM runs every instruction. Every check runs in both modes; only the CPIs sit behind `config.rollup()`.
 
@@ -146,6 +153,7 @@ All of this repository was written in the hackathon window: the first commit is 
 
 * 9 Dec (round 1): the program and its LiteSVM suites, the property test, the TypeScript client and its fixtures, `chitd`, the Worker, the app's logic and screens, a mutation pass over the program (67 of 67 mutations caught).
 * 10 Dec (round 2): rollup-kit's round-2 additions adopted (typed CoinGecko calls, one reporter loop, message signing, the bounded crank, compute-budget helpers); delegated fee payer top-ups; `scripts/local-e2e.mjs`; live checks of every CoinGecko shape; the other token priced on its own side of its pool; every bid kept on the phone and the privacy wording corrected; the app installed, type-checked and bundled, with the peer packages Privy needs; attribution with a test; the Worker run locally; the screenshots.
+* 10 Dec (round 3): the whole circle run on MagicBlock's validators locally, in all three modes. What the runs found and was fixed: `start` now refuses any VRF queue but MagicBlock's default (from the round-2 review), and since no local oracle serves that queue, a `local-vrf` build for local runs only; `seal` lists the book's permission writable only in a Tee circle, because the rollup refused the commit and reveal one; the script reads the rollup's quoted error codes. The costs, latencies, crank cadence and what the private rollup's door hides are in [docs/cost.md](docs/cost.md).
 
 It is built on [rollup-kit](../rollup-kit), a sibling repository written in the same window, whose pieces were lifted from Equinox v2, which predates it.
 
@@ -160,7 +168,7 @@ Verified means a command ran here and passed on 10 Dec 2026, unless it says 9 De
 | The vaults cover every claim across random histories, with late commits and rollup resets, and end empty | `--test runtime_property`: 10 seeds, 61 rounds settled, 26 forced wins, 4 defaults; and 10 hostile forming histories (joins, leaves, guarantors whose members left, deposits, payouts and closes at any moment), 4 cancelled and 6 run to the end, every token back where it started |
 | The rollup-mode paths are well-formed, a bid on a book that is not sealed is refused, and `start` refuses any VRF queue but MagicBlock's default | `--test runtime_rollup`: 16 tests. Delegation against MagicBlock's real delegation program (with `REQUIRE_REAL_DLP=1`, so it cannot be skipped): the binary in `target/deploy` (sha256 `2d6b859d…1718`) and, run separately, the one shipped in `@magicblock-labs/ephemeral-validator` 2.0.3 (`54d0acd1…5212`), which is what the local rollup uses. Everything else against rollup-kit's mocks, each Magic call compared with the official crate's bytes |
 | `tick` fits a crank's 200,000 units and `pay` an action's 120,000, at 32 seats | `--test runtime_cu`: 3 tests; numbers in `docs/cost.md` |
-| The TypeScript client matches the program | `--test abi_fixtures` writes 35 accepted instructions, 7 accounts, layouts, PDAs and maths vectors; `pnpm --filter chit-client test`: 55, including the scripts' dry runs |
+| The TypeScript client matches the program | `--test abi_fixtures` writes 36 accepted instructions (`seal` for each kind of circle), 7 accounts, layouts, PDAs and maths vectors; `pnpm --filter chit-client test`: 56, including the scripts' dry runs; `chitd`'s builders are checked against the same file |
 | The tests have teeth | `python3 scripts/mutate.py`: 67 one-line mutations of the program, each rebuilt and run against the suites; 67 of 67 made a test fail (9 Dec; none of their lines changed since). `python3 scripts/mutate-chitd.py`: 12 mutations of `chitd`'s round-2 rules (top-ups, the pool side, unit prices, configuration, attribution); 12 of 12 made a test fail. The attribution test was checked the same way by hand: removing the credit from a screen, or from the widget, fails it |
 | `chitd`'s decisions, its top-up rule and its status | `cargo test -p chitd`: 36, on invented-value samples in the API's shape and on the program's own account bytes |
 | Every CoinGecko shape `chitd` and the Worker read | the live tests above: 4 of 4 passed with a key |
@@ -170,12 +178,15 @@ Verified means a command ran here and passed on 10 Dec 2026, unless it says 9 De
 | No key in a client bundle | `bash scripts/bundle-scan.sh mobile/dist/android` (and `mobile/dist/web`): none of the 41 names in `.env.example`, no CoinGecko key, keypair array, base58 secret key, PEM key or service account key. The scan flags planted fakes of each shape |
 | No private material in the tree | `bash scripts/secret-scan.sh` |
 | Lints | `cargo clippy -p chit -p chitd --all-targets --features chit/runtime-tests`: no warnings |
+| A whole circle on MagicBlock's own validators: VRF draw, delegation, the sealed book behind the private rollup's door, three rounds, a withdrawal and its post-commit action, the finish, payouts, records, close | `rollup-kit/scripts/local-rollup.sh` running `scripts/local-e2e.mjs --send` at `4b1120d`, the program built with `local-vrf`: 33 of 33 checks (`--sealing tee`), 29 of 29 (`--sealing commit-reveal`), 34 of 34 (`--crank hydra` with `LOCAL_ROLLUP_CRANKER=1`). Local, not devnet. The commands are in [docs/runbook.md](docs/runbook.md), the numbers in [docs/cost.md](docs/cost.md) |
+| On that local rollup: a commit lands on mainnet 0.1 to 0.4 s after the rollup transaction; the `pay` action runs (0.2 s) and a second `pay` by hand pays nothing more; the circle is both the fee payer and the committed account; settlement commits cost it 0 lamports and a commit with an action 6,000; a session key that never held a lamport bids; the VRF callback draws on Solana 0.4 s after `start`; no randomness can be asked for once the circle is delegated; Hydra ticks every 200 rollup slots (10 s) with nobody sending anything; nobody, the bidder included, reads the sealed book or a bid's amount through the door | the same runs; each is a check or a measured note in the script's output |
 
-Not verified, because it needs devnet, a running local rollup, a key or a device:
+Not verified, because it needs devnet, a key or a device:
 
-* `scripts/local-e2e.mjs` has not run. It is written for MagicBlock's validators run locally (`rollup-kit/scripts/local-rollup.sh`, run one product at a time after this round) plus the VRF oracle, and dry-runs here. Until it runs, everything the real Magic program does with what it is sent is unproven for Chit: that a commit lands, that the `pay` action runs and what a failed one leaves, that a circle can be both the fee payer and the committed account, what commits cost, and that an unfunded session key can pay for a rollup transaction.
-* The private rollup on MagicBlock's TEE endpoint. The kit's spike showed a sealed account unreadable to every wallet on a local private rollup (14 of 14); Chit's own book has not been through it. `CommitReveal` circles need nothing from it.
-* The VRF callback as the real program sends it (the test delivers it with signature checks off), the Hydra crank firing, ephemeral accounts across a rollup restart.
+* Anything on devnet, and so what MagicBlock charges there: commits past the free allowance (each local circle made 5, all free), and the real fee of a commit with an action.
+* The private rollup on MagicBlock's TEE endpoint. Locally, Chit's sealed book was unreadable to every wallet through the query filtering service, but the run read results from the rollup's own port, which the real private rollup keeps inside a TEE: that the operator cannot read the book is unshown. `CommitReveal` circles need nothing from it.
+* The draw on MagicBlock's default VRF queue. No local oracle serves it (a request there went unanswered for 90 s), so the local runs used the queue of the local `vrf-oracle`, in a `local-vrf` build that refuses the default queue instead. The deployed build's draw, on the default queue, needs devnet.
+* What a failed `pay` action leaves behind (every action ran in these runs; the manual `pay` after it is the documented retry), and ephemeral accounts across a rollup restart.
 * `chitd`'s loops (`runner.rs`, `main.rs`) against a cluster, its top-ups included; its login against the real private rollup endpoint.
 * The Worker deployed; Firebase; the two addresses that identify a Seeker Genesis Token (`worker/src/sgt.ts`), which are from memory of Solana Mobile's documentation and could not be checked without a cluster.
 * The Android app beyond its JavaScript: no APK, no device. Mobile Wallet Adapter, Privy's sign-in (Solana login and embedded wallets are still switched off in the Privy dashboard), the camera, notifications and the widget have never executed. The widget is not registered with a task handler.

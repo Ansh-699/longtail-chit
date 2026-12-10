@@ -4,18 +4,25 @@ Nothing here has been done on devnet yet: there is no deployment. These are the 
 
 ## Before devnet: a local rollup
 
-`scripts/local-e2e.mjs` runs a whole circle against MagicBlock's own validators on this machine: fresh wallets, the VRF draw, delegation, a sealed book read through the query filtering service, three rounds, a withdrawal and its post-commit action, the finish, payouts, records and close. It has been written and dry-run, not run. Its header gives the exact command; in short:
+`scripts/local-e2e.mjs` runs a whole circle against MagicBlock's own validators on this machine: fresh wallets, the VRF draw, delegation, a sealed book read through the query filtering service, three rounds, a withdrawal and its post-commit action, the finish, payouts, records and close. On 10 Dec 2026 it passed in all three modes (numbers in [cost.md](cost.md), "On a local rollup"):
 
 ```sh
-ID=<any address>
-CHIT_PROGRAM_ID=$ID cargo build-sbf --manifest-path programs/chit/Cargo.toml --features bpf-entrypoint --sbf-out-dir target/e2e
-LOCAL_ROLLUP_PRIVATE=1 ../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so" -- bash -c '
-  vrf-oracle --rpc-url http://127.0.0.1:8899 --websocket-url ws://127.0.0.1:8900 & oracle=$!
-  node scripts/local-e2e.mjs --program "$0" --send; status=$?
-  kill $oracle; exit $status' "$ID"
+export CARGO_TARGET_DIR=<a target directory> CARGO_INCREMENTAL=0
+mkdir -p target/e2e && solana-keygen new --no-bip39-passphrase --silent -o target/e2e/chit-keypair.json   # throwaway, gitignored
+ID=$(solana-keygen pubkey target/e2e/chit-keypair.json)
+CHIT_PROGRAM_ID=$ID cargo build-sbf --manifest-path programs/chit/Cargo.toml --features bpf-entrypoint,local-vrf --sbf-out-dir target/e2e
+export LOCAL_ROLLUP_DIR=<a directory outside the repository, on a disk with 8.6 GB free>
+LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base ../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so" -- \
+  node scripts/local-e2e.mjs --program "$ID" --send                            # 33 of 33
+LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base ../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so" -- \
+  node scripts/local-e2e.mjs --program "$ID" --send --sealing commit-reveal    # 29 of 29
+LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base LOCAL_ROLLUP_CRANKER=1 ../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so" -- \
+  node scripts/local-e2e.mjs --program "$ID" --send --crank hydra              # 34 of 34
 ```
 
-It needs about 10 GB free for the rollup's ledger, the VRF oracle (no manual path: only the VRF program signs the draw), and for `--sealing tee` the query filtering service on 6699 (`LOCAL_ROLLUP_PRIVATE=1`). `--crank hydra` also needs a Hydra cranker; the default sends `tick` by hand. Exit code 1 means a check failed; each prints PASS or FAIL with what it saw.
+`local-rollup.sh` starts the base validator, the rollup, the query filtering service on 6699 (`LOCAL_ROLLUP_PRIVATE=1`), the VRF oracle on Solana (`LOCAL_ROLLUP_VRF=base`) and Hydra's crank runner (`LOCAL_ROLLUP_CRANKER=1`), runs the script and removes the ledgers. The rollup preallocates 8.1 GB. The VRF oracle is required (only the VRF program signs the draw); `--crank manual`, the default, sends `tick` itself instead of the crank. `--out <file>` writes every check, the fee payers' balances at each step and the latencies. Export `RUST_LOG=info` to see what the oracle does: its wrapper is otherwise silent. Exit code 1 means a check failed; each prints PASS or FAIL with what it saw.
+
+**Never deploy a `local-vrf` build.** A deployed Chit asks only MagicBlock's default VRF queue (`Cuj97gg…`), which no local oracle serves: the local `vrf-oracle` runs as `paywJi…` and answers only its own queues, `GKE6d7iv…` and `Sc9MJ…`. `local-vrf` makes `start` ask `GKE6d7iv…` instead, and that oracle's key ships inside the `vrf-oracle` binary, so on a cluster anyone could run that oracle, know the randomness first and pick the draw.
 
 ## First deployment (devnet)
 

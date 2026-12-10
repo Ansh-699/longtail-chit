@@ -47,7 +47,7 @@ All `repr(C)`, padded by hand, with rollup-kit's header (`disc [8], version, bum
 | 10 | `deposit` | mainnet | wallet | tokens into the vault, `receipt.deposited` up. Works while delegated |
 | 11, 12 | `open_session`, `close_session` | mainnet | wallet | rollup-kit session with bits pay, bid, withdraw |
 | 13, 14 | `init_ref`, `post_ref` | rollup | reporter | create and write `Ref`, under rollup-kit's move cap |
-| 15 | `seal` | rollup | anyone | creates `Live`, and in a `Tee` circle the book's private permission with no members |
+| 15 | `seal` | rollup | anyone | creates `Live`, and in a `Tee` circle the book's private permission with no members. The permission account is listed writable only in a `Tee` circle: the rollup refuses a transaction whose non-delegated writable account stays unchanged |
 | 16 | `credit` | rollup | anyone | `bal += receipt.deposited - seat.credited` |
 | 17 | `pay_due` | rollup | member or session | pays this round by hand, with the late fee after `on_time` |
 | 18 | `place_bid` | rollup | member or session | a discount (`Tee`) or its commitment (`CommitReveal`); writes only `Book` |
@@ -97,7 +97,7 @@ The pure functions are in `round.rs` (`due_amount`, `split`, `cover`, `open_roun
 
 Two modes, chosen per circle.
 
-* **`Tee`**: `seal` creates a private ephemeral permission on the `Book` with an empty member list, the book signing for itself. The private rollup then serves the account to nobody, and only this program's instructions read or write it. `place_bid` refuses to write a plain bid unless the permission program's account at the book's permission address says the book is private. Settlement empties the book; it is never committed with bids in it. This rests on the private rollup behaving as documented, which is unproven until `scripts/spike-sealed.mjs` has run.
+* **`Tee`**: `seal` creates a private ephemeral permission on the `Book` with an empty member list, the book signing for itself. The private rollup then serves the account to nobody, and only this program's instructions read or write it. `place_bid` refuses to write a plain bid unless the permission program's account at the book's permission address says the book is private. Settlement empties the book; it is never committed with bids in it. On MagicBlock's validators run locally (10 Dec 2026) the sealed book read as a missing account through the query filtering service to another member and to the bidder, and a bid's transaction came back without the bid. That run read results from the rollup's own port, which the real private rollup keeps inside a TEE, so that the operator cannot read the book rests on MagicBlock's TEE and is unshown.
 * **`CommitReveal`**: a bid is `sha256(discount_bps u16 LE || salt [32] || seat u8)`, placed in the first three quarters of the window and revealed in the last. A bid that is not revealed does not count. It needs nothing from the private rollup and works in local mode. Its cost: revealed bids are public for the last quarter of the window, and a bidder can decline to reveal after seeing others reveal.
 
 Every LiteSVM round test runs in `CommitReveal`; `Tee` in local mode takes plain bids with the permission check skipped.
@@ -156,6 +156,7 @@ A member who wins early and stops paying costs the others what their stake, thei
 | `runtime_property.rs` | seeded random walk; the vault equation after every step |
 | `runtime_cu.rs` | compute units at 32 seats |
 | `abi_fixtures.rs` | writes and checks the client fixture |
+| `scripts/local-e2e.mjs` | a whole circle on MagicBlock's validators run locally (`rollup-kit/scripts/local-rollup.sh`): tee, commit and reveal, Hydra's crank |
 
 **Mutation pass.** `scripts/mutate.py` applies 67 one-line changes to the program, each a dropped check or a flipped condition in a money or permission path, one at a time to a copy of the repository, rebuilds the program and runs the suites. The first pass left 5 alive. Four were gaps in the tests and are closed (`runtime_reference.rs`, the per-bit session test, the record without a Genesis Token); the fifth was a check that could not fail (`join` looked for a full circle twice) and was removed, with a mutation of the seat search in its place. The second pass, on the corrected tree: 67 of 67 made a test fail.
 
@@ -176,4 +177,6 @@ That first pass also showed a trap worth knowing: with one shared cargo target d
 * **`chitd` has three more files** than listed: `ix.rs` (instruction builders), `config.rs` (environment) and `runner.rs` (the RPC loops).
 * **Fee payer top-ups** (round 2). The design prefunds a circle with 0.03 SOL; a local rollup showed that a delegated payer holding only its rent cannot commit, so `chitd` also keeps every running circle and the sponsor topped up in the rollup, and `deploy.mjs` gives the sponsor its first top-up.
 * **Who bid is not hidden** (round 2). The design's "bid in secret" holds for the amount only; see "Sealed bids". The app keeps a copy of every bid, sealed ones included.
+* **One VRF queue** (round 3). `start` asks MagicBlock's default queue and refuses any other, so whoever sends it cannot bring an oracle of their own and grind the seed. No local oracle serves that queue, so the `local-vrf` feature, for local rollup builds only, swaps in the queue the local `vrf-oracle` serves (its key ships in the binary: never deploy such a build).
+* **The draw is asked for on Solana only** (round 3). It is Chit's one randomness request, made while the circle is forming and before `activate` delegates it: a wallet cannot pay the VRF fee inside the rollup. Once delegated, `start` is refused on both layers (seen on the local rollup).
 * **The other token's pool side** (round 2). The design priced it as the pool's base token; it is now priced from whichever side holds it, and refused when the pool does not hold it.

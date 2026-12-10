@@ -1,6 +1,6 @@
 # Cost
 
-Measured on 9 Dec 2026 in LiteSVM against the built `chit.so`, and the compute units again on 10 Dec 2026 against the round-2 build (163,648 bytes): two rows moved with rollup-kit's round-2 changes (its commit encoder and the bounded crank `schedule` now calls). After the review fixes of 10 Dec (165,416 bytes) a settlement costs about 300 units more (it clears each seat's withdrawal flag and reads the other token's price again) and a withdrawal 3 to 5. Nothing here was measured on a cluster.
+Measured on 9 Dec 2026 in LiteSVM against the built `chit.so`, and the compute units again on 10 Dec 2026 against the round-2 build (163,648 bytes): two rows moved with rollup-kit's round-2 changes (its commit encoder and the bounded crank `schedule` now calls). After the review fixes of 10 Dec (165,416 bytes) a settlement costs about 300 units more (it clears each seat's withdrawal flag and reads the other token's price again) and a withdrawal 3 to 5. Nothing here was measured on a cluster. What the rollup charges was measured on 10 Dec 2026 on MagicBlock's own validators run on this machine: see "On a local rollup" at the end. Those are local numbers, not devnet's.
 
 ## Compute units
 
@@ -53,12 +53,17 @@ Deploying the program: about 1.13 SOL for 162,376 bytes at the same rate.
 
 | What | Lamports | Paid by |
 | --- | ---: | --- |
-| `Ref`, ephemeral, `(1,040 + 60) * 32` | 35,200 | the sponsor, funded with twice that at `init_config` |
-| `Live`, ephemeral, `(64 + 60) * 32` | 3,968 | the circle |
-| the book's permission and the crank | not known | the circle |
-| a commit, after an account's free allowance | 1,000,000 (as MagicBlock documents it; not measured) | the circle |
+| `Ref`, ephemeral, `(1,040 + 60) * 32` | 35,200 (measured locally) | the sponsor, funded with twice that at `init_config` |
+| `Live`, ephemeral, `(64 + 60) * 32` | 3,968 (measured locally) | the circle |
+| the book's permission, ephemeral, 68 bytes, `(68 + 60) * 32` (Tee circles) | 4,096 (measured locally) | the circle |
+| the Hydra crank, ephemeral, 421 bytes, `(421 + 60) * 32` | 15,392 (measured locally) | the circle |
+| a commit, locally | 0 | the circle |
+| a commit with a post-commit action (`request_withdrawal`), locally | 6,000 | the circle |
+| a commit, after an account's free allowance | 1,000,000 (as MagicBlock documents it; not measured: a local circle made 5 commits, all free) | the circle |
 
-The circle's 0.03 SOL prefund (`CIRCLE_PREFUND`) is what pays these. A circle commits once per settled round, once per seat that asks for a withdrawal in a round (its later requests that round wait for the next commit, so asking for one atom at a time cannot drain it) and once at the end. With 25 free commits per account (as documented; not checked), a circle of 12 seats with one withdrawal a member stays inside the allowance; a circle of 32 with many withdrawals does not, and its prefund covers about 30 paid commits. Top the circle up with a delegated lamports transfer (`feed_kit::topup`) if it runs low: a circle with no lamports left cannot commit, and then cannot settle. That number is the first thing to measure on devnet.
+The circle's 0.03 SOL prefund (`CIRCLE_PREFUND`) is what pays these. A circle commits once per settled round, once per seat that asks for a withdrawal in a round (its later requests that round wait for the next commit, so asking for one atom at a time cannot drain it) and once at the end. With 25 free commits per account (as documented; not checked), a circle of 12 seats with one withdrawal a member stays inside the allowance; a circle of 32 with many withdrawals does not, and its prefund covers about 30 paid commits. Top the circle up with a delegated lamports transfer (`feed_kit::topup`) if it runs low: a circle with no lamports left cannot commit, and then cannot settle. The paid commit fee is still the first thing to measure on devnet.
+
+Whatever the circle does not spend comes back: on the local rollup the circle returned to mainnet holding exactly its rollup balance, prefund and top-ups included, and `close_circle` gives all of it to the organiser. So a top-up `chitd` sends from the reporter key ends with the organiser if the circle does not use it.
 
 ## CoinGecko calls
 
@@ -71,3 +76,49 @@ The circle's 0.03 SOL prefund (`CIRCLE_PREFUND`) is what pays these. A circle co
 `chitd` hands this plan to feed-kit's budget at startup and refuses to start when it does not fit the month. A demo key (10,000 calls a month) carries the unit prices at 300 s but not a second token as well: set `POLL_SECONDS=600` or use a paid plan. The program accepts a reference value for 300 seconds, so with a 300 s poll a single failed call leaves the next round waiting; 120 s or less is what a live deployment wants.
 
 The Worker adds at most one `simple/price` call a minute and two calls per token every five minutes, however many phones ask.
+
+## On a local rollup (10 Dec 2026)
+
+Measured with `scripts/local-e2e.mjs --send --out <file>` on MagicBlock's own validators run on this machine by `rollup-kit/scripts/local-rollup.sh` (`@magicblock-labs/ephemeral-validator` 2.0.3: a Solana validator with MagicBlock's programs, the rollup, the query filtering service, `vrf-oracle` 0.4.1 on Solana, and for one run Hydra's crank runner). One circle of three seats, 10 USDC a round, three rounds of 60 s with a 40 s window, one withdrawal. Program at commit `4b1120d`, built with `local-vrf`. Local numbers: devnet's will differ, and no circle here made enough commits (5 each) to reach the free allowance MagicBlock documents.
+
+| Run | Checks |
+| --- | --- |
+| `--sealing tee` (manual ticks, private rollup door) | 33 of 33 |
+| `--sealing commit-reveal` (manual ticks) | 29 of 29 |
+| `--sealing tee --crank hydra` with `LOCAL_ROLLUP_CRANKER=1` | 34 of 34 |
+
+**What each step cost its payer** (rollup balances read before and after; identical in every run):
+
+| Step | Lamports | Paid by |
+| --- | ---: | --- |
+| `init_ref`: `Ref`, 1,040 bytes, ephemeral | 35,200 | the sponsor |
+| `seal`, Tee circle: `Live` (3,968) and the book's permission, 68 bytes (4,096) | 8,064 | the circle |
+| `seal`, commit and reveal circle: `Live` only | 3,968 | the circle |
+| `schedule`: the Hydra crank, 421 bytes, ephemeral; it holds no lamports itself | 15,392 | the circle |
+| each settlement's commit (`tick`), three a run | 0 | the circle |
+| `request_withdrawal`: a commit with the `pay` action | 6,000 | the circle |
+| `finish`: commit and undelegate the circle and the book | 0 | the circle |
+| each crank run (19 in the Hydra run) | 0 | nobody seen: not the circle, not the crank account |
+| `start`: the VRF request, on Solana | 505,000, the 5,000 fee included | the payer of `start` (whether any comes back with the callback was not measured) |
+| every rollup transaction: bids, ticks, credits, reference posts | fee 0 | |
+
+Every ephemeral rent matched `(bytes + 60) * 32`. The circle went in holding 72,650,880 lamports (its rent and the 0.03 SOL prefund), spent 14,064 (Tee), 9,968 (commit and reveal) or 29,456 (Tee with the crank), and came back to mainnet holding exactly what it held in the rollup (92,636,816 in the Tee run, the 20,000,000 top-up included).
+
+**Top-ups the runs needed: none, by what was spent.** The sponsor spent 35,200 of the 70,400 it takes into the rollup at `init_config`; the circle at most 29,456 of its 30,000,000 prefund. The script still tops both up, as `deploy.mjs` and `chitd` do (10,000,000 and 20,000,000 lamports): the path works, and on devnet commits past the free allowance are paid.
+
+**How long each hop took** (this client's clock, polled every 100 ms):
+
+| From, to | Tee | Commit and reveal | Tee, Hydra crank |
+| --- | ---: | ---: | ---: |
+| a top-up on Solana, to the sponsor's balance in the rollup | 304 ms | 305 ms | 102 ms |
+| a top-up on Solana, to the circle's balance in the rollup | 102 ms | 102 ms | 102 ms |
+| `start` confirmed, to the VRF callback's draw on Solana | 406 ms | 407 ms | 407 ms |
+| the settling tick confirmed, to the circle on mainnet | 310 ms | 411 ms | 405 ms (from when the crank's settlement was seen) |
+| `request_withdrawal` confirmed, to the `pay` action's tokens on mainnet | 203 ms | 203 ms | 203 ms |
+| `finish` confirmed, to the circle back with the program on mainnet | 610 ms | 407 ms | 103 ms |
+
+**The crank.** `schedule` asks Hydra for `tick` every `tick_seconds(window) * 20` rollup slots, 200 here, for 138 runs. The local rollup made 20.0 slots a second. Hydra triggered twice at once (slots 314 and 315), then every 200 slots, 10 s apart, 19 times in all; it opened rounds 2 and 3 seven seconds after they were due and settled each within a second or two of its window closing (round 1: four). Sending `tick` by hand every second opened rounds 2 and 3 within a second of being due.
+
+**The door** (Tee run, through the query filtering service with each wallet's token): another member and the bidder both read the sealed book as an account that does not exist; another member fetching the bid's transaction gets it back without the bid in it. Not hidden: another member listing the bidder's rollup signatures gets 2, the bid's among them, so that a member sent something, and when, is visible. The run read results from the rollup's own port, which MagicBlock's private rollup keeps inside a TEE: it cannot show that the operator is unable to read the book.
+
+**Also found on the way**, each fixed in its own commit: no local oracle serves MagicBlock's default VRF queue (hence `local-vrf`); the rollup refuses a commit and reveal `seal` that listed the book's permission writable (`InvalidWritableAccount`); the rollup's error codes reach the script quoted. Not a fix but worth knowing: B's session key, which never held a lamport, placed its bid in the rollup (fee 0).
