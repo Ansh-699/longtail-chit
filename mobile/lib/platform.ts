@@ -1,8 +1,8 @@
 /**
  * The platform modules the logic in `src/` is handed: secure storage,
  * hashing, notifications, the phone wallet, and the build's configuration.
- * This is the only file that imports them. Not type-checked or run here:
- * the Expo packages are not installed in this repository.
+ * This is the only file that imports them. Type-checked against the
+ * installed packages (`pnpm typecheck` in mobile/); never run on a device.
  */
 import "react-native-get-random-values";
 import { install } from "@solana/webcrypto-ed25519-polyfill";

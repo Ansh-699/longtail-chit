@@ -2,7 +2,7 @@
   "name": "chit-mobile",
   "version": "0.1.0",
   "private": true,
-  "description": "Chit for Android (Seeker): savings circles with sealed-bid rounds. Written by hand to the layout of Solana Mobile's Expo template; not installed, built or run yet.",
+  "description": "Chit for Android (Seeker): savings circles with sealed-bid rounds. Written by hand to the layout of Solana Mobile's Expo template; installed and type-checked, never built for Android or run on a device.",
   "main": "expo-router/entry",
   "scripts": {
     "start": "expo start --dev-client",
