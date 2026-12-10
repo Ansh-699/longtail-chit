@@ -343,7 +343,8 @@ const after1 = await round(1, [
     const exposed = (seen.result?.transaction?.message?.instructions ?? []).some((ix) => ix.data === bidData);
     check("another member cannot read the bid from its transaction", !exposed, seen.result ? "a transaction came back without the bid" : "nothing returned");
     const listed = await doorCall("getSignaturesForAddress", [A.address], await login(B));
-    note(`another member listing the bidder's rollup signatures gets ${listed.result ? `${listed.result.length}` : "none"}: that a wallet sent something is visible, which is why Chit does not promise to hide who bid`);
+    const bidListed = (listed.result ?? []).some((entry) => entry.signature === bidSignature);
+    note(`another member listing the bidder's rollup signatures gets ${listed.result ? `${listed.result.length}, ${bidListed ? "the bid's among them" : "not the bid's"}` : "none"}: that a wallet sent something, and when, is visible, which is why Chit does not promise to hide who bid`);
   },
 ]);
 const winner1 = after1 ? after1.seat.findIndex((seat) => seat.won === 1) : -1;
