@@ -62,7 +62,7 @@ export default function Circles() {
           data={circles}
           keyExtractor={(item) => item}
           renderItem={({ item }) => <Card address={item} />}
-          ListEmptyComponent={<Text style={[ui.muted, { marginVertical: 24, textAlign: "center" }]}>No circles yet. Create one, scan a friend's code, or try a practice circle.</Text>}
+          ListEmptyComponent={<Text style={[ui.muted, { marginVertical: 24, textAlign: "center" }]}>No circles yet. Create one, scan a friend’s code, or try a practice circle.</Text>}
           ListFooterComponent={circles.length > 0 ? <Attribution /> : undefined}
         />
       )}

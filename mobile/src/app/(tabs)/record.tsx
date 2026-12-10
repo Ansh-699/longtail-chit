@@ -1,21 +1,16 @@
 /** Record: the wallet's repayment history across circles. */
-import type { Record_ } from "chit-client";
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { Text, View } from "react-native";
 
-import { useApp } from "../../lib/app.tsx";
+import { useApp, useRecord } from "../../lib/app.tsx";
 import { Button, Status } from "../../lib/parts.tsx";
-import { chainConfig } from "../../lib/platform.ts";
 import { color, ui } from "../../lib/theme.ts";
-import { readRecord } from "../../../core/chain.ts";
 import { recordSummary } from "../../../core/model.ts";
 
 export default function RecordTab() {
-  const { wallet, rpcs, worker, signText } = useApp();
-  const [record, setRecord] = useState<Record_ | null>(null);
+  const { wallet, worker, signText } = useApp();
+  const { data: record = null, refetch } = useRecord();
   const [note, setNote] = useState<string | null>(null);
-  const load = async () => wallet && setRecord(await readRecord(await rpcs(), chainConfig, wallet.address));
-  useEffect(() => void load(), [wallet]);
   if (!wallet)
     return (
       <View style={ui.screen}>
@@ -28,7 +23,7 @@ export default function RecordTab() {
     try {
       await worker.verifySeeker(wallet.address, signText);
       setNote("Verified. You can join circles now.");
-      await load();
+      await refetch();
     } catch (e) {
       setNote(e instanceof Error ? e.message : "Verification failed.");
     }

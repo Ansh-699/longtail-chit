@@ -1,17 +1,17 @@
 /** Create: five steps, then the QR code members scan to join. */
 import { MODE, SEALING, CONSTANTS, type Terms } from "chit-client";
 import { useRouter } from "expo-router";
-import React, { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import React, { useState } from "react";
 import { ScrollView, Text, TextInput, View } from "react-native";
 import QRCode from "react-native-qrcode-svg";
 
-import { useApp } from "../lib/app.tsx";
+import { useApp, useNow } from "../lib/app.tsx";
 import { Attribution, Button, Status } from "../lib/parts.tsx";
 import { chainConfig } from "../lib/platform.ts";
 import { ui } from "../lib/theme.ts";
 import { createSteps, termsProblem } from "../../core/chain.ts";
 import { joinLink, UNITS } from "../../core/model.ts";
-import type { Units } from "../../core/worker.ts";
 
 const DAY = 86_400;
 const PERIODS = [
@@ -39,17 +39,10 @@ export default function Create() {
   const [period, setPeriod] = useState(30 * DAY);
   const [seats, setSeats] = useState("5");
   const [mode, setMode] = useState<number>(MODE.auction);
-  const [prices, setPrices] = useState<Units | null>(null);
   const [made, setMade] = useState<string | null>(null);
+  const prices = useQuery({ queryKey: ["units"], queryFn: () => app.worker.units() }).data ?? null;
 
-  useEffect(() => {
-    void app.worker
-      .units()
-      .then(setPrices)
-      .catch(() => setPrices(null));
-  }, []);
-
-  const now = Math.floor(Date.now() / 1000);
+  const now = useNow();
   const contributionUnits = BigInt(Math.round((Number(contribution) || 0) * 1_000_000));
   const price = prices?.units.find((u) => u.slot === unit)?.usdcPerUnit;
   const inUsdc = price ? (Number(contribution) || 0) * price : null;
@@ -127,7 +120,7 @@ export default function Create() {
           { label: "A drawn order (lottery)", value: MODE.lottery as number },
         ]}
       />
-      <Text style={ui.muted}>Each member posts a stake of one contribution. A winner's first circle holds back half the pot until they keep paying.</Text>
+      <Text style={ui.muted}>Each member posts a stake of one contribution. A winner’s first circle holds back half the pot until they keep paying.</Text>
       {problem && <Text style={ui.error}>{problem}</Text>}
     </View>,
   ];

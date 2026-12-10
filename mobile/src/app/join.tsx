@@ -3,14 +3,14 @@ import type { Address } from "@solana/kit";
 import { CONSTANTS, STATUS } from "chit-client";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { Text, View } from "react-native";
 
-import { useApp, useCircle } from "../lib/app.tsx";
+import { useApp, useCircle, useRecord } from "../lib/app.tsx";
 import { Attribution, Button, Status } from "../lib/parts.tsx";
 import { chainConfig } from "../lib/platform.ts";
 import { ui } from "../lib/theme.ts";
-import { joinSteps, readRecord } from "../../core/chain.ts";
+import { joinSteps } from "../../core/chain.ts";
 import { dueNow, money, parseJoinLink, recordSummary, unitOf, units } from "../../core/model.ts";
 
 export default function Join() {
@@ -20,21 +20,15 @@ export default function Join() {
   const router = useRouter();
   const [permission, requestPermission] = useCameraPermissions();
   const [circle, setCircle] = useState<Address | null>(params.c ? parseJoinLink(`chit://join?c=${params.c}`) : null);
-  const [canJoin, setCanJoin] = useState<boolean | null>(null);
   const { view } = useCircle(circle);
-
-  useEffect(() => {
-    void (async () => {
-      if (!app.wallet) return;
-      setCanJoin(recordSummary(await readRecord(await app.rpcs(), chainConfig, app.wallet.address)).canJoin);
-    })();
-  }, [app.wallet]);
+  const record = useRecord();
+  const canJoin = record.data === undefined ? null : recordSummary(record.data).canJoin;
 
   if (!circle) {
     if (!permission?.granted)
       return (
         <View style={ui.screen}>
-          <Text style={[ui.text, { marginBottom: 12 }]}>Chit needs the camera to scan a circle's code.</Text>
+          <Text style={[ui.text, { marginBottom: 12 }]}>Chit needs the camera to scan a circle’s code.</Text>
           <Button label="Allow camera" onPress={() => void requestPermission()} />
         </View>
       );

@@ -15,7 +15,7 @@ import { fromUint8Array, useMobileWallet } from "@wallet-ui/react-native-kit";
 import { keyPairSigner, noSigner, type SessionKey } from "rollup-kit-web";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
-import { readCircle, rollupActor, run, type Rpcs, type Step } from "../../core/chain.ts";
+import { readCircle, readRecord, rollupActor, run, type Rpcs, type Step } from "../../core/chain.ts";
 import { enablePush } from "../../core/push.ts";
 import { ensureSession, forgetSession, loadSession } from "../../core/session.ts";
 import { teeLogin, teeRpcUrl, tokenFresh, type TeeToken } from "../../core/tee.ts";
@@ -56,11 +56,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const { account, connect, disconnect, signMessages, signTransactions } = useMobileWallet();
   const address = account?.address ?? null;
   const wallet = useMemo(() => (address ? { address } : null), [address]);
-  const [session, setSession] = useState<SessionKey | null>(null);
+  const [stored, setSession] = useState<SessionKey | null>(null);
+  // The stored session counts only for the wallet now connected.
+  const session = stored && stored.owner === address ? stored : null;
   const [circles, setCircles] = useState<Address[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [signingIn, setSigningIn] = useState(false);
+  const signInPending = useRef(false);
   const token = useRef<TeeToken | null>(null);
   const privy = usePrivy();
   const { generateMessage, login: loginWithSiws } = useLoginWithSiws();
@@ -72,31 +74,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // The wallet's session key, whenever the wallet changes (it is restored at launch).
   useEffect(() => {
-    if (!address) {
-      setSession(null);
-      return;
-    }
-    void loadSession(store, chainConfig.program, address, now()).then(setSession);
+    if (address) void loadSession(store, chainConfig.program, address, now()).then(setSession);
   }, [address]);
 
   const login = useCallback(async () => {
     setBusy("Connecting your wallet");
     setError(null);
+    signInPending.current = true;
     try {
       await connect();
-      // Privy's step runs below, once this connection has rendered: wallet-ui's
-      // signMessages then carries its token, so the wallet asks only to sign.
-      setSigningIn(true);
     } catch (e) {
+      signInPending.current = false;
       setError(e instanceof Error ? e.message : "The wallet did not connect.");
       setBusy(null);
     }
   }, [connect]);
 
+  // Privy's step, in the render where the new connection shows: wallet-ui's
+  // signMessages then carries its token, so the wallet asks only to sign.
   useEffect(() => {
-    if (!signingIn || !address) return;
-    setSigningIn(false);
-    setBusy("Signing in");
+    if (!signInPending.current || !address) return;
+    signInPending.current = false;
     void (async () => {
       try {
         // Privy keeps the signed-in user: it takes a message of its own making.
@@ -110,7 +108,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setBusy(null);
       }
     })();
-  }, [signingIn, address, generateMessage, signMessages, loginWithSiws]);
+  }, [address, generateMessage, signMessages, loginWithSiws]);
 
   const logout = useCallback(async () => {
     if (wallet) await forgetSession(store, wallet.address);
@@ -204,6 +202,16 @@ export function useCircle(address: Address | null, everyMs = 4_000) {
     refetchInterval: everyMs,
   });
   return { view: query.data ?? null, missing: query.data === null, refresh: () => void query.refetch() };
+}
+
+/** The wallet's repayment record (mainnet): `null` until it has one. */
+export function useRecord() {
+  const { wallet, rpcs } = useApp();
+  return useQuery({
+    queryKey: ["record", wallet?.address ?? null],
+    queryFn: async () => readRecord(await rpcs(), chainConfig, wallet!.address),
+    enabled: !!wallet,
+  });
 }
 
 /** The current unix time, once a second, for countdowns. */
