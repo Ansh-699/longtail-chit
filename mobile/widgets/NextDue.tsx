@@ -6,6 +6,8 @@
 import React from "react";
 import { FlexWidget, TextWidget } from "react-native-android-widget";
 
+import { ATTRIBUTION } from "../src/model.ts";
+
 export interface NextDueProps {
   /** "5,000 INR a round" */
   title: string;
@@ -22,7 +24,7 @@ export function NextDue({ title, due, when, needsTopUp }: NextDueProps) {
       <TextWidget text={title} style={{ fontSize: 14, color: "#14213d", fontWeight: "700" }} />
       <TextWidget text={due} style={{ fontSize: 18, color: needsTopUp ? "#b3541e" : "#0b6e4f" }} />
       <TextWidget text={needsTopUp ? `${when} · top up` : when} style={{ fontSize: 12, color: "#6b705c" }} />
-      <TextWidget text="Powered by CoinGecko" style={{ fontSize: 9, color: "#6b705c" }} />
+      <TextWidget text={ATTRIBUTION.coingecko.text} clickAction="OPEN_URI" clickActionData={{ uri: ATTRIBUTION.coingecko.url }} style={{ fontSize: 9, color: "#6b705c" }} />
     </FlexWidget>
   );
 }

@@ -3,7 +3,7 @@ import React, { useState } from "react";
 import { Text, View } from "react-native";
 
 import { useApp, useNow } from "../../lib/app.tsx";
-import { Button, short, Status } from "../../lib/parts.tsx";
+import { Attribution, Button, short, Status } from "../../lib/parts.tsx";
 import { extra } from "../../lib/platform.ts";
 import { ui } from "../../lib/theme.ts";
 import { countdown } from "../../src/model.ts";
@@ -42,9 +42,8 @@ export default function Settings() {
         {push && <Text style={[ui.muted, { marginTop: 8 }]}>{push}</Text>}
         {!session && <Text style={[ui.muted, { marginTop: 8 }]}>Join a circle first: the one-tap key registers this phone.</Text>}
       </View>
-      <Text style={ui.muted}>
-        {extra.cluster === "solana:devnet" ? "Devnet build" : "Mainnet"} · Unit prices: Powered by CoinGecko
-      </Text>
+      <Text style={ui.muted}>{extra.cluster === "solana:devnet" ? "Devnet build" : "Mainnet"} · unit prices from CoinGecko</Text>
+      <Attribution />
     </View>
   );
 }

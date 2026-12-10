@@ -178,6 +178,17 @@ export interface BidPanel {
 }
 
 /**
+ * CoinGecko's terms: "Data by CoinGecko API", linked, wherever its data is
+ * shown, and "On-chain data provided by GeckoTerminal" where the data comes
+ * from the `/onchain` endpoints. `test/attribution.test.ts` fails when a
+ * screen shows prices without `<Attribution />`.
+ */
+export const ATTRIBUTION = {
+  coingecko: { text: "Data by CoinGecko API", url: "https://www.coingecko.com/en/api" },
+  geckoterminal: { text: "On-chain data provided by GeckoTerminal", url: "https://www.geckoterminal.com" },
+} as const;
+
+/**
  * What a member is told about a bid's privacy. A sealed book hides the
  * amount from every wallet; a commitment hides it until the reveal. Neither
  * hides that a member's wallet or session key sent a transaction during the

@@ -61,8 +61,8 @@ describe("the private rollup login", () => {
 
 describe("the worker client", () => {
   it("reads prices and token checks, attribution included", async () => {
-    const units = { asOf: 5, units: [{ slot: 1, code: "INR", name: "Indian rupee", usdcPerUnit: 0.0108 }], attribution: "Powered by CoinGecko" };
-    const fetcher = fakeFetch((url) => (url.endsWith("/v1/units") ? units : { mint: "m", sellable: false, reasons: ["no pool data"], attribution: "Powered by CoinGecko" }));
+    const units = { asOf: 5, units: [{ slot: 1, code: "INR", name: "Indian rupee", usdcPerUnit: 0.0108 }], attribution: [{ text: "Data by CoinGecko API", url: "https://www.coingecko.com/en/api" }] };
+    const fetcher = fakeFetch((url) => (url.endsWith("/v1/units") ? units : { mint: "m", sellable: false, reasons: ["no pool data"], attribution: [{ text: "Data by CoinGecko API", url: "https://www.coingecko.com/en/api" }] }));
     const client = workerClient("https://api.example/", fetcher);
     expect(await client.units()).toEqual(units);
     expect((await client.token(wallet)).sellable).toBe(false);

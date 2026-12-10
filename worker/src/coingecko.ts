@@ -2,9 +2,16 @@
  * CoinGecko behind the Worker: the key stays here, and the app sees only
  * what it needs. Responses are kept in memory for at most a few minutes
  * and never written anywhere (CoinGecko's terms allow a 24 hour cache at
- * most). Everything returned carries "Powered by CoinGecko".
+ * most). Everything returned carries its attribution, with links: "Data by
+ * CoinGecko API", and for what comes from the `/onchain` endpoints also
+ * "On-chain data provided by GeckoTerminal".
  */
-export const ATTRIBUTION = "Powered by CoinGecko";
+export interface Credit {
+  text: string;
+  url: string;
+}
+export const COINGECKO: Credit = { text: "Data by CoinGecko API", url: "https://www.coingecko.com/en/api" };
+export const GECKOTERMINAL: Credit = { text: "On-chain data provided by GeckoTerminal", url: "https://www.geckoterminal.com" };
 export const UNITS_TTL_S = 60;
 export const USER_AGENT = "chit-worker/0.1";
 export const TOKEN_TTL_S = 300;
@@ -44,7 +51,7 @@ export interface UnitsBody {
   /** Unix seconds of the oldest input. */
   asOf: number;
   units: { slot: number; code: string; name: string; usdcPerUnit: number }[];
-  attribution: string;
+  attribution: Credit[];
 }
 
 const positive = (value: unknown): number => {
@@ -58,7 +65,7 @@ export function unitsFrom(raw: Record<string, Record<string, unknown>>): UnitsBo
   const [usd, inr, ngn] = [at("usd-coin", "usd"), at("usd-coin", "inr"), at("usd-coin", "ngn")];
   const values = [1 / usd, 1 / inr, 1 / ngn, at("pax-gold", "usd") / GRAMS_PER_TROY_OUNCE / usd, at("bitcoin", "usd") / usd];
   const asOf = Math.min(...IDS.split(",").map((id) => at(id, "last_updated_at")));
-  return { asOf, units: UNITS.map((unit, i) => ({ ...unit, usdcPerUnit: values[i] })), attribution: ATTRIBUTION };
+  return { asOf, units: UNITS.map((unit, i) => ({ ...unit, usdcPerUnit: values[i] })), attribution: [COINGECKO] };
 }
 
 /** A number the onchain API sends as a string, a number or null. */
@@ -77,7 +84,7 @@ export interface TokenBody {
   /** False when the program's reporter would refuse the token. */
   sellable: boolean;
   reasons: string[];
-  attribution: string;
+  attribution: Credit[];
 }
 
 /** A pool as `pools/multi` returns it: attributes, and relationships naming its two tokens. */
@@ -101,7 +108,7 @@ export function tokenFrom(mint: string, pool: PoolResource | undefined, info: Re
   if (salePriceUsd === null) reasons.push("no pool data");
   else if ((theirs ?? 0) < MIN_QUOTE_LIQUIDITY_USD) reasons.push("the pool is too thin");
   if (info?.freeze_authority !== "no") reasons.push("the mint can freeze accounts, or that is unknown");
-  return { mint, priceUsd: price, salePriceUsd, otherSideUsd: theirs, sellable: reasons.length === 0, reasons, attribution: ATTRIBUTION };
+  return { mint, priceUsd: price, salePriceUsd, otherSideUsd: theirs, sellable: reasons.length === 0, reasons, attribution: [COINGECKO, GECKOTERMINAL] };
 }
 
 /** `"mint:pool,mint:pool"` from the Worker's variables. */

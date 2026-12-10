@@ -13,11 +13,15 @@ export interface UnitPrice {
   name: string;
   usdcPerUnit: number;
 }
+/** A credit the Worker attaches to CoinGecko data: show it, linked, wherever the numbers are shown. */
+export interface Credit {
+  text: string;
+  url: string;
+}
 export interface Units {
   asOf: number;
   units: UnitPrice[];
-  /** "Powered by CoinGecko": show it wherever these numbers are shown. */
-  attribution: string;
+  attribution: Credit[];
 }
 export interface TokenCheck {
   mint: string;
@@ -27,7 +31,8 @@ export interface TokenCheck {
   otherSideUsd: number | null;
   sellable: boolean;
   reasons: string[];
-  attribution: string;
+  /** CoinGecko and GeckoTerminal: pool and token data come from the onchain endpoints. */
+  attribution: Credit[];
 }
 
 /** What the wallet signs to prove it holds a Seeker Genesis Token (the Worker's `sgtMessage`). */

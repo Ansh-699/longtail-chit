@@ -51,7 +51,10 @@ pub fn body(
     json!({
         "service": "chitd",
         "mode": mode,
-        "data": "Powered by CoinGecko",
+        "attribution": [
+            {"text": "Data by CoinGecko API", "url": "https://www.coingecko.com/en/api"},
+            {"text": "On-chain data provided by GeckoTerminal", "url": "https://www.geckoterminal.com"},
+        ],
         "slots": slots,
         "coingeckoBudget": budget.status(),
         "scheduler": *scheduler.lock().expect("status lock"),
@@ -109,6 +112,18 @@ mod tests {
             (&serde_json::json!(1), &serde_json::json!(60))
         );
         assert_eq!(body["coingeckoBudget"]["monthly"], 10_000);
-        assert_eq!(body["data"], "Powered by CoinGecko");
+        assert_eq!(body["attribution"][0]["text"], "Data by CoinGecko API");
+        assert_eq!(
+            body["attribution"][0]["url"],
+            "https://www.coingecko.com/en/api"
+        );
+        assert_eq!(
+            body["attribution"][1]["text"],
+            "On-chain data provided by GeckoTerminal"
+        );
+        assert_eq!(
+            body["attribution"][1]["url"],
+            "https://www.geckoterminal.com"
+        );
     }
 }

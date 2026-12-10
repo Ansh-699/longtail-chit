@@ -32,7 +32,7 @@ describe("the worker's routes", () => {
     const { call } = world();
     const { status, body } = await call("GET", "/v1/units");
     expect(status).toBe(200);
-    expect(body.attribution).toBe("Powered by CoinGecko");
+    expect(body.attribution).toEqual([{ text: "Data by CoinGecko API", url: "https://www.coingecko.com/en/api" }]);
     expect(body.units.length).toBe(5);
     expect((await call("GET", "/healthz")).body).toEqual({ ok: true });
   });

@@ -1,7 +1,8 @@
 /** Small shared pieces of the screens. */
 import React from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Pressable, Text, View } from "react-native";
 
+import { ATTRIBUTION } from "../src/model.ts";
 import { useApp } from "./app.tsx";
 import { color, ui } from "./theme.ts";
 
@@ -43,6 +44,22 @@ export function Bar({ value, label }: { value: number; label: string }) {
   );
 }
 
-export const Attribution = () => <Text style={ui.attribution}>Powered by CoinGecko</Text>;
+/**
+ * CoinGecko's credit, linked: on every screen that shows a price or an
+ * amount worked out from one. `onchain` adds GeckoTerminal's, for pool and
+ * token data.
+ */
+export function Attribution({ onchain }: { onchain?: boolean }) {
+  const credits = onchain ? [ATTRIBUTION.coingecko, ATTRIBUTION.geckoterminal] : [ATTRIBUTION.coingecko];
+  return (
+    <View>
+      {credits.map(({ text, url }) => (
+        <Text key={url} accessibilityRole="link" onPress={() => void Linking.openURL(url)} style={ui.attribution}>
+          {text}
+        </Text>
+      ))}
+    </View>
+  );
+}
 
 export const short = (address: string) => `${address.slice(0, 4)}…${address.slice(-4)}`;

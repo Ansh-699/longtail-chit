@@ -15,7 +15,7 @@ describe("units", () => {
     const body = cg.unitsFrom(recorded);
     // The oldest of the three update times.
     expect(body.asOf).toBe(1_796_817_590);
-    expect(body.attribution).toBe("Powered by CoinGecko");
+    expect(body.attribution).toEqual([{ text: "Data by CoinGecko API", url: "https://www.coingecko.com/en/api" }]);
     expect(body.units.map((u) => [u.slot, u.code])).toEqual([
       [0, "USD"],
       [1, "INR"],
@@ -94,7 +94,11 @@ describe("tokens", () => {
     expect(body.salePriceUsd).toBeCloseTo((0.02104 * 420600.25) / (421400.25 + 100), 12);
     expect(body.salePriceUsd).toBeCloseTo(0.0209950748, 9);
     expect(body.otherSideUsd).toBe(420600.25);
-    expect(body.attribution).toBe("Powered by CoinGecko");
+    // Pool and token data come from the onchain endpoints: GeckoTerminal is credited too.
+    expect(body.attribution).toEqual([
+      { text: "Data by CoinGecko API", url: "https://www.coingecko.com/en/api" },
+      { text: "On-chain data provided by GeckoTerminal", url: "https://www.geckoterminal.com" },
+    ]);
   });
 
   it("prices a token on its own side of the pool", () => {
