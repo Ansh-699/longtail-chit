@@ -1,9 +1,11 @@
 /** The web demo's stand-in for @privy-io/expo: nobody signs in on the web. */
-import React from "react";
+import React from 'react'
 
 const refuse = async () => {
-  throw new Error("The web demo has no sign-in.");
-};
-export const PrivyProvider = ({ children }: { children: React.ReactNode; appId?: string; clientId?: string }) => <>{children}</>;
-export const usePrivy = () => ({ logout: async () => {} });
-export const useLoginWithSiws = () => ({ generateMessage: refuse, login: refuse });
+  throw new Error('The web demo has no sign-in.')
+}
+export const PrivyProvider = ({ children }: { children: React.ReactNode; appId?: string; clientId?: string }) => (
+  <>{children}</>
+)
+export const usePrivy = () => ({ logout: async () => {} })
+export const useLoginWithSiws = () => ({ generateMessage: refuse, login: refuse })

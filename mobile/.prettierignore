@@ -1,0 +1,13 @@
+# Add files here to ignore them from prettier formatting
+/.expo
+/android
+/coverage
+/dist
+/ios
+/tmp
+pnpm-lock.yaml
+.agents
+agent
+src/uniwind-types.d.ts
+# Chit: core/ is a package of the repository's own workspace and keeps its style
+/core

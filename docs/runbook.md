@@ -69,7 +69,7 @@ LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base LOCAL_ROLLUP_CRANKER=1 ../rollup-ki
 
 ## A circle from the outside
 
-`pnpm e2e:dry` prints the transactions of a whole circle. The same client calls work from a script against a live circle: `readCircle` in `mobile/src/chain.ts` returns both the rollup's and mainnet's copy, and `ledger` in `programs/chit/src/round.rs` is the identity to check them with.
+`pnpm e2e:dry` prints the transactions of a whole circle. The same client calls work from a script against a live circle: `readCircle` in `mobile/core/chain.ts` returns both the rollup's and mainnet's copy, and `ledger` in `programs/chit/src/round.rs` is the identity to check them with.
 
 ## Checks before a release
 

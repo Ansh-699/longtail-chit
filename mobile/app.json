@@ -1,25 +1,54 @@
 {
   "expo": {
+    "scheme": "chit",
+    "userInterfaceStyle": "automatic",
+    "orientation": "portrait",
+    "web": {
+      "output": "single"
+    },
     "name": "Chit",
     "slug": "chit",
-    "scheme": "chit",
     "version": "0.1.0",
-    "orientation": "portrait",
-    "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
     "android": {
+      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"],
       "package": "in.ansht.chit",
       "googleServicesFile": "./google-services.json",
       "permissions": ["CAMERA", "POST_NOTIFICATIONS"],
-      "intentFilters": [{ "action": "VIEW", "data": [{ "scheme": "chit", "host": "join" }], "category": ["BROWSABLE", "DEFAULT"] }]
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "data": [{ "scheme": "chit", "host": "join" }],
+          "category": ["BROWSABLE", "DEFAULT"]
+        }
+      ]
     },
-    "web": { "bundler": "metro", "output": "single" },
     "plugins": [
+      [
+        "expo-dev-client",
+        {
+          "showMenuAtLaunch": false,
+          "skipOnboarding": true
+        }
+      ],
       "expo-router",
       "expo-secure-store",
+      "expo-web-browser",
       ["expo-camera", { "cameraPermission": "Chit uses the camera to scan a circle's QR code." }],
       "expo-notifications",
-      ["react-native-android-widget", { "widgets": [{ "name": "NextDue", "label": "Chit: next contribution", "minWidth": "180dp", "minHeight": "70dp", "updatePeriodMillis": 1800000 }] }]
+      [
+        "react-native-android-widget",
+        {
+          "widgets": [
+            {
+              "name": "NextDue",
+              "label": "Chit: next contribution",
+              "minWidth": "180dp",
+              "minHeight": "70dp",
+              "updatePeriodMillis": 1800000
+            }
+          ]
+        }
+      ]
     ],
     "extra": {
       "cluster": "solana:devnet",

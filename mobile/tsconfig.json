@@ -1,5 +1,18 @@
 {
   "extends": "expo/tsconfig.base",
-  "compilerOptions": { "strict": true, "allowImportingTsExtensions": true, "noEmit": true },
-  "include": ["app", "lib", "widgets", "src/*.ts", "expo-env.d.ts"]
+  "compilerOptions": {
+    "strict": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    // core/ is also a package of the repository's own workspace, whose install gives it a node_modules
+    // of its own (@solana/kit 5.5.1, for its tests). Here its imports resolve to this app's packages,
+    // as they do in metro.config.js.
+    "paths": {
+      "@solana/kit": ["./node_modules/@solana/kit"],
+      "chit-client": ["./node_modules/chit-client"],
+      "rollup-kit-web": ["./node_modules/rollup-kit-web"]
+    }
+  },
+  "include": ["src", "core/*.ts", "expo-env.d.ts"],
+  "exclude": ["node_modules"]
 }

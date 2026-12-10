@@ -1,7 +1,8 @@
-# The Expo app (mobile/) is not a workspace member: its install is large and
-# it is built by EAS, not here. Its logic (mobile/src) is one, so it is
-# type-checked and tested with everything else.
+# The Expo app (mobile/) is not a workspace member: it is Solana Mobile's
+# expo-kit-pinocchio template, its own pnpm root (mobile/pnpm-workspace.yaml),
+# built by EAS. Its logic (mobile/core) is one, so it is type-checked and
+# tested with everything else.
 packages:
   - clients/chit
   - worker
-  - mobile/src
+  - mobile/core

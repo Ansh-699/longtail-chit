@@ -28,7 +28,7 @@ console.log("2. A member's bid is written through the program.");
 await send(o, tee, "place_bid (plain discount into the sealed book)", [await chit.placeBidPlain(o.program, { actor: { signer: member.address, owner: member.address }, circle, seat: Number(o.seat), discountBps: 700 }, o.validatorAddress ?? member.address)], member);
 
 console.log("3. Nobody can read the book: not an outsider, not the bidder.");
-console.log("   Log in to the private rollup as a fresh key and as the bidder (mobile/src/tee.ts, services/chitd/src/tee.rs) and call getAccountInfo.");
+console.log("   Log in to the private rollup as a fresh key and as the bidder (mobile/core/tee.ts, services/chitd/src/tee.rs) and call getAccountInfo.");
 const outsiderRead = o.send ? await accountBytes(tee, book).catch(() => null) : null;
 check(o, "getAccountInfo(book) through this endpoint returns nothing or is refused", outsiderRead === null);
 

@@ -1,0 +1,72 @@
+# Chit for Android
+
+The Chit app for the Solana Seeker: savings circles whose rounds are sealed-bid auctions. What Chit is, its program and its services are in the [repository's README](../README.md); this file is about the app.
+
+## Started from Solana Mobile's official template
+
+This app was started from Solana Mobile's official **`expo-kit-pinocchio`** template ([solana-mobile/templates](https://github.com/solana-mobile/templates) at commit `44efac78c3391a896c84e4521917995bc7f057cf`, 1 Dec 2026), with the Privy login wiring taken from the **`sample-expo-kit-privy`** template at the same commit. The equivalent command is:
+
+```sh
+npx solana-mobile@latest create chit-mobile --template expo-kit-pinocchio
+```
+
+The files were taken from the templates repository at that commit, which is what the CLI (`solana-mobile` 0.6.0) copies, and the CLI's one edit was applied: its rename rule, the template's name to "Chit" under `src/app`. The history shows each step (hashes as on the branch `mobile-template`):
+
+| Commit                                                                            | What it does                                                                                                          |
+| --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `5420a44` mobile: start from Solana Mobile's official expo-kit-pinocchio template | The template exactly as the CLI writes it; `diff -r` against the template shows the renamed identity and nothing else |
+| `1e7ac0e` mobile: remove the template's hello_world program                       | The example program removed (below)                                                                                   |
+| `f2eb708` mobile: port Chit onto the template                                     | Chit's screens and logic on the template; the commits after it install, type-check, lint, format and bundle it        |
+
+**Removed, and why.** The template ships a Pinocchio example program, `hello_world` (`program/`: the program, its Codama IDL and generated client), with the `codama` and `@codama/renderers-js` devDependencies, the `codama:js` and `program:*` scripts, a counter screen that calls it and `@solana/transaction-confirmation`, which only that screen used. Chit's program is [`programs/chit`](../programs/chit) at the repository root, built and tested there, and the app reaches it through [`clients/chit`](../clients/chit), so all of that went. So did the template's example home screen, account hooks, address link, network switcher, utilities and `og-image.png`, which Chit does not use: Chit runs on the one cluster its build names.
+
+**Kept from the template:** `index.js`, the Uniwind setup and per-project Metro cache in `metro.config.js`, `eslint.config.js`, `.prettierrc`, `.prettierignore`, `.gitignore`, `LICENSE` (Apache-2.0, the same licence as Chit), the providers in `src/app/_layout.tsx` (react-query, the network provider in `src/features/network`, `MobileWalletProvider` from `@wallet-ui/react-native-kit`), `src/global.css`, the scripts (`android`, `android:build`, `build`, `ci`, `dev`, `doctor`, `format`, `lint` and the rest) and every dependency at the template's version.
+
+**From `sample-expo-kit-privy`:** `polyfill.js` (`fast-text-encoding`, then `react-native-quick-crypto`), the `jose` fix in `metro.config.js`, the Privy packages and their peers at the sample's versions, and the sign-in: Privy writes a Sign-In-With-Solana message naming the app's scheme, the wallet signs it through Mobile Wallet Adapter, Privy issues the session.
+
+**Added for Chit:** the screens in `src/app` (three tabs, a circle, create, join, practice), `src/lib` (app state, platform modules, shared parts, theme), the home screen widget `src/widgets/NextDue.tsx`, the web demo in `demo/`, `eas.json`, and `core/`, the app's tested logic.
+
+## How it signs
+
+- **The phone wallet** signs mainnet transactions only (creating and joining a circle, deposits, opening a session), through Mobile Wallet Adapter with `useMobileWallet()`. Its `signTransactions` signs; [rollup-kit](../../rollup-kit)'s `execute` sends, sends again while the transaction is unconfirmed, and explains a failure in the program's words. Nothing is sent until the app is back in front.
+- **The session key** lives in `expo-secure-store`, is authorised once on mainnet in the same transaction as joining, and then signs every rollup transaction (paying, bidding, asking for a withdrawal) and the private rollup's login, with no wallet prompt. A withdrawal only ever pays the owner's own token account.
+- **Privy** is login only.
+
+## Layout
+
+```
+src/app/            routes: (tabs)/{index,record,settings}, circle/[id], create, join, practice, _layout
+src/features/       network/ (the template's network provider)
+src/lib/            app.tsx (state, the wallet, react-query reads), platform.ts, parts.tsx, theme.ts
+src/widgets/        NextDue.tsx
+core/               the logic: chain, model, session, tee, push, wallet, worker; test/
+demo/               the web demo's stand-ins (CHIT_DEMO=1)
+```
+
+`core/` is also a package of the repository's own pnpm workspace (`chit-mobile-core`), so its tests run without Expo. That install gives it a `node_modules` with `@solana/kit` 5.5.1; the app's `tsconfig.json` maps the kit and the two clients to this app's packages, and Metro, which watches only this folder, resolves them here anyway, so the app has one kit.
+
+## Versions
+
+Every dependency of the template is at the template's version: `expo` ~58.0.20 (58.0.26 installed), `react-native` 0.88.0, `react` 19.3.0, `@solana/kit` ^8.4.0 (8.6.0), `@wallet-ui/react-native-kit` ^4.4.1 (4.4.2), `typescript` ~6.0.3. None is bumped. The Privy set is the sample's (`@privy-io/expo` ^0.65.5). Chit's own packages are at the versions Expo SDK 58.0 bundles where it lists them, and otherwise at the versions Chit used before.
+
+`chit-client` and `rollup-kit-web` are written against `@solana/kit` 5.5.1. Here an override (`pnpm-workspace.yaml`, and `overrides` and `resolutions` in `package.json`, kept in step as the template asks) resolves them against the template's kit 8. The APIs kit 8 removed are not used by either, the app type-checks with no change to them, and `pnpm test:mobile:app` at the repository root runs `core/`'s tests on this install's kit 8.
+
+## Commands
+
+```sh
+pnpm install            # this folder is its own pnpm root (pnpm-workspace.yaml)
+pnpm typecheck
+pnpm lint:check && pnpm format:check
+pnpm export:android     # the Android JavaScript bundle, in dist/android
+pnpm demo:web           # the screens on fixture accounts, http://127.0.0.1:8799
+pnpm android            # a development build on a device (needs the Android SDK)
+pnpm build:preview      # an APK through EAS (needs an Expo account)
+```
+
+From the repository root: `pnpm test:mobile` (the logic, on the workspace's kit 5.5.1), `pnpm test:mobile:app` (the same tests on this install's kit 8) and `bash scripts/bundle-scan.sh mobile/dist/android`.
+
+A build reads its cluster, program, validator, endpoints, mints and Privy ids from `extra` in `app.json`, set per EAS profile; `google-services.json` comes from an EAS file secret.
+
+## Not verified
+
+No APK has been built (no Android SDK here; EAS needs the owner's Expo account), so nothing has run on a device: Mobile Wallet Adapter, Privy's sign-in, the session key on Hermes, the camera, notifications and the widget. The widget is not registered with a task handler. In Privy's dashboard, Solana wallet login and Solana embedded wallets are still off, and `in.ansht.chit` must be added as an allowed native app id.

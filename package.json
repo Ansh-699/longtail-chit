@@ -20,6 +20,7 @@
     "check:secrets": "bash scripts/secret-scan.sh",
     "check:bundle": "bash scripts/bundle-scan.sh mobile/dist/android",
     "test:mobile": "pnpm --filter chit-mobile-core test",
+    "test:mobile:app": "pnpm --filter chit-mobile-core test:app",
     "test": "pnpm run test:program && cargo test -p chitd && pnpm -r test",
     "deploy:dry": "node scripts/deploy.mjs",
     "e2e:dry": "node scripts/devnet-e2e.mjs",
