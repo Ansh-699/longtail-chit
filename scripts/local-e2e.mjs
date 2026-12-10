@@ -47,9 +47,9 @@
 // rollup keeps inside its TEE: this run cannot show that the operator is
 // unable to read the book.
 import { writeFileSync } from "node:fs";
-import { address, generateKeyPairSigner, getBase58Decoder, getUtf8Encoder, lamports, signBytes } from "@solana/kit";
+import { address, generateKeyPairSigner, getBase58Decoder, lamports } from "@solana/kit";
 import { computeUnitLimit, createSession, Data, DELEGATION_PROGRAM_ID, topUp, topUpRentPoolPda, transferInstruction, ZERO_ADDRESS } from "rollup-kit-web";
-import { CLUSTERS, createMint, mintTo } from "rollup-kit-web/scripts";
+import { CLUSTERS, createMint, login as doorLogin, mintTo } from "rollup-kit-web/scripts";
 
 import { accountBytes, banner, chit, chitOptions, isLocal, rpcFor, send } from "./lib.mjs";
 
@@ -125,25 +125,14 @@ async function clock(rpc) {
   const account = o.send ? await accountBytes(rpc, CLOCK).catch(() => null) : null;
   return account ? Number(new DataView(account.data.buffer, account.data.byteOffset).getBigInt64(32, true)) : Math.floor(Date.now() / 1000);
 }
-/**
- * A failed send's program error code, or null when it went through. The
- * code arrives quoted ("Custom":"28685"): @solana/kit reads it as a bigint
- * and the kit's `send` prints bigints as strings.
- */
-const refusal = (promise) => promise.then(() => null, (error) => String(error.message).match(/"Custom":"?(\d+)/)?.[1] ?? String(error.message).split("\n")[0]);
+/** A failed send's program error code (a number), or null when it went through. */
+const refusal = (promise) => promise.then(() => null, (error) => error.code ?? String(error.message).split("\n")[0]);
 
 // ---- the private rollup's front door ----------------------------------
 const doorTokens = new Map();
-/** Challenge, sign, log in: the token a wallet uses the private rollup with. */
+/** The token a wallet uses the private rollup with, one login each. */
 async function login(signer) {
-  if (!doorTokens.has(signer.address)) {
-    const challenge = await (await fetch(`${o.door}/auth/challenge?pubkey=${signer.address}`)).json();
-    const signature = getBase58Decoder().decode(await signBytes(signer.keyPair.privateKey, getUtf8Encoder().encode(challenge.challenge)));
-    const response = await fetch(`${o.door}/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pubkey: signer.address, challenge: challenge.challenge, signature }) });
-    const body = await response.json().catch(() => ({}));
-    if (!body.token) throw new Error(`login refused for ${signer.address}: ${response.status}`);
-    doorTokens.set(signer.address, body.token);
-  }
+  if (!doorTokens.has(signer.address)) doorTokens.set(signer.address, await doorLogin(o.door, signer));
   return doorTokens.get(signer.address);
 }
 /** Where `signer` sends rollup transactions: through the door with its own token in a Tee circle. */
@@ -152,7 +141,8 @@ async function doorCall(method, params, token) {
   const response = await fetch(`${o.door}/?token=${token}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
   return response.json().catch(() => ({ error: `${response.status}` }));
 }
-const inRollup = async (label, instructions, signer, extra = []) => send(o, await rollupFor(signer), `ER ${label}`, instructions, signer, extra);
+// The door returns no logs for a failed transaction: they are read on the rollup's own port.
+const inRollup = async (label, instructions, signer, extra = []) => send(o, await rollupFor(signer), `ER ${label}`, instructions, signer, extra, console.log, er);
 const onMainnet = (label, instructions, signer, extra = []) => send(o, l1, `L1 ${label}`, instructions, signer, extra);
 
 // ---- 0. Fresh wallets and a USDC of our own -----------------------------
@@ -234,7 +224,7 @@ note(`the circle holds ${cloned?.lamports} lamports in the rollup after activati
 const againL1 = await refusal(onMainnet("start again on Solana, once delegated", [await startIx(new Uint8Array(32).fill(1))], admin));
 const againEr = await refusal(inRollup("start in the rollup", [await startIx(new Uint8Array(32).fill(2))], admin));
 // Solana: the circle is the delegation program's (InvalidAccount); the rollup: Chit itself refuses an active circle (CircleNotForming).
-check("no randomness can be asked for once the circle is delegated", againL1 === String(0x6b01) && againEr === String(0x7006), `Solana refused with ${againL1}, the rollup with ${againEr}`);
+check("no randomness can be asked for once the circle is delegated", againL1 === 0x6b01 && againEr === 0x7006, `Solana refused with ${againL1}, the rollup with ${againEr}`);
 
 // The circle pays its own commits, Live's rent, the permission and the crank: top it up first (chitd does this every pass).
 const circleBefore = o.send ? await lamportsOn(er, circle) : 0n;
@@ -283,7 +273,7 @@ async function revealAll(state) {
   for (const [seat, { salt, discountBps, as, signer }] of salts) {
     const ix = await chit.revealBid(program, { actor: as, circle, seat, discountBps, salt });
     const refused = await refusal(inRollup(`reveal_bid seat ${seat}`, [ix], signer));
-    if (discountBps > terms.maxDiscountBps) check("a reveal above the maximum discount is refused (BidTooHigh)", refused === String(0x700d), `refused with ${refused}`);
+    if (discountBps > terms.maxDiscountBps) check("a reveal above the maximum discount is refused (BidTooHigh)", refused === 0x700d, `refused with ${refused}`);
     else if (refused) check(`seat ${seat}'s reveal`, false, refused);
   }
   salts.clear();
@@ -328,7 +318,7 @@ const after1 = await round(1, [
   async (s) => {
     if (tee) {
       const refused = await refusal(bid(C, seatOf(s, C), 3_001));
-      check("a bid above the maximum discount is refused (BidTooHigh)", refused === String(0x700d), `refused with ${refused}`);
+      check("a bid above the maximum discount is refused (BidTooHigh)", refused === 0x700d, `refused with ${refused}`);
     } else await bid(C, seatOf(s, C), 3_001); // refused at its reveal
   },
   async () => {

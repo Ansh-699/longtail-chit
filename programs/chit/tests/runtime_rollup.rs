@@ -984,20 +984,24 @@ fn schedule_creates_the_crank_that_ticks() {
         );
     }
 
+    // The rollup slot the crank is made in. Its first run is one interval
+    // later: a start slot of 0 made Hydra run it once a slot to catch up.
+    const SLOT: u64 = 500_000_000;
+    world.env.svm.warp_to_slot(SLOT);
     let meta = world.schedule(&c).expect("schedule");
     let calls = recorded_calls(&meta, &HYDRA);
     assert_eq!(calls.len(), 1);
-    // Hydra `Create`: discriminator, seed, authority (none), start slot,
-    // interval (60 s of 50 ms slots), remaining (one tick a minute for four
-    // rounds of 600 s, and 120 spare), tip, compute limit, then the one
-    // scheduled instruction: account count, data length, program, metas
-    // (flag 2 = writable), data.
+    // Hydra `Create`: discriminator, seed, authority (none), start slot
+    // (one interval from now), interval (60 s of 50 ms slots), remaining
+    // (one tick a minute for four rounds of 600 s, and 120 spare), tip,
+    // compute limit, then the one scheduled instruction: account count,
+    // data length, program, metas (flag 2 = writable), data.
     let tick = world.tick_ix(&c);
     assert_eq!(tick_seconds(400), 60);
     let mut expected = vec![0u8];
     expected.extend_from_slice(&CRANK_SEED);
     expected.extend_from_slice(&[0; 32]);
-    for value in [0u64, 60 * 20, 4 * 600 / 60 + 120, 0] {
+    for value in [SLOT + 60 * 20, 60 * 20, 4 * 600 / 60 + 120, 0] {
         expected.extend_from_slice(&value.to_le_bytes());
     }
     expected.extend_from_slice(&0u32.to_le_bytes());
