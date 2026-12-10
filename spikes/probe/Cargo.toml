@@ -1,0 +1,23 @@
+[package]
+name = "probe"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "Not part of Chit: a probe of what MagicBlock's rollup does with an account on its own (scripts/spike-autocommit.mjs)"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[features]
+default = []
+bpf-entrypoint = []
+
+# Chit's own versions and features, so the shared target directory is reused.
+[dependencies]
+rollup-kit = { path = "../../../rollup-kit/crates/rollup-kit", features = ["per"] }
+pinocchio = { version = "=0.11.2", default-features = false, features = ["cpi", "account-resize"] }
+pinocchio-system = { version = "=0.6.1", default-features = false }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))', 'cfg(target_feature, values("static-syscalls"))'] }

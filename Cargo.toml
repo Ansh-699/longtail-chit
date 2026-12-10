@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["programs/chit", "services/chitd"]
+members = ["programs/chit", "services/chitd", "spikes/probe"]
 
 # Same release profile as rollup-kit and Equinox, so SBF artifacts of shared
 # dependencies are reused from a shared target directory.
