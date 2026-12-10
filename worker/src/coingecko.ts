@@ -72,22 +72,36 @@ export interface TokenBody {
   /** Dollars per token at the pool's price, and what a 100 dollar sale gets. */
   priceUsd: number | null;
   salePriceUsd: number | null;
-  quoteLiquidityUsd: number | null;
+  /** Dollars on the pool's other side: what a sale of the token is paid from. */
+  otherSideUsd: number | null;
   /** False when the program's reporter would refuse the token. */
   sellable: boolean;
   reasons: string[];
   attribution: string;
 }
 
-/** Whether a token can be accepted, from its pool (with composition) and its token info. */
-export function tokenFrom(mint: string, pool: Record<string, unknown> | undefined, info: Record<string, unknown> | undefined): TokenBody {
-  const [price, base, quote] = [num(pool?.base_token_price_usd), num(pool?.base_token_liquidity_usd), num(pool?.quote_token_liquidity_usd)];
-  const salePriceUsd = price && base && quote && price > 0 && base > 0 && quote > 0 ? (price * quote) / (base + SALE_USD) : null;
+/** A pool as `pools/multi` returns it: attributes, and relationships naming its two tokens. */
+export interface PoolResource {
+  attributes?: Record<string, unknown>;
+  relationships?: Record<string, { data?: { id?: string } }>;
+}
+
+/**
+ * Whether a token can be accepted, from its pool (with composition) and its
+ * token info. The token is priced on its own side of the pool, base or
+ * quote, as the Rust reporter does.
+ */
+export function tokenFrom(mint: string, pool: PoolResource | undefined, info: Record<string, unknown> | undefined): TokenBody {
+  const a = pool?.attributes;
+  const side = (name: string) => pool?.relationships?.[name]?.data?.id === `solana_${mint}`;
+  const [own, other] = side("base_token") ? ["base", "quote"] : side("quote_token") ? ["quote", "base"] : [null, null];
+  const [price, mine, theirs] = own ? [num(a?.[`${own}_token_price_usd`]), num(a?.[`${own}_token_liquidity_usd`]), num(a?.[`${other}_token_liquidity_usd`])] : [null, null, null];
+  const salePriceUsd = price && mine && theirs && price > 0 && mine > 0 && theirs > 0 ? (price * theirs) / (mine + SALE_USD) : null;
   const reasons: string[] = [];
   if (salePriceUsd === null) reasons.push("no pool data");
-  else if ((quote ?? 0) < MIN_QUOTE_LIQUIDITY_USD) reasons.push("the pool is too thin");
+  else if ((theirs ?? 0) < MIN_QUOTE_LIQUIDITY_USD) reasons.push("the pool is too thin");
   if (info?.freeze_authority !== "no") reasons.push("the mint can freeze accounts, or that is unknown");
-  return { mint, priceUsd: price, salePriceUsd, quoteLiquidityUsd: quote, sellable: reasons.length === 0, reasons, attribution: ATTRIBUTION };
+  return { mint, priceUsd: price, salePriceUsd, otherSideUsd: theirs, sellable: reasons.length === 0, reasons, attribution: ATTRIBUTION };
 }
 
 /** `"mint:pool,mint:pool"` from the Worker's variables. */
@@ -139,10 +153,10 @@ export function token(env: CgEnv & { TOKEN_POOLS?: string }, fetcher: Fetch, now
   return cached(`token:${mint}`, TOKEN_TTL_S, now, async () => {
     const pool = poolsFrom(env.TOKEN_POOLS).get(mint);
     if (!pool) return tokenFrom(mint, undefined, undefined);
-    type Doc = { data?: { attributes?: Record<string, unknown> }[] | { attributes?: Record<string, unknown> } };
+    type Doc = { data?: PoolResource[] | PoolResource };
     const pools = (await get(env, fetcher, `onchain/networks/solana/pools/multi/${pool}`, "include_composition=true")) as Doc;
     const info = (await get(env, fetcher, `onchain/networks/solana/tokens/${mint}/info`, "")) as Doc;
-    const first = Array.isArray(pools.data) ? pools.data[0]?.attributes : undefined;
+    const first = Array.isArray(pools.data) ? pools.data[0] : undefined;
     return tokenFrom(mint, first, Array.isArray(info.data) ? undefined : info.data?.attributes);
   });
 }

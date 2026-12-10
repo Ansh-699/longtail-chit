@@ -78,10 +78,12 @@ describe("the plan", () => {
 });
 
 describe("tokens", () => {
-  // Hand-written samples of the documented shapes: the keyless API refuses onchain endpoints.
-  const pool = fixture("onchain_pool.sample.json").data[0].attributes;
+  // Invented values in the shapes the onchain endpoints return (checked live by test/live.test.ts).
+  const pool = fixture("onchain_pool.sample.json").data[0];
   const info = fixture("onchain_token_info.sample.json").data.attributes;
   const MINT = info.address;
+  const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  const withAttributes = (extra: Record<string, unknown>) => ({ ...pool, attributes: { ...pool.attributes, ...extra } });
 
   it("prices a token for a 100 dollar sale and says whether it can be accepted", () => {
     const body = cg.tokenFrom(MINT, pool, info);
@@ -91,22 +93,32 @@ describe("tokens", () => {
     // 0.02104 * 420600.25 / (421400.25 + 100), as the Rust reporter computes it.
     expect(body.salePriceUsd).toBeCloseTo((0.02104 * 420600.25) / (421400.25 + 100), 12);
     expect(body.salePriceUsd).toBeCloseTo(0.0209950748, 9);
-    expect(body.quoteLiquidityUsd).toBe(420600.25);
+    expect(body.otherSideUsd).toBe(420600.25);
     expect(body.attribution).toBe("Powered by CoinGecko");
   });
 
+  it("prices a token on its own side of the pool", () => {
+    // USDC is this pool's quote token: 0.9999 * 421400.25 / (420600.25 + 100), as in Rust.
+    const quote = cg.tokenFrom(USDC, pool, info);
+    expect(quote.priceUsd).toBe(0.9999);
+    expect(quote.salePriceUsd).toBeCloseTo(1.001563726, 8);
+    expect(quote.otherSideUsd).toBe(421400.25);
+    // A pool that does not hold the token prices nothing.
+    expect(cg.tokenFrom("Unrelated1111", pool, info)).toMatchObject({ priceUsd: null, salePriceUsd: null, sellable: false, reasons: ["no pool data"] });
+  });
+
   it("refuses a thin pool, a freezable mint, an unknown one and a token with no pool", () => {
-    expect(cg.tokenFrom(MINT, { ...pool, quote_token_liquidity_usd: "9999" }, info).reasons).toEqual(["the pool is too thin"]);
+    expect(cg.tokenFrom(MINT, withAttributes({ quote_token_liquidity_usd: "9999" }), info).reasons).toEqual(["the pool is too thin"]);
     expect(cg.tokenFrom(MINT, pool, { ...info, freeze_authority: "yes" }).sellable).toBe(false);
     expect(cg.tokenFrom(MINT, pool, undefined).sellable).toBe(false);
     const none = cg.tokenFrom(MINT, undefined, undefined);
     expect([none.sellable, none.salePriceUsd, none.reasons.length]).toEqual([false, null, 2]);
     // Without the composition there is no sale price.
-    expect(cg.tokenFrom(MINT, { base_token_price_usd: "0.02" }, info).salePriceUsd).toBeNull();
+    expect(cg.tokenFrom(MINT, { ...pool, attributes: { base_token_price_usd: "0.02" } }, info).salePriceUsd).toBeNull();
   });
 
   it("looks up the pool configured for the mint and caches the answer", async () => {
-    const fetcher = fakeFetch((url) => (url.includes("/pools/multi/") ? { data: [{ attributes: pool }] } : { data: { attributes: info } }));
+    const fetcher = fakeFetch((url) => (url.includes("/pools/multi/") ? { data: [pool] } : { data: { attributes: info } }));
     const env = { TOKEN_POOLS: `${MINT}:PooL111111111111111111111111111111111111111, other:pool2` };
     const body = await cg.token(env, fetcher, NOW, MINT);
     expect(body.sellable).toBe(true);

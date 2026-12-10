@@ -23,7 +23,8 @@ export interface TokenCheck {
   mint: string;
   priceUsd: number | null;
   salePriceUsd: number | null;
-  quoteLiquidityUsd: number | null;
+  /** Dollars on the pool's other side: what a sale of the token is paid from. */
+  otherSideUsd: number | null;
   sellable: boolean;
   reasons: string[];
   attribution: string;
