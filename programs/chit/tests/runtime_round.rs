@@ -1001,3 +1001,43 @@ fn the_other_token_is_refused_when_flagged_or_stale() {
     assert_err(world.pay_due(&members[3], &c, 1), Error::AltRefused);
     world.assert_solvent(&c, &m);
 }
+
+/// What the settlement takes from a seat that did not pay is valued then,
+/// not at the opening: the other token fell 10% during the window, and a
+/// member who deposits what the opening price asks, then leaves it to the
+/// settlement, must not pay with tokens worth 10% less than the
+/// contribution and its late fee (by hand it costs more at the price of
+/// the moment). The rest comes from its stake.
+#[test]
+fn a_late_payment_in_the_other_token_is_valued_at_its_price_then() {
+    let mut world = World::local();
+    let (c, members) = with_alt(&mut world);
+    let m = keys(&members);
+    world.fund(&c, &members[..3], 300 * ONE);
+    world.open(&c);
+    let circle = world.circle(&c);
+    let need = DUE + late_fee(DUE, circle.late_bps);
+    let at_open = alt_amount(need, ALT_PX as u64).unwrap();
+    let fallen = ALT_PX * 9 / 10;
+    world.env.set_time(circle.round_open_at + 100);
+    world.post(UNIT_SLOTS as u8, fallen, 0).unwrap();
+    deposit_alt(&mut world, &c, &members[3], at_open);
+    assert_err(
+        world.pay_due_as(&members[3], &m[3], &c, 1, at_open, None),
+        Error::InvalidAmount,
+    );
+    // The price is posted again before the window ends, still fallen.
+    world.env.set_time(closes_at(&circle) - 10);
+    world.post(UNIT_SLOTS as u8, fallen, 0).unwrap();
+    world.settle(&c);
+    let seat = world.seat(&c, &m[3]);
+    let worth = (u128::from(at_open) * fallen as u128 / PRICE_SCALE) as u64;
+    assert_eq!(seat.bal[1], 0);
+    assert_eq!(
+        STAKE - seat.stake,
+        need - worth,
+        "the tokens were valued above their price at the settlement"
+    );
+    assert_eq!((seat.paid_round, seat.covered), (1, 1));
+    world.assert_solvent(&c, &m);
+}

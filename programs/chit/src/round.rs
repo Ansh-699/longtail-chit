@@ -525,6 +525,15 @@ pub fn tick(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
     if now < closes_at(circle) {
         return Ok(());
     }
+    // What the settlement takes in the other token is worth no more than
+    // its price now: one deposited after a fall in the window must not pay
+    // at the opening price. Without a fresh price the opening one stands.
+    if let Some(now_px) = load_ref(reference, program_id)
+        .ok()
+        .and_then(|reference| reference::alt_value(reference, circle.alt_index, now).ok())
+    {
+        live.alt_px = live.alt_px.min(now_px);
+    }
     settle_round(circle, book, live)?;
     if config.rollup() {
         let commit = Commit::parse(rest, circle_view, &config.validator)?;

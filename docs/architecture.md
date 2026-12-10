@@ -74,6 +74,7 @@ open   (tick, now >= start_at + (round-1) * period, Ref no older than 300 s)
 settle (tick, now >= round_open_at + window)
   each seat still unpaid, in drawn order, pays due + late fee from:
       free balance -> stake -> held payout -> guarantee
+      (the other token at the lower of its price at the opening and now)
     paid in full, from the balance      -> counted late
     paid in full, from anything behind  -> counted covered
     short, not yet won                  -> forced to win this round (first such seat only)
@@ -165,7 +166,7 @@ That first pass also showed a trap worth knowing: with one shared cargo target d
 * **`Sponsor` account.** `Ref` belongs to no circle, so something else must pay its ephemeral rent: a small delegated PDA funded at `init_config`.
 * **`schedule` and `close_receipt` instructions** (27, 28). The crank needs an instruction to create it; a receipt's rent needs a way back.
 * **`Circle` is 6,000 bytes**, not about 5,936: the header also holds the vault bumps, `guaranteed`, the discount of each round and the circle's id.
-* **`Live.alt_px`** is the price a round's automatic debit used; `pay_due` in the other token reads the current price from `Ref` instead, with a `max_amount` from the caller.
+* **`Live.alt_px`** is the price a round's automatic debit used; `pay_due` in the other token reads the current price from `Ref` instead, with a `max_amount` from the caller. The settlement takes the lower of the two, so a token that fell during the window is not taken at its opening price.
 * **`finish` releases everything into `withdrawn`** rather than paying: `pay` then pays each receipt from the committed circle, as for any withdrawal. An unused guarantee is paid to the guarantor's receipt the same way.
 * **Push.** `chitd` detects events and the Worker sends them. The Firebase service account lives in the Worker, where WebCrypto signs Google's token request, so the Rust service needs no RSA dependency and device tokens stay where they are registered.
 * **Worker authentication.** Wallets sign a nonce; devices register with a session key signature checked against the chain. The Worker does not verify Privy tokens, so `PRIVY_APP_ID` and `PRIVY_VERIFICATION_KEY` are not among its secrets. One nonce route (`/v1/nonce`, also at `/v1/sgt/nonce`) serves both.
