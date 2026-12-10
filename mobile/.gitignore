@@ -41,9 +41,3 @@ app-example
 # generated native folders
 /ios
 /android
-
-# Program build output (the IDL in target/idl is kept)
-/program/target/*
-!/program/target/idl
-**/*.rs.bk
-test-ledger

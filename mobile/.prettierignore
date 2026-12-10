@@ -5,8 +5,6 @@
 /dist
 /ios
 /tmp
-/program/src/client/js/generated
-/program/target
 pnpm-lock.yaml
 .agents
 agent
