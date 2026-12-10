@@ -127,12 +127,15 @@ A member who wins early and stops paying costs the others what their stake, thei
 
 **chitd** (`services/chitd`). Decisions are pure functions; the loops around them only read and send.
 
-* `reporter.rs`: CoinGecko responses to readings. One feed-kit `Reporter` per slot posts when the value moved 10 bps or is 120 s old, walks a jump in under the cap, and stops when the source is stale.
-* `scheduler.rs`: `decide(view) -> Vec<Action>` from both layers' copies of a circle, its receipts, `Live` and the crank. It uses the program's own `owed`, `ready`, `opens_at` and `closes_at`. Everything it asks for is permissionless and idempotent.
+* `reporter.rs`: CoinGecko responses (through feed-kit's typed `simple_prices`, `onchain_pools_multi` and `onchain_token_info`) to readings. One feed-kit `Reporters` loop posts every slot when its value moved 10 bps or is 120 s old, walks a jump in under the cap, and stops a slot whose source is stale. The other token is priced on its own side of its pool, base or quote.
+* `scheduler.rs`: `decide(view) -> Vec<Action>` from both layers' copies of a circle, its receipts, `Live` and the crank. It uses the program's own `owed`, `ready`, `opens_at` and `closes_at`. Everything it asks for is permissionless and idempotent. `fee_payer(view, lamports, policy)` goes first: a circle running in the rollup with less than `TOPUP_BELOW_SOL` above its rent-exempt minimum there gets `TOPUP_SOL` from the reporter key (MagicBlock's delegated lamports transfer, sent on mainnet), not more than once in 120 s and never below the key's 0.1 SOL reserve. The sponsor is checked the same way each pass. Balances and top-ups are on `/status` (`scheduler.feePayers`).
+* `live.rs` (tests only, ignored by default): every CoinGecko call chitd makes, against the real API.
 * `bots.rs`: `bot_move` for practice circles only.
 * `push.rs`: `events(before, after)`: round opened, balance short, won, dividend, defaulted. Posted to the Worker.
 * `tee.rs`: the private rollup's challenge and login.
 * `ix.rs`: instruction builders, compared with the same fixture as the TypeScript client.
+
+**Attribution.** Wherever CoinGecko data is shown: "Data by CoinGecko API" linked to https://www.coingecko.com/en/api, and "On-chain data provided by GeckoTerminal" linked to https://www.geckoterminal.com where it comes from the `/onchain` endpoints. In the app it is `<Attribution />` (and the widget's line), in the Worker's responses an `attribution` list of `{ text, url }`, in chitd's `/status` the same list. `mobile/src/test/attribution.test.ts` reads the app's screens and fails when one shows a price without it.
 
 **Worker** (`worker`). Holds the CoinGecko key, the attester key and the Firebase service account. A wallet proves itself by signing a stateless HMAC nonce. A device registers for push by a signature of a session key that is live on chain for the wallet, so nobody can point another wallet's messages at their own phone.
 
@@ -170,3 +173,6 @@ That first pass also showed a trap worth knowing: with one shared cargo target d
 * **Private rollup token.** `chitd` exits before its token ends and systemd restarts it, instead of refreshing on a 401: feed-kit's clients take their URL at construction.
 * **`mobile/src` is a workspace package** of its own (`chit-mobile-core`) with platform modules injected, so the app's logic is type-checked and tested without installing Expo. `mobile/lib/platform.ts` is the one file that imports the Expo modules.
 * **`chitd` has three more files** than listed: `ix.rs` (instruction builders), `config.rs` (environment) and `runner.rs` (the RPC loops).
+* **Fee payer top-ups** (round 2). The design prefunds a circle with 0.03 SOL; a local rollup showed that a delegated payer holding only its rent cannot commit, so `chitd` also keeps every running circle and the sponsor topped up in the rollup, and `deploy.mjs` gives the sponsor its first top-up.
+* **Who bid is not hidden** (round 2). The design's "bid in secret" holds for the amount only; see "Sealed bids". The app keeps a copy of every bid, sealed ones included.
+* **The other token's pool side** (round 2). The design priced it as the pool's base token; it is now priced from whichever side holds it, and refused when the pool does not hold it.

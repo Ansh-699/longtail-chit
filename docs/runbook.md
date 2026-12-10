@@ -1,13 +1,28 @@
 # Runbook
 
-Nothing here has been done yet: there is no deployment. These are the steps the code is written for, in the order they would be taken, and what to look at when something stops.
+Nothing here has been done on devnet yet: there is no deployment. These are the steps the code is written for, in the order they would be taken, and what to look at when something stops. The section "Before devnet: a local rollup" is the rehearsal that can be run on one machine.
+
+## Before devnet: a local rollup
+
+`scripts/local-e2e.mjs` runs a whole circle against MagicBlock's own validators on this machine: fresh wallets, the VRF draw, delegation, a sealed book read through the query filtering service, three rounds, a withdrawal and its post-commit action, the finish, payouts, records and close. It has been written and dry-run, not run. Its header gives the exact command; in short:
+
+```sh
+ID=<any address>
+CHIT_PROGRAM_ID=$ID cargo build-sbf --manifest-path programs/chit/Cargo.toml --features bpf-entrypoint --sbf-out-dir target/e2e
+LOCAL_ROLLUP_PRIVATE=1 ../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so" -- bash -c '
+  vrf-oracle --rpc-url http://127.0.0.1:8899 --websocket-url ws://127.0.0.1:8900 & oracle=$!
+  node scripts/local-e2e.mjs --program "$0" --send; status=$?
+  kill $oracle; exit $status' "$ID"
+```
+
+It needs about 10 GB free for the rollup's ledger, the VRF oracle (no manual path: only the VRF program signs the draw), and for `--sealing tee` the query filtering service on 6699 (`LOCAL_ROLLUP_PRIVATE=1`). `--crank hydra` also needs a Hydra cranker; the default sends `tick` by hand. Exit code 1 means a check failed; each prints PASS or FAIL with what it saw.
 
 ## First deployment (devnet)
 
 1. **Keys.** Generate a program keypair, a reporter keypair (it also pays for the scheduler's transactions) and an attester keypair. Fund the reporter and the attester. Back them up; none goes in a repository.
 2. **Mints.** Devnet USDC, and a practice mint you create (6 decimals). Bots and testers hold the practice mint.
 3. **Build and deploy.** `node scripts/deploy.mjs` prints the commands. Build the program, `chitd` and the app with the same `CHIT_PROGRAM_ID`.
-4. **Initialise.** `node scripts/deploy.mjs --send ...` sends `init_config` (first come, first served: do it in the same sitting as the deploy) and `init_ref`. `--validator` picks rollup mode; without it the program is in local mode for good, since the validator cannot be changed afterwards.
+4. **Initialise.** `node scripts/deploy.mjs --send ...` sends `init_config` (first come, first served: do it in the same sitting as the deploy), the sponsor's first top-up in the rollup (`--sponsor-topup`, 0.01 SOL by default) and `init_ref`. `--validator` picks rollup mode; without it the program is in local mode for good, since the validator cannot be changed afterwards. A delegated account holding only its rent cannot pay for anything in the rollup (seen on a local rollup), so every delegated payer gets lamports there before it is used: the sponsor here, each circle from `chitd` once it is active.
 5. **Spike.** Run `scripts/devnet-e2e.mjs --send` in commit and reveal mode against `devnet-as.magicblock.app` first. Then deploy a second copy against the private rollup and run `scripts/spike-sealed.mjs`. Only if its checks pass are `Tee` circles offered.
 6. **chitd.** Install `services/chitd/deploy/chitd.service`, write `/etc/chit/chitd.env` with the names in `.env.example`, start it, and watch `GET /status`: each slot's `lastLandedAt` should move within `POST_WHEN_AGE_S`.
 7. **Worker.** Create the KV namespace, put its id and the program id in `worker/wrangler.jsonc`, set the secrets with `wrangler secret put`, deploy. Check `GET /v1/units`.
@@ -23,13 +38,15 @@ Nothing here has been done yet: there is no deployment. These are the steps the 
 | `scheduler.sent.tick` rises | chitd `/status` | the crank is late and the service is ticking for it |
 | `scheduler.sent.pay` rises | chitd `/status` | post-commit actions are being dropped |
 | `scheduler.lastError` | chitd `/status` | the last failed pass, without secrets |
-| a circle's lamports in the rollup | RPC | under about 0.005 SOL it will soon be unable to commit |
+| `scheduler.feePayers.<address>` | chitd `/status` | each delegated fee payer's rollup balance, what it can spend above its rent, its top-ups and the last one's time |
+| `scheduler.sent.topUp` rises | chitd `/status` | circles or the sponsor ran under `TOPUP_BELOW_SOL` and were topped up from the reporter key |
+| `lastError` says "fund it" | chitd `/status` | a payer needs a top-up and the reporter key would fall under its 0.1 SOL reserve: send SOL to the reporter |
 
 ## When something stops
 
 **Rounds do not open.** `tick` refuses with `StaleRef` when the unit's value is older than 300 s. Look at the slot in `/status`. If CoinGecko is down, nothing is lost: circles wait, and the round opens with the next fresh value.
 
-**A round does not settle.** `tick` is permissionless: send it yourself (`chit.tick` in the client). If it fails with a commit error, the circle is out of lamports in the rollup: top it up.
+**A round does not settle.** `tick` is permissionless: send it yourself (`chit.tick` in the client). If it fails with a commit error (`InsufficientFundsForRent`), the circle is out of lamports in the rollup: chitd tops it up on its next pass when the reporter key has SOL; by hand, send `topUp(payer, circle, lamports)` from rollup-kit-web on mainnet.
 
 **A withdrawal was requested and nothing arrived.** The commit landed and its action did not run. `pay` is idempotent and anyone can send it; chitd does within 30 s. If the commit itself has not landed, mainnet does not know the withdrawal yet and `pay` sends nothing: wait for the commit.
 
@@ -46,3 +63,12 @@ Nothing here has been done yet: there is no deployment. These are the steps the 
 ## A circle from the outside
 
 `pnpm e2e:dry` prints the transactions of a whole circle. The same client calls work from a script against a live circle: `readCircle` in `mobile/src/chain.ts` returns both the rollup's and mainnet's copy, and `ledger` in `programs/chit/src/round.rs` is the identity to check them with.
+
+## Checks before a release
+
+| What | Command |
+| --- | --- |
+| No private material in the tree | `bash scripts/secret-scan.sh` |
+| No key in the app's bundles | `(cd mobile && pnpm export:android)` then `bash scripts/bundle-scan.sh mobile/dist/android` |
+| CoinGecko still answers in the shapes the code reads | `set -a; . <env file with the key>; set +a; cargo test -p chitd live -- --ignored` and `CG_LIVE=1 pnpm --filter chit-worker test live` |
+| The real delegation program is exercised | `REQUIRE_REAL_DLP=1 cargo test -p chit --features runtime-tests` |
