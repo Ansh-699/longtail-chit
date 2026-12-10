@@ -14,7 +14,7 @@ Nothing here has touched devnet or mainnet. What is proven is proven on this mac
 | --- | --- | --- |
 | ![The Circles tab: a 100 USD circle in round 2 of 3, its next contribution in USDC, a countdown and the member's balance](docs/screenshots/circles.png) | ![A circle with round 2 open: seats, balance, the bid slider with what the bidder would receive, and what the bid keeps private](docs/screenshots/circle-bidding.png) | ![The Record tab: one circle finished, three rounds paid on time, no defaults](docs/screenshots/record.png) |
 
-Fixture data, not a cluster: these are the app's real screens (`mobile/app`), built for the web with `pnpm demo:web` in `mobile/` and photographed with headless Chrome. They render accounts the Chit program wrote in its LiteSVM tests (`clients/chit/fixtures/chit.json`) with their times moved to the present; the middle one also opens round 2 for the fixture's second member, as `tick` would. The prices are the fixture's (1 USDC a dollar). The Android app itself has not been built into an APK or run on a device.
+Fixture data, not a cluster: these are the app's real screens (`mobile/src/app`), built for the web with `pnpm demo:web` in `mobile/` and photographed with headless Chrome. They render accounts the Chit program wrote in its LiteSVM tests (`clients/chit/fixtures/chit.json`) with their times moved to the present; the middle one also opens round 2 for the fixture's second member, as `tick` would. The prices are the fixture's (1 USDC a dollar). The Android app itself has not been built into an APK or run on a device.
 
 ## The parts
 
@@ -24,9 +24,19 @@ Fixture data, not a cluster: these are the app's real screens (`mobile/app`), bu
 | TypeScript client | `clients/chit` | Reproduces the program's fixtures byte for byte |
 | Service `chitd` (Rust, on feed-kit) | `services/chitd` | Decisions unit-tested; its CoinGecko calls checked live; the RPC loops compiled only |
 | Worker (Cloudflare) | `worker` | Handlers tested; every route answered on a local workerd; never deployed |
-| App logic | `mobile/core` | Type-checked and tested without Expo |
-| App (Expo Router, Android) | `mobile/` | Installed, type-checked, its Android JavaScript bundle built and scanned for keys; screens rendered on the web for the screenshots; no APK, never on a device |
+| App logic | `mobile/core` | Type-checked and tested without Expo, on the workspace's `@solana/kit` 5.5.1 and on the app's 8.6.0 |
+| App (Expo Router, Android) | `mobile/` | Started from Solana Mobile's official `expo-kit-pinocchio` template; installed, type-checked, linted, its Android JavaScript bundle built and scanned for keys; screens rendered on the web for the screenshots; no APK, never on a device |
 | End-to-end script | `scripts/local-e2e.mjs` | Written and dry-run against a local MagicBlock rollup; not run |
+
+## The Android app and its template
+
+The app in `mobile/` was started from Solana Mobile's official **`expo-kit-pinocchio`** template ([solana-mobile/templates](https://github.com/solana-mobile/templates) at commit `44efac7`, 1 Dec 2026: Expo, Solana Kit, Mobile Wallet Adapter through `@wallet-ui/react-native-kit`), with the Privy login wiring from the **`sample-expo-kit-privy`** template at the same commit. The equivalent command:
+
+```sh
+npx solana-mobile@latest create chit-mobile --template expo-kit-pinocchio
+```
+
+The template's files were taken from that commit unchanged except for the CLI's own rename ("Chit" for the template's name), and committed on their own before anything else. Then the template's example Pinocchio program, `hello_world` (`mobile/program`, with its Codama client, its `codama` devDependencies, its `program:*` scripts and the counter screen that called it), was removed: Chit's program is `programs/chit`, built and tested at the repository root, and the app reaches it through `clients/chit`. Chit's screens and logic were then ported onto the template, inside its providers and on its dependency versions. [mobile/README.md](mobile/README.md) lists what came from the template, what from the Privy sample, what was removed and what was added.
 
 ## How it works
 
@@ -75,14 +85,17 @@ cargo test -p chitd                                             # 36, and 2 live
 # 4. TypeScript: the client, the Worker, the app's logic
 pnpm install
 pnpm -r typecheck
-pnpm -r test                                                    # client 55, Worker 44 (+2 live, skipped), app logic 45
+pnpm -r test                                                    # client 55, Worker 44 (+2 live, skipped), app logic 46
 
 # 5. The Worker on a local workerd (no key needed: the keyless API answers /v1/units)
 pnpm --filter chit-worker dev                                   # http://127.0.0.1:8787/v1/units
 
-# 6. The Android app: install, type-check, bundle the JavaScript, check the bundle holds no key
-(cd mobile && pnpm install --ignore-workspace && pnpm typecheck && pnpm export:android)
+# 6. The Android app (its own pnpm root): install, type-check, the template's lint and format
+#    checks, bundle the JavaScript, check the bundle holds no key, and the app's logic on the
+#    app's own @solana/kit 8
+(cd mobile && pnpm install && pnpm typecheck && pnpm lint:check && pnpm format:check && pnpm export:android)
 bash scripts/bundle-scan.sh mobile/dist/android
+pnpm test:mobile:app                                            # 46, on mobile/node_modules
 
 # 7. The web demo the screenshots come from
 (cd mobile && pnpm demo:web)                                    # http://127.0.0.1:8799/ and /circle/<address>?bidding
@@ -146,6 +159,7 @@ All of this repository was written in the hackathon window: the first commit is 
 
 * 9 Dec (round 1): the program and its LiteSVM suites, the property test, the TypeScript client and its fixtures, `chitd`, the Worker, the app's logic and screens, a mutation pass over the program (67 of 67 mutations caught).
 * 10 Dec (round 2): rollup-kit's round-2 additions adopted (typed CoinGecko calls, one reporter loop, message signing, the bounded crank, compute-budget helpers); delegated fee payer top-ups; `scripts/local-e2e.mjs`; live checks of every CoinGecko shape; the other token priced on its own side of its pool; every bid kept on the phone and the privacy wording corrected; the app installed, type-checked and bundled, with the peer packages Privy needs; attribution with a test; the Worker run locally; the screenshots.
+* 10 Dec (round 3): the app moved onto Solana Mobile's official `expo-kit-pinocchio` template (above), with the Privy wiring of `sample-expo-kit-privy`; its dependencies are the template's, `@solana/kit` 8 among them.
 
 It is built on [rollup-kit](../rollup-kit), a sibling repository written in the same window, whose pieces were lifted from Equinox v2, which predates it.
 
@@ -165,8 +179,8 @@ Verified means a command ran here and passed on 10 Dec 2026, unless it says 9 De
 | `chitd`'s decisions, its top-up rule and its status | `cargo test -p chitd`: 36, on invented-value samples in the API's shape and on the program's own account bytes |
 | Every CoinGecko shape `chitd` and the Worker read | the live tests above: 4 of 4 passed with a key |
 | The Worker's handlers | `pnpm --filter chit-worker test`: 44 with a fake fetch, clock, KV and chain; and `pnpm --filter chit-worker dev` (wrangler 4.172.1, local workerd), where `curl` got the expected status from every route |
-| The app's logic, including what a bid keeps private, the phone's copy of every bid, and attribution on every price screen | `pnpm --filter chit-mobile-core test`: 45 |
-| The app compiles and bundles | `pnpm install --ignore-workspace`, `pnpm typecheck` (0 errors) and `pnpm export:android` (3,674 modules, 6.8 MB) in `mobile/` |
+| The app's logic, including what a bid keeps private, the phone's copy of every bid, and attribution on every price screen | `pnpm --filter chit-mobile-core test`: 46 on the workspace's kit 5.5.1; `pnpm test:mobile:app`: the same 46 on the app's install (kit 8.6.0, with `chit-client` and `rollup-kit-web` resolved against it), instructions still byte for byte the program's fixtures |
+| The app compiles and bundles | In `mobile/`: `pnpm install`, `pnpm typecheck` (0 errors), the template's `pnpm lint:check` (0 problems) and `pnpm format:check` (clean), `pnpm export:android` (3,975 modules, 5.7 MB, one `@solana/kit`: 8.6.0) and the web demo's export (1,207 modules) |
 | No key in a client bundle | `bash scripts/bundle-scan.sh mobile/dist/android` (and `mobile/dist/web`): none of the 41 names in `.env.example`, no CoinGecko key, keypair array, base58 secret key, PEM key or service account key. The scan flags planted fakes of each shape |
 | No private material in the tree | `bash scripts/secret-scan.sh` |
 | Lints | `cargo clippy -p chit -p chitd --all-targets --features chit/runtime-tests`: no warnings |
@@ -178,7 +192,7 @@ Not verified, because it needs devnet, a running local rollup, a key or a device
 * The VRF callback as the real program sends it (the test delivers it with signature checks off), the Hydra crank firing, ephemeral accounts across a rollup restart.
 * `chitd`'s loops (`runner.rs`, `main.rs`) against a cluster, its top-ups included; its login against the real private rollup endpoint.
 * The Worker deployed; Firebase; the two addresses that identify a Seeker Genesis Token (`worker/src/sgt.ts`), which are from memory of Solana Mobile's documentation and could not be checked without a cluster.
-* The Android app beyond its JavaScript: no APK, no device. Mobile Wallet Adapter, Privy's sign-in (Solana login and embedded wallets are still switched off in the Privy dashboard), the camera, notifications and the widget have never executed. The widget is not registered with a task handler.
+* The Android app beyond its JavaScript: no APK (no Android SDK here; EAS needs an Expo account), no device. Mobile Wallet Adapter through `@wallet-ui/react-native-kit`, Privy's sign-in (Solana login and embedded wallets are still switched off in the Privy dashboard, and `in.ansht.chit` is not yet an allowed native app id), the session key on Hermes, the camera, notifications and the widget have never executed. The widget is not registered with a task handler.
 * `.github/workflows/ci.yml`: never run (no remote).
 
 Regulation: chit funds are regulated in India (state sanction, caps on the discount). This ships as a tool for private groups; take advice before any launch there.
@@ -192,7 +206,8 @@ programs/chit/     src/{lib,state,error,config,circle,round,custody,sealed,sessi
 clients/chit/      src/{constants,pda,accounts,instructions,errors,math}.ts  test/  fixtures/chit.json
 services/chitd/    src/{main,config,ix,reporter,scheduler,runner,bots,push,tee,status,live}.rs  fixtures/  deploy/
 worker/            src/{index,auth,coingecko,push,sgt}.ts  test/  wrangler.jsonc
-mobile/            app/  lib/  widgets/  src/ (logic and its tests)  demo/ (the web demo)  metro.config.js  app.json
+mobile/            the expo-kit-pinocchio template: src/app/ (routes)  src/lib/  src/widgets/  core/ (logic and its tests)
+                   demo/ (the web demo)  metro.config.js  app.json  eas.json  README.md
 scripts/           {lib,deploy,local-e2e,devnet-e2e,spike-sealed}.mjs  mutate.py  mutate-chitd.py  secret-scan.sh  bundle-scan.sh
 docs/              architecture.md  cost.md  runbook.md  screenshots/
 ```
