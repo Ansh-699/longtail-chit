@@ -4,7 +4,7 @@ A savings circle for Android (Solana Seeker) whose rounds are sealed-bid auction
 
 Members pay a fixed contribution each period into a vault the program holds. Each round, members who want the pot bid a discount in secret. The largest discount wins the pot less the discount, and the discount is shared among the others. Each seat wins once. A circle is denominated in a unit CoinGecko prices (dollars, rupees, naira, a gram of gold, bitcoin) and paid in USDC.
 
-It is the same arrangement as a chit fund, a tanda or an esusu, with three things a group chat cannot give: the money sits in a program and not with the organiser, nobody sees a bid but the program, and every wallet leaves with a repayment record.
+It is the same arrangement as a chit fund, a tanda or an esusu, with three things a group chat cannot give: the money sits in a program and not with the organiser, no member can read another's bid, and every wallet leaves with a repayment record. What stays secret is the amount: that a member sent a bid is visible to anyone who lists their wallet's rollup transactions, so Chit does not promise to hide who bid or how many (see "Sealed bids" in [docs/architecture.md](docs/architecture.md)).
 
 This repository is the Seeker entry of the Long Tail build. Nothing here has touched devnet or mainnet: there were no keys this round. What is proven is proven locally, and the table below says by which command.
 

@@ -111,11 +111,13 @@ describe("what the app sends", () => {
     expect([steps[0].layer, reveal[0].layer]).toEqual(["rollup", "rollup"]);
   });
 
-  it("sends a plain bid to a sealed book, with the permission account in the rollup", async () => {
+  it("sends a plain bid to a sealed book, with the permission account in the rollup, and keeps a copy", async () => {
     const view = (await chain.readCircle((await world()).rpcs, config, circle, organiser))!;
     const tee = { ...view, circle: { ...view.circle, sealing: chit.SEALING.tee } };
     const { steps, pending } = await chain.bidSteps(config, tee, owner, 1, 700, new Uint8Array(32));
-    expect(pending).toBeNull();
+    // The sealed book serves no wallet, so the phone's copy is the only one the member can see.
+    expect(pending).toEqual({ round: view.circle.round, seat: 1, discountBps: 700, salt: null });
+    await expect(chain.revealSteps(config, tee, owner, pending)).rejects.toThrow("nothing to reveal");
     expect(steps[0].instructions[0].accounts?.at(-1)?.address).toBe(await chit.permissionPda(address(pdas.book)));
     // Local mode: the same bid without it.
     const flat = await chain.bidSteps(local, { ...tee, delegated: false }, owner, 1, 700, new Uint8Array(32));

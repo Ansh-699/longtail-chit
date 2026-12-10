@@ -70,13 +70,18 @@ export async function ensureSession(store: SecureStore, program: Address, owner:
 
 export const forgetSession = (store: SecureStore, owner: Address) => store.deleteItem(storeKey(owner));
 
-/** A committed bid waiting for its reveal: without the salt it cannot be revealed. */
+/**
+ * The member's own bid of a round, kept on the phone. Nobody can read a
+ * bid back from the chain, its bidder included: a sealed book serves no
+ * wallet, and a commitment is a hash. A committed bid also cannot be
+ * revealed without its salt.
+ */
 export interface PendingBid {
   round: number;
   seat: number;
   discountBps: number;
-  /** Hex, 32 bytes. */
-  salt: string;
+  /** Hex, 32 bytes, for a commit and reveal circle; null for a plain bid in a sealed book. */
+  salt: string | null;
 }
 
 const bidKey = (circle: string) => `chit.bid.${circle}`;

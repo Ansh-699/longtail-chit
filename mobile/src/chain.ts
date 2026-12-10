@@ -147,10 +147,11 @@ export async function payDueSteps(config: ChainConfig, view: CircleView, who: Ac
  * commit and reveal circle stores its commitment: keep `pending` (it
  * holds the salt) and send `revealSteps` in the last quarter of the window.
  */
-export async function bidSteps(config: ChainConfig, view: CircleView, who: Actor, seat: number, discountBps: number, salt: Uint8Array, sha256?: chit.Sha256): Promise<{ steps: Step[]; pending: PendingBid | null }> {
+/** A bid, and the copy of it the phone keeps (store it before sending: it cannot be read back). */
+export async function bidSteps(config: ChainConfig, view: CircleView, who: Actor, seat: number, discountBps: number, salt: Uint8Array, sha256?: chit.Sha256): Promise<{ steps: Step[]; pending: PendingBid }> {
   if (view.circle.sealing === chit.SEALING.tee) {
     const bid = await chit.placeBidPlain(config.program, { actor: who, circle: view.address, seat, discountBps }, view.delegated ? config.validator : null);
-    return { steps: [{ layer: "rollup", label: "Place the bid", instructions: [bid] }], pending: null };
+    return { steps: [{ layer: "rollup", label: "Place the bid", instructions: [bid] }], pending: { round: view.circle.round, seat, discountBps, salt: null } };
   }
   const commit = await chit.commitment(discountBps, salt, seat, sha256);
   const bid = await chit.placeBid(config.program, { actor: who, circle: view.address, seat, commit });
@@ -158,6 +159,7 @@ export async function bidSteps(config: ChainConfig, view: CircleView, who: Actor
 }
 
 export async function revealSteps(config: ChainConfig, view: CircleView, who: Actor, pending: PendingBid): Promise<Step[]> {
+  if (pending.salt === null) throw new Error("a plain bid has nothing to reveal");
   const reveal = await chit.revealBid(config.program, { actor: who, circle: view.address, seat: pending.seat, discountBps: pending.discountBps, salt: chit.fromHex(pending.salt) });
   return [{ layer: "rollup", label: "Reveal the bid", instructions: [reveal] }];
 }

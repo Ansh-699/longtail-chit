@@ -177,6 +177,18 @@ export interface BidPanel {
   summary: string | null;
 }
 
+/**
+ * What a member is told about a bid's privacy. A sealed book hides the
+ * amount from every wallet; a commitment hides it until the reveal. Neither
+ * hides that a member's wallet or session key sent a transaction during the
+ * window, and when: anyone can list a wallet's rollup signatures. So the
+ * app never says who bid, or how many, is secret.
+ */
+export const BID_PRIVACY = {
+  sealed: "Your discount is sealed: no wallet can read it, yours included, so this phone keeps a copy. Others can see that you sent a bid, not what it was.",
+  commitReveal: "Your discount stays hidden until the reveal at the end of the round; then every revealed bid is public. Others can see that you bid.",
+} as const;
+
 /** The bid panel for seat `index` at `discountBps`. */
 export function bidPanel(circle: Circle, live: Live | null, index: number, discountBps: number, now: number): BidPanel {
   const seat = circle.seat[index];

@@ -14,7 +14,7 @@ import { Attribution, Bar, Button, short, Status } from "../../lib/parts.tsx";
 import { chainConfig, sha256, store } from "../../lib/platform.ts";
 import { color, ui } from "../../lib/theme.ts";
 import { bidSteps, payDueSteps, payStep, revealSteps, startSteps, topUpSteps, withdrawSteps } from "../../src/chain.ts";
-import { balanceOf, bidPanel, circleCard, dueNow, history, money, seatChips } from "../../src/model.ts";
+import { balanceOf, BID_PRIVACY, bidPanel, circleCard, dueNow, history, money, seatChips } from "../../src/model.ts";
 import { loadBid, saveBid, type PendingBid } from "../../src/session.ts";
 
 const CHIP: Record<string, string> = { vacant: color.line, unpaid: color.warn, paid: color.accent, won: color.ink, defaulted: color.bad };
@@ -78,8 +78,9 @@ export default function CircleScreen() {
     if (!actor || index < 0) return;
     const salt = crypto.getRandomValues(new Uint8Array(32));
     const made = await bidSteps(chainConfig, view, actor, index, Math.round(discount), salt, sha256);
-    // The salt is stored before the bid is sent: a bid without it can never be revealed.
-    if (made.pending) await saveBid(store, address, made.pending);
+    // Stored before it is sent: nobody can read a bid back from the chain,
+    // and a committed one can never be revealed without its salt.
+    await saveBid(store, address, made.pending);
     if (await app.act(made.steps)) {
       setPending(made.pending);
       refresh();
@@ -155,13 +156,13 @@ export default function CircleScreen() {
               {panel.summary && <Text style={ui.text}>{panel.summary}</Text>}
               <View style={{ height: 10 }} />
               <Button label={pending ? "Change my bid" : "Place bid"} onPress={() => void bid()} />
-              <Text style={[ui.muted, { marginTop: 8 }]}>{commitReveal ? "Your bid stays hidden until the reveal at the end of the round." : "Your bid is sealed: nobody can read it, and losing bids are never shown."}</Text>
+              <Text style={[ui.muted, { marginTop: 8 }]}>{commitReveal ? BID_PRIVACY.commitReveal : BID_PRIVACY.sealed}</Text>
             </>
           )}
-          {pending && commitReveal && (
+          {pending && (
             <View style={{ marginTop: 10 }}>
-              <Text style={ui.muted}>Your stored bid: {(pending.discountBps / 100).toFixed(1)}%</Text>
-              {card.stage === "reveal" && <Button label="Reveal my bid" onPress={() => void reveal()} />}
+              <Text style={ui.muted}>Your bid this round, kept on this phone: {(pending.discountBps / 100).toFixed(1)}%</Text>
+              {commitReveal && card.stage === "reveal" && <Button label="Reveal my bid" onPress={() => void reveal()} />}
             </View>
           )}
         </View>

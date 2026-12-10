@@ -101,6 +101,12 @@ Two modes, chosen per circle.
 
 Every LiteSVM round test runs in `CommitReveal`; `Tee` in local mode takes plain bids with the permission check skipped.
 
+**What neither mode hides.** A wallet's list of rollup signatures is visible to anyone (shown on a local private rollup, 9 Dec 2026): the contents of a member's transaction are hidden, but that the member's wallet or session key sent one during the bidding window, and when, is not. So who bid, and how many, can be inferred. Chit does not promise otherwise: the app and this README say the amount is secret and that others can see that you bid (`BID_PRIVACY` in `mobile/src/model.ts`, tested).
+
+The alternative was every active seat sending one indistinguishable transaction per round, a pass when it does not bid. It was not chosen: it needs a new instruction that succeeds for every seat (one that already won or has not paid included, since a failed transaction is visible too), a phone online and sending in every round (the session key lives on it), and a random send time, since timing leaks as well. The copy change is cheaper and honest; the stronger property can come later.
+
+**A member cannot read their own bid back** (the sealed book serves no wallet; a commitment is a hash), so the app keeps a copy of every bid on the phone (`saveBid` before sending) and shows it.
+
 ## Who is trusted with what
 
 | Party | Can | Cannot |

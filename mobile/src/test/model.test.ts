@@ -125,6 +125,17 @@ describe("an open round", () => {
   });
 });
 
+describe("what a bid keeps private", () => {
+  it("never says that who bid, or how many, is hidden", () => {
+    for (const text of Object.values(model.BID_PRIVACY)) {
+      // The amount is the secret; that a member sent a bid is not.
+      expect(text).toMatch(/Others can see that you/);
+      expect(text).not.toMatch(/nobody (knows|can tell|sees) (who|whether|how many)|anonymous/i);
+    }
+    expect(model.BID_PRIVACY.sealed).toContain("this phone keeps a copy");
+  });
+});
+
 describe("other stages", () => {
   it("names each one", () => {
     const stage = (changes: Partial<Circle>) => model.stageOf(edit(changes), opens);

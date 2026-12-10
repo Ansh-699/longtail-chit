@@ -67,12 +67,15 @@ describe("the session key", () => {
   });
 });
 
-describe("a committed bid", () => {
+describe("a member's own bid", () => {
   const circle = address(fixture.pdas.circle);
   const bid = { round: 2, seat: 1, discountBps: 900, salt: "ab".repeat(32) };
 
-  it("is kept for the round it belongs to and dropped after", async () => {
+  it("is kept, sealed or committed, for the round it belongs to and dropped after", async () => {
     const store = memoryStore();
+    const sealed = { ...bid, salt: null };
+    await session.saveBid(store, circle, sealed);
+    expect(await session.loadBid(store, circle, 2)).toEqual(sealed);
     await session.saveBid(store, circle, bid);
     expect(await session.loadBid(store, circle, 2)).toEqual(bid);
     expect(await session.loadBid(store, address(fixture.inputs.cancelled), 2)).toBeNull();
