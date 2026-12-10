@@ -14,8 +14,8 @@
 //! Payouts read the mainnet copy of the circle: its bytes as of the last
 //! commit that landed, owned by the delegation program. The program commits
 //! after a settlement, a seat's first withdrawal request of the round and
-//! the finish; the walk lets a commit land late or not at all. A reset puts the circle back to the
-//! mainnet copy and empties the rollup-only accounts.
+//! the finish; the walk lets a commit land late or not at all. A reset puts
+//! the circle back to the mainnet copy and empties the rollup-only accounts.
 //!
 //! At the end the circle is finished and everyone is paid: both vaults
 //! must be empty to the atom.
