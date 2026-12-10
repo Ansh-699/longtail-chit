@@ -18,6 +18,7 @@
     "test:service": "cargo test -p chitd",
     "typecheck": "pnpm -r typecheck",
     "check:secrets": "bash scripts/secret-scan.sh",
+    "check:bundle": "bash scripts/bundle-scan.sh mobile/dist/android",
     "test:mobile": "pnpm --filter chit-mobile-core test",
     "test": "pnpm run test:program && cargo test -p chitd && pnpm -r test",
     "deploy:dry": "node scripts/deploy.mjs",
