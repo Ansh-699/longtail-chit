@@ -6,7 +6,7 @@ import { useApp, useNow } from "../../lib/app.tsx";
 import { Attribution, Button, short, Status } from "../../lib/parts.tsx";
 import { extra } from "../../lib/platform.ts";
 import { ui } from "../../lib/theme.ts";
-import { countdown } from "../../src/model.ts";
+import { countdown } from "../../core/model.ts";
 
 export default function Settings() {
   const { wallet, session, login, logout, turnOnPush } = useApp();

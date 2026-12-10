@@ -102,7 +102,7 @@ Two modes, chosen per circle.
 
 Every LiteSVM round test runs in `CommitReveal`; `Tee` in local mode takes plain bids with the permission check skipped.
 
-**What neither mode hides.** A wallet's list of rollup signatures is visible to anyone (shown on a local private rollup, 9 Dec 2026): the contents of a member's transaction are hidden, but that the member's wallet or session key sent one during the bidding window, and when, is not. So who bid, and how many, can be inferred. Chit does not promise otherwise: the app and this README say the amount is secret and that others can see that you bid (`BID_PRIVACY` in `mobile/src/model.ts`, tested).
+**What neither mode hides.** A wallet's list of rollup signatures is visible to anyone (shown on a local private rollup, 9 Dec 2026): the contents of a member's transaction are hidden, but that the member's wallet or session key sent one during the bidding window, and when, is not. So who bid, and how many, can be inferred. Chit does not promise otherwise: the app and this README say the amount is secret and that others can see that you bid (`BID_PRIVACY` in `mobile/core/model.ts`, tested).
 
 The alternative was every active seat sending one indistinguishable transaction per round, a pass when it does not bid. It was not chosen: it needs a new instruction that succeeds for every seat (one that already won or has not paid included, since a failed transaction is visible too), a phone online and sending in every round (the session key lives on it), and a random send time, since timing leaks as well. The copy change is cheaper and honest; the stronger property can come later.
 
@@ -136,7 +136,7 @@ A member who wins early and stops paying costs the others what their stake, thei
 * `tee.rs`: the private rollup's challenge and login.
 * `ix.rs`: instruction builders, compared with the same fixture as the TypeScript client.
 
-**Attribution.** Wherever CoinGecko data is shown: "Data by CoinGecko API" linked to https://www.coingecko.com/en/api, and "On-chain data provided by GeckoTerminal" linked to https://www.geckoterminal.com where it comes from the `/onchain` endpoints. In the app it is `<Attribution />` (and the widget's line), in the Worker's responses an `attribution` list of `{ text, url }`, in chitd's `/status` the same list. `mobile/src/test/attribution.test.ts` reads the app's screens and fails when one shows a price without it.
+**Attribution.** Wherever CoinGecko data is shown: "Data by CoinGecko API" linked to https://www.coingecko.com/en/api, and "On-chain data provided by GeckoTerminal" linked to https://www.geckoterminal.com where it comes from the `/onchain` endpoints. In the app it is `<Attribution />` (and the widget's line), in the Worker's responses an `attribution` list of `{ text, url }`, in chitd's `/status` the same list. `mobile/core/test/attribution.test.ts` reads the app's screens and fails when one shows a price without it.
 
 **Worker** (`worker`). Holds the CoinGecko key, the attester key and the Firebase service account. A wallet proves itself by signing a stateless HMAC nonce. A device registers for push by a signature of a session key that is live on chain for the wallet, so nobody can point another wallet's messages at their own phone.
 
@@ -172,7 +172,7 @@ That first pass also showed a trap worth knowing: with one shared cargo target d
 * **Worker authentication.** Wallets sign a nonce; devices register with a session key signature checked against the chain. The Worker does not verify Privy tokens, so `PRIVY_APP_ID` and `PRIVY_VERIFICATION_KEY` are not among its secrets. One nonce route (`/v1/nonce`, also at `/v1/sgt/nonce`) serves both.
 * **Reporter cadence.** A slot is posted when it moved 10 bps or is 120 s old, not 5 minutes: the program refuses a value older than 300 s, so a 5 minute cadence would leave it stale at every boundary.
 * **Private rollup token.** `chitd` exits before its token ends and systemd restarts it, instead of refreshing on a 401: feed-kit's clients take their URL at construction.
-* **`mobile/src` is a workspace package** of its own (`chit-mobile-core`) with platform modules injected, so the app's logic is type-checked and tested without installing Expo. `mobile/lib/platform.ts` is the one file that imports the Expo modules.
+* **`mobile/core` is a workspace package** of its own (`chit-mobile-core`) with platform modules injected, so the app's logic is type-checked and tested without installing Expo. `mobile/lib/platform.ts` is the one file that imports the Expo modules.
 * **`chitd` has three more files** than listed: `ix.rs` (instruction builders), `config.rs` (environment) and `runner.rs` (the RPC loops).
 * **Fee payer top-ups** (round 2). The design prefunds a circle with 0.03 SOL; a local rollup showed that a delegated payer holding only its rent cannot commit, so `chitd` also keeps every running circle and the sponsor topped up in the rollup, and `deploy.mjs` gives the sponsor its first top-up.
 * **Who bid is not hidden** (round 2). The design's "bid in secret" holds for the amount only; see "Sealed bids". The app keeps a copy of every bid, sealed ones included.

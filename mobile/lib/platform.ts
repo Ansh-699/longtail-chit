@@ -1,5 +1,5 @@
 /**
- * The platform modules the logic in `src/` is handed: secure storage,
+ * The platform modules the logic in `core/` is handed: secure storage,
  * hashing, notifications, the phone wallet, and the build's configuration.
  * This is the only file that imports them. Type-checked against the
  * installed packages (`pnpm typecheck` in mobile/); never run on a device.
@@ -14,10 +14,10 @@ import * as Crypto from "expo-crypto";
 import * as ExpoNotifications from "expo-notifications";
 import * as ExpoSecureStore from "expo-secure-store";
 
-import type { ChainConfig } from "../src/chain.ts";
-import type { Notifications } from "../src/push.ts";
-import type { SecureStore } from "../src/session.ts";
-import type { Transact } from "../src/wallet.ts";
+import type { ChainConfig } from "../core/chain.ts";
+import type { Notifications } from "../core/push.ts";
+import type { SecureStore } from "../core/session.ts";
+import type { Transact } from "../core/wallet.ts";
 
 // Hermes has no Ed25519 in WebCrypto; @solana/kit needs it for the session key.
 install();

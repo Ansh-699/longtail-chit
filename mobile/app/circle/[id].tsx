@@ -13,9 +13,9 @@ import { rollupActor, useApp, useCircle, useNow } from "../../lib/app.tsx";
 import { Attribution, Bar, Button, short, Status } from "../../lib/parts.tsx";
 import { chainConfig, sha256, store } from "../../lib/platform.ts";
 import { color, ui } from "../../lib/theme.ts";
-import { bidSteps, payDueSteps, payStep, revealSteps, startSteps, topUpSteps, withdrawSteps } from "../../src/chain.ts";
-import { balanceOf, BID_PRIVACY, bidPanel, circleCard, dueNow, history, money, seatChips } from "../../src/model.ts";
-import { loadBid, saveBid, type PendingBid } from "../../src/session.ts";
+import { bidSteps, payDueSteps, payStep, revealSteps, startSteps, topUpSteps, withdrawSteps } from "../../core/chain.ts";
+import { balanceOf, BID_PRIVACY, bidPanel, circleCard, dueNow, history, money, seatChips } from "../../core/model.ts";
+import { loadBid, saveBid, type PendingBid } from "../../core/session.ts";
 
 const CHIP: Record<string, string> = { vacant: color.line, unpaid: color.warn, paid: color.accent, won: color.ink, defaulted: color.bad };
 const STAGE: Record<string, string> = { forming: "Filling", drawn: "Order drawn", waiting: "Between rounds", open: "Bidding open", reveal: "Revealing bids", done: "All rounds done", closed: "Finished", cancelled: "Cancelled" };

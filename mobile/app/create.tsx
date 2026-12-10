@@ -9,9 +9,9 @@ import { useApp } from "../lib/app.tsx";
 import { Attribution, Button, Status } from "../lib/parts.tsx";
 import { chainConfig } from "../lib/platform.ts";
 import { ui } from "../lib/theme.ts";
-import { createSteps, termsProblem } from "../src/chain.ts";
-import { joinLink, UNITS } from "../src/model.ts";
-import type { Units } from "../src/worker.ts";
+import { createSteps, termsProblem } from "../core/chain.ts";
+import { joinLink, UNITS } from "../core/model.ts";
+import type { Units } from "../core/worker.ts";
 
 const DAY = 86_400;
 const PERIODS = [

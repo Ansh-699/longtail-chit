@@ -24,7 +24,7 @@ Fixture data, not a cluster: these are the app's real screens (`mobile/app`), bu
 | TypeScript client | `clients/chit` | Reproduces the program's fixtures byte for byte |
 | Service `chitd` (Rust, on feed-kit) | `services/chitd` | Decisions unit-tested; its CoinGecko calls checked live; the RPC loops compiled only |
 | Worker (Cloudflare) | `worker` | Handlers tested; every route answered on a local workerd; never deployed |
-| App logic | `mobile/src` | Type-checked and tested without Expo |
+| App logic | `mobile/core` | Type-checked and tested without Expo |
 | App (Expo Router, Android) | `mobile/` | Installed, type-checked, its Android JavaScript bundle built and scanned for keys; screens rendered on the web for the screenshots; no APK, never on a device |
 | End-to-end script | `scripts/local-e2e.mjs` | Written and dry-run against a local MagicBlock rollup; not run |
 
@@ -118,7 +118,7 @@ A circle's contribution is fixed in a unit, not in USDC: "5,000 rupees a round".
 * Mainnet holds only what the circle itself decided: who paid how many atoms, who won at what discount.
 * Test fixtures keep the real shape with invented values (`services/chitd/fixtures/*.sample.json`); round 1's one recorded response was replaced.
 
-**Attribution.** "Data by CoinGecko API", linked to https://www.coingecko.com/en/api, on every app screen that shows a price or an amount worked out from one, and on the home screen widget; "On-chain data provided by GeckoTerminal", linked to https://www.geckoterminal.com, wherever the data comes from the `/onchain` endpoints. The Worker's responses and `chitd`'s `/status` carry both as `{ text, url }`. `mobile/src/test/attribution.test.ts` reads the app's screens and fails when one shows a price without the credit.
+**Attribution.** "Data by CoinGecko API", linked to https://www.coingecko.com/en/api, on every app screen that shows a price or an amount worked out from one, and on the home screen widget; "On-chain data provided by GeckoTerminal", linked to https://www.geckoterminal.com, wherever the data comes from the `/onchain` endpoints. The Worker's responses and `chitd`'s `/status` carry both as `{ text, url }`. `mobile/core/test/attribution.test.ts` reads the app's screens and fails when one shows a price without the credit.
 
 **Checked against the live API on 10 Dec 2026**, with a key, opt-in and storing nothing: `cargo test -p chitd live -- --ignored` (2 tests, 4 calls: the five unit prices from one `simple/price`, then SKR's token info, top pool and pool composition, which also confirmed the SKR mint the samples use) and `CG_LIVE=1 pnpm --filter chit-worker test live` (2 tests, 5 calls). The Worker's local run used the keyless API once.
 

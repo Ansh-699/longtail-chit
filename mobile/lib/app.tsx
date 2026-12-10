@@ -1,19 +1,19 @@
 /**
  * App state: the connected wallet, its session key, both RPCs, the Worker
  * client, and `act`, which sends a list of steps and reports progress.
- * Everything it decides is in `src/`; this file only holds it for React.
+ * Everything it decides is in `core/`; this file only holds it for React.
  */
 import { useLoginWithSiws, usePrivy } from "@privy-io/expo";
 import type { Address, Instruction } from "@solana/kit";
 import { keyPairSigner, noSigner, type SessionKey } from "rollup-kit-web";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
-import { readCircle, rollupActor, run, type CircleView, type Rpcs, type Step } from "../src/chain.ts";
-import { enablePush } from "../src/push.ts";
-import { ensureSession, forgetSession, loadSession } from "../src/session.ts";
-import { teeLogin, teeRpcUrl, tokenFresh, type TeeToken } from "../src/tee.ts";
-import { connect, signMessage, walletSigner, type Connected } from "../src/wallet.ts";
-import { workerClient } from "../src/worker.ts";
+import { readCircle, rollupActor, run, type CircleView, type Rpcs, type Step } from "../core/chain.ts";
+import { enablePush } from "../core/push.ts";
+import { ensureSession, forgetSession, loadSession } from "../core/session.ts";
+import { teeLogin, teeRpcUrl, tokenFresh, type TeeToken } from "../core/tee.ts";
+import { connect, signMessage, walletSigner, type Connected } from "../core/wallet.ts";
+import { workerClient } from "../core/worker.ts";
 import { chainConfig, extra, fetcher, l1, mwa, notifications, rollupRpc, store } from "./platform.ts";
 
 const WALLET_KEY = "chit.wallet";

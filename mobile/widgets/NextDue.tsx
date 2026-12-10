@@ -6,7 +6,7 @@
 import React from "react";
 import { FlexWidget, TextWidget } from "react-native-android-widget";
 
-import { ATTRIBUTION } from "../src/model.ts";
+import { ATTRIBUTION } from "../core/model.ts";
 
 export interface NextDueProps {
   /** "5,000 INR a round" */

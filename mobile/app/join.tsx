@@ -10,8 +10,8 @@ import { useApp, useCircle } from "../lib/app.tsx";
 import { Attribution, Button, Status } from "../lib/parts.tsx";
 import { chainConfig } from "../lib/platform.ts";
 import { ui } from "../lib/theme.ts";
-import { joinSteps, readRecord } from "../src/chain.ts";
-import { dueNow, money, parseJoinLink, recordSummary, unitOf, units } from "../src/model.ts";
+import { joinSteps, readRecord } from "../core/chain.ts";
+import { dueNow, money, parseJoinLink, recordSummary, unitOf, units } from "../core/model.ts";
 
 export default function Join() {
   // `chit://join?c=<circle>` opens this screen with the circle already known.

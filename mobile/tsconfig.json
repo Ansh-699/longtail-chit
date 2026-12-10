@@ -1,5 +1,5 @@
 {
   "extends": "expo/tsconfig.base",
   "compilerOptions": { "strict": true, "allowImportingTsExtensions": true, "noEmit": true },
-  "include": ["app", "lib", "widgets", "src/*.ts", "expo-env.d.ts"]
+  "include": ["app", "lib", "widgets", "core/*.ts", "expo-env.d.ts"]
 }

@@ -5,7 +5,7 @@ import React, { useEffect } from "react";
 
 import { AppProvider } from "../lib/app.tsx";
 import { extra } from "../lib/platform.ts";
-import { routeFor } from "../src/push.ts";
+import { routeFor } from "../core/push.ts";
 
 export default function Root() {
   const router = useRouter();

@@ -2,7 +2,7 @@
 import React from "react";
 import { ActivityIndicator, Linking, Pressable, Text, View } from "react-native";
 
-import { ATTRIBUTION } from "../src/model.ts";
+import { ATTRIBUTION } from "../core/model.ts";
 import { useApp } from "./app.tsx";
 import { color, ui } from "./theme.ts";
 

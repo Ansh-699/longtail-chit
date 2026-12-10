@@ -16,10 +16,10 @@ import { address, type Address, type Rpc, type SolanaRpcApi } from "@solana/kit"
 import { fromHex, LAYOUTS, type Sha256 } from "chit-client";
 
 import fixture from "../../clients/chit/fixtures/chit.json";
-import type { ChainConfig } from "../src/chain.ts";
-import type { Notifications } from "../src/push.ts";
-import type { SecureStore } from "../src/session.ts";
-import type { Transact } from "../src/wallet.ts";
+import type { ChainConfig } from "../core/chain.ts";
+import type { Notifications } from "../core/push.ts";
+import type { SecureStore } from "../core/session.ts";
+import type { Transact } from "../core/wallet.ts";
 
 const now = Math.floor(Date.now() / 1000);
 const { inputs, pdas } = fixture;

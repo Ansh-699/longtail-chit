@@ -7,7 +7,7 @@ import { useApp } from "../lib/app.tsx";
 import { Button, Status } from "../lib/parts.tsx";
 import { chainConfig } from "../lib/platform.ts";
 import { ui } from "../lib/theme.ts";
-import { createSteps, practiceTerms } from "../src/chain.ts";
+import { createSteps, practiceTerms } from "../core/chain.ts";
 
 export default function Practice() {
   const app = useApp();

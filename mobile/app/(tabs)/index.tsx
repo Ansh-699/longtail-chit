@@ -7,7 +7,7 @@ import { FlatList, Pressable, Text, View } from "react-native";
 import { useApp, useCircle, useNow } from "../../lib/app.tsx";
 import { Attribution, Bar, Button, Status } from "../../lib/parts.tsx";
 import { color, ui } from "../../lib/theme.ts";
-import { circleCard, money } from "../../src/model.ts";
+import { circleCard, money } from "../../core/model.ts";
 
 function Card({ address }: { address: Address }) {
   const { wallet } = useApp();
