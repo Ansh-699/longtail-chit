@@ -37,7 +37,7 @@ At 6,960 lamports per byte for two years of rent exemption, 128 bytes of overhea
 | Account | Bytes | SOL | Paid by | Returned |
 | --- | ---: | ---: | --- | --- |
 | `Circle` | 6,000 | 0.04265 | organiser | at `close_circle` |
-| `Book` | 1,600 | 0.01203 | organiser | at `close_circle` |
+| `Book` | 1,600 | 0.01203 | organiser | at `close_circle`, less 0.00089 kept by the empty book |
 | vault (per mint) | 165 | 0.00204 | organiser | at `close_circle` |
 | `Receipt` | 112 | 0.00167 | member or guarantor | at `close_receipt` (or `leave`) |
 | `Session` | 104 | 0.00161 | member | at `close_session` |
@@ -45,7 +45,7 @@ At 6,960 lamports per byte for two years of rent exemption, 128 bytes of overhea
 | `Config` | 272 | 0.00278 | admin | never |
 | `Sponsor` | 24 | 0.00106 | admin | never |
 
-Creating a circle costs the organiser about 0.057 SOL of rent, all of it returned when the circle closes, plus 0.03 SOL the circle takes into the rollup for its own fees (below). Joining costs a member 0.0033 SOL (receipt and session), returned.
+Creating a circle costs the organiser about 0.057 SOL of rent, all but 0.00089 of it returned when the circle closes (the book stays behind, empty, so the circle's address can never hold a new circle that would honour the old one's receipts), plus 0.03 SOL the circle takes into the rollup for its own fees (below). Joining costs a member 0.0033 SOL (receipt and session), returned.
 
 Deploying the program: about 1.13 SOL for 162,376 bytes at the same rate.
 

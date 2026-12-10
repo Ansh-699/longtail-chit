@@ -523,3 +523,61 @@ fn a_practice_circle_writes_no_record() {
     world.close_circle_as(&members[0], &c).unwrap();
     assert!(!world.env.exists(&c) && !world.env.exists(&live(&c)));
 }
+
+/// Receipts outlive their circle: a guarantor whose guarantee was partly
+/// used keeps a receipt saying it put in more than it was paid back. Were
+/// the organiser able to open a new circle at the same address (the same
+/// id), `pay` would honour that receipt again, out of the new members'
+/// stakes in the new vault.
+#[test]
+fn a_closed_circle_cannot_come_back_to_pay_its_old_receipts() {
+    let mut world = World::local();
+    let t = terms(1, world.now());
+    let (c, members) = world.forming(&t, USDC, 2_000 * ONE);
+    let organiser = members[0].insecure_clone();
+    let guarantor = world.wallet(1_000 * ONE);
+    let g = guarantor.pubkey();
+    world.guarantee(&guarantor, &c, 0, 200 * ONE).unwrap();
+    world.start(&c, [0; 32]).unwrap();
+    world.in_seat_order(&c);
+    world.activate(&c).unwrap();
+    world.seal(&c).unwrap();
+    world.fund(&c, &members, 500 * ONE);
+    let mut everyone = keys(&members);
+    everyone.push(g);
+    winner_walks_away(&mut world, &c, &members);
+    for _ in 0..3 {
+        world.round(&c, &[]);
+    }
+    finish_and_pay(&mut world, &c, &everyone);
+    // 65 of its 200 covered seat 0; it was paid back the 135 left.
+    let old = world.receipt(&c, &g);
+    assert_eq!((old.deposited[0], old.paid[0]), (200 * ONE, 135 * ONE));
+    for seat in 0..4 {
+        world.record_seat(&c, seat).unwrap();
+    }
+    world.close_circle_as(&organiser, &c).unwrap();
+    assert!(!world.env.exists(&c));
+
+    // The guarantor keeps its receipt; the organiser opens a circle with
+    // the same id, which would have the same address and the same vault.
+    let again = world.create_circle(&organiser, &terms(1, world.now()), USDC);
+    if again.is_ok() {
+        for _ in 0..2 {
+            let newcomer = world.member(1_000 * ONE);
+            world.join(&newcomer, &c).unwrap();
+        }
+        assert_eq!(world.vault_balance(&c, 0), 2 * STAKE);
+        let before = world.balance(&c, &g, 0);
+        world.pay(&c, &g, 0).unwrap();
+        assert_eq!(
+            world.balance(&c, &g, 0) - before,
+            0,
+            "the old guarantor was paid out of the new members' stakes"
+        );
+    }
+    assert_err(again, KitError::AlreadyInitialized);
+    // The old receipt still closes, to its own wallet.
+    world.close_receipt(&guarantor, &c).unwrap();
+    assert!(!world.env.exists(&receipt(&c, &g)));
+}

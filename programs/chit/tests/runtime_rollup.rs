@@ -873,8 +873,8 @@ fn a_finished_circle_returns_to_mainnet_and_closes() {
     world
         .close_circle_as(&members[0], &c)
         .expect("close_circle");
-    assert!(!world.env.exists(&c) && !world.env.exists(&book(&c)));
-    assert!(!world.env.exists(&vault(&c, &USDC)));
+    assert!(!world.env.exists(&c) && !world.env.exists(&vault(&c, &USDC)));
+    world.assert_book_retired(&c);
 }
 
 // ---- the crank ----

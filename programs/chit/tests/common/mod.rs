@@ -924,6 +924,25 @@ impl World {
         self.bid_and_settle(c, bids);
     }
 
+    /// What `close_circle` leaves of the circle's book: an empty account of
+    /// this program holding the rent of an empty account, so the circle's
+    /// address never holds a circle again. Returns that rent.
+    #[track_caller]
+    pub fn assert_book_retired(&self, c: &Address) -> u64 {
+        let book = book(c);
+        let rent = self.env.svm.minimum_balance_for_rent_exemption(0);
+        assert_eq!(
+            (
+                self.env.owner(&book),
+                self.env.data(&book).len(),
+                self.env.lamports(&book)
+            ),
+            (Some(ID), 0, rent),
+            "the book is kept, empty"
+        );
+        rent
+    }
+
     /// Asserts the circle's ledger balances and its vaults hold exactly
     /// what members and guarantors are still owed.
     #[track_caller]

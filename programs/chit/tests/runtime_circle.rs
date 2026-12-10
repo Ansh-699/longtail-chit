@@ -920,10 +920,11 @@ fn a_circle_that_never_filled_is_cancelled_and_refunded() {
         .map(|a| world.env.lamports(a))
         .sum();
     world.close_circle_as(&organiser, &c).unwrap();
-    for account in [c, book(&c), vault(&c, &USDC)] {
+    for account in [c, vault(&c, &USDC)] {
         assert!(!world.env.exists(&account));
     }
-    assert_eq!(world.env.lamports(&o), before + rent - 5_000);
+    let kept = world.assert_book_retired(&c);
+    assert_eq!(world.env.lamports(&o), before + rent - kept - 5_000);
     // With the circle gone its last receipt still closes.
     world.close_receipt(&organiser, &c).unwrap();
     assert!(!world.env.exists(&receipt(&c, &o)));

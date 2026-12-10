@@ -323,13 +323,18 @@ fn a_finished_circle_pays_everyone_and_closes_empty() {
     assert_err(world.close_circle_as(&members[1], &c), Error::Unauthorized);
     let o = organiser.pubkey();
     let before = world.env.lamports(&o);
-    let accounts = [c, book(&c), vault(&c, &USDC), live(&c)];
+    let accounts = [c, vault(&c, &USDC), live(&c)];
     let rent: u64 = accounts.iter().map(|a| world.env.lamports(a)).sum();
+    let book_rent = world.env.lamports(&book(&c));
     world.close_circle_as(organiser, &c).unwrap();
     for account in accounts {
         assert!(!world.env.exists(&account));
     }
-    assert_eq!(world.env.lamports(&o), before + rent - 5_000);
+    let kept = world.assert_book_retired(&c);
+    assert_eq!(
+        world.env.lamports(&o),
+        before + rent + book_rent - kept - 5_000
+    );
     world.close_receipt(organiser, &c).unwrap();
     assert!(!world.env.exists(&receipt(&c, &o)));
 }

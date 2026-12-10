@@ -57,7 +57,7 @@ All `repr(C)`, padded by hand, with rollup-kit's header (`disc [8], version, bum
 | 22 | `finish` | rollup | anyone | after the last round: everything becomes withdrawn; commit and undelegate |
 | 23 | `pay` | mainnet | anyone | pays what the committed circle owes a receipt, into the wallet's own associated token account |
 | 24 | `record` | mainnet | anyone | folds a closed circle's seat into its wallet's `Record`, once |
-| 25, 26 | `close_circle`, `cancel` | mainnet | organiser, anyone | return rent; a circle that never filled refunds every receipt |
+| 25, 26 | `close_circle`, `cancel` | mainnet | organiser, anyone | return rent, keeping the book empty so the address never holds another circle; a circle that never filled refunds every receipt |
 | 27 | `schedule` | rollup | anyone | the Hydra crank that calls `tick` |
 | 28 | `close_receipt` | mainnet | wallet | returns a receipt's rent once nothing can be owed on it |
 

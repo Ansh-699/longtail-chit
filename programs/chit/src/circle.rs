@@ -5,7 +5,8 @@ use pinocchio::{
     cpi::{Seed, Signer},
     error::ProgramError,
     instruction::InstructionAccount,
-    AccountView, Address, ProgramResult,
+    sysvars::{rent::Rent, Sysvar},
+    AccountView, Address, ProgramResult, Resize,
 };
 use pinocchio_system::instructions::Transfer as SystemTransfer;
 use pinocchio_token::instructions::{CloseAccount, InitializeAccount3, Transfer};
@@ -716,7 +717,8 @@ pub fn cancel(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
 
 /// 25 `close_circle` (mainnet; the organiser): `[organiser (s,w), circle
 /// (w), book (w), vault (w), alt_vault (w), live (w), token_program]`.
-/// Returns the rent of a closed or cancelled circle. The token program
+/// Returns the rent of a closed or cancelled circle; the book stays behind,
+/// empty, so the address never holds a circle again. The token program
 /// refuses to close a vault that still holds anything, so every member and
 /// guarantor has been paid by then; a real circle also needs every seat
 /// recorded. `alt_vault` and `live` are any accounts when the circle has
@@ -763,8 +765,27 @@ pub fn close_circle(program_id: &Address, accounts: &[AccountView]) -> ProgramRe
         load_live_mut(live, circle_view.address(), program_id)?;
         close_account(live, organiser)?;
     }
-    close_account(book_view, organiser)?;
+    retire(book_view, organiser)?;
     close_account(circle_view, organiser)
+}
+
+/// Empties `book` but keeps it, with the rent of an empty account; the
+/// rest of its lamports go to `organiser`. A circle is only created with
+/// its book, so its address can never hold another circle: the receipts
+/// outlive the circle, and a new one there would pay them again.
+fn retire(book: &AccountView, organiser: &AccountView) -> ProgramResult {
+    let (mut book, mut organiser) = (*book, *organiser);
+    book.resize(0)?;
+    let keep = Rent::get()?.try_minimum_balance(0)?;
+    let refund = book.lamports().saturating_sub(keep);
+    book.set_lamports(book.lamports() - refund);
+    organiser.set_lamports(
+        organiser
+            .lamports()
+            .checked_add(refund)
+            .ok_or(KitError::ArithmeticOverflow)?,
+    );
+    Ok(())
 }
 
 #[cfg(test)]

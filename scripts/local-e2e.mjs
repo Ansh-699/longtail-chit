@@ -332,7 +332,9 @@ const records = o.send ? await Promise.all(members.map(async (m) => chit.decodeR
 check("each wallet's record shows one finished circle and no default", records.length === 3 && records.every((r) => r.circlesDone === 1 && r.defaults === 0), records.map((r) => `${r.circlesDone}/${r.roundsOnTime}/${r.defaults}`).join(" "));
 
 await onMainnet("close_circle (the organiser takes the rent back)", [await chit.closeCircle(program, { organiser: admin.address, circle, mint: usdc })], admin);
-check("the circle, its book and its vault are gone", o.send && (await accountBytes(l1, circle)) === null && (await accountBytes(l1, vault)) === null);
+check("the circle and its vault are gone", o.send && (await accountBytes(l1, circle)) === null && (await accountBytes(l1, vault)) === null);
+const retired = o.send ? await accountBytes(l1, book) : null;
+check("the book stays, empty, so the address never holds a circle again", retired?.owner === program && retired.data.length === 0);
 
 finish(0);
 
