@@ -664,39 +664,28 @@ pub fn schedule(program_id: &Address, accounts: &[AccountView]) -> ProgramResult
         crank::SchedMeta::writable(fee_vault.to_bytes()),
         crank::SchedMeta::readonly(magicblock::MAGIC_PROGRAM_ID.to_bytes()),
     ];
-    let (expected, _) =
-        crank::find_ephemeral_crank_pda(circle_view.address().as_array(), &CRANK_SEED);
-    if *magic_vault.address() != magicblock::EPHEMERAL_VAULT_ID
-        || *magic_program.address() != magicblock::MAGIC_PROGRAM_ID
-        || *hydra_program.address() != crank::HYDRA_EPHEMERAL_PROGRAM_ID
-        || *crank_view.address() != expected
-    {
-        return Err(KitError::MagicBlockInvalidAccount.into());
-    }
     // Enough ticks for every round, with room for rounds that open late.
     // The scheduler service ticks too, so running out is not fatal.
     let every = tick_seconds(circle.window);
     let ticks = (i64::from(circle.rounds) * circle.period / every) as u64 + 120;
     let (id, bump) = (circle.id.to_le_bytes(), [circle.bump]);
     let signer_seeds = circle_seeds(circle, &id, &bump);
-    crank::ephemeral::create::<{ crank::SCHEDULE_DATA_MAX }>(
+    // The kit checks the vault, the Magic and Hydra programs and the crank's
+    // address before it creates anything.
+    crank::schedule_runs(
         circle_view,
         crank_view,
         magic_vault,
         magic_program,
-        &crank::CreateArgs {
-            seed: CRANK_SEED,
-            authority: [0; 32],
-            start_slot: 0,
-            interval_slots: every as u64 * SLOTS_PER_SECOND,
-            remaining: ticks,
-            priority_tip: 0,
-            cu_limit: 0,
-            scheduled: &[crank::ScheduledIx {
-                program_id: program_id.to_bytes(),
-                metas: &metas,
-                data: &[crate::opcode::TICK],
-            }],
+        hydra_program,
+        CRANK_SEED,
+        [0; 32],
+        every as u64 * SLOTS_PER_SECOND,
+        ticks,
+        crank::ScheduledIx {
+            program_id: program_id.to_bytes(),
+            metas: &metas,
+            data: &[crate::opcode::TICK],
         },
         &[Signer::from(&signer_seeds)],
     )
