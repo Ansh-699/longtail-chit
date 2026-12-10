@@ -33,13 +33,18 @@ const STAND_INS = {
   'expo-notifications': 'demo/native.ts',
   'react-native-quick-crypto': 'demo/native.ts',
 }
-if (demo) uniwindConfig.watchFolders = [...(uniwindConfig.watchFolders ?? []), path.resolve(__dirname, '../clients/chit/fixtures')]
+if (demo)
+  uniwindConfig.watchFolders = [
+    ...(uniwindConfig.watchFolders ?? []),
+    path.resolve(__dirname, '../clients/chit/fixtures'),
+  ]
 
 const defaultResolveRequest = uniwindConfig.resolver.resolveRequest
 
 uniwindConfig.resolver.resolveRequest = (context, moduleName, platform) => {
   const web = demo && platform === 'web'
-  if (web && STAND_INS[moduleName]) return { type: 'sourceFile', filePath: path.resolve(__dirname, STAND_INS[moduleName]) }
+  if (web && STAND_INS[moduleName])
+    return { type: 'sourceFile', filePath: path.resolve(__dirname, STAND_INS[moduleName]) }
 
   // From sample-expo-kit-privy: `jose` (under Privy) must resolve to its browser build.
   if (moduleName === 'jose') {
@@ -54,7 +59,8 @@ uniwindConfig.resolver.resolveRequest = (context, moduleName, platform) => {
   const resolved = defaultResolveRequest
     ? defaultResolveRequest(context, moduleName, platform)
     : context.resolveRequest(context, moduleName, platform)
-  if (web && resolved.type === 'sourceFile' && resolved.filePath === PLATFORM) return { type: 'sourceFile', filePath: path.resolve(__dirname, 'demo/platform.ts') }
+  if (web && resolved.type === 'sourceFile' && resolved.filePath === PLATFORM)
+    return { type: 'sourceFile', filePath: path.resolve(__dirname, 'demo/platform.ts') }
   return resolved
 }
 

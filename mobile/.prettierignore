@@ -9,3 +9,5 @@ pnpm-lock.yaml
 .agents
 agent
 src/uniwind-types.d.ts
+# Chit: core/ is a package of the repository's own workspace and keeps its style
+/core
