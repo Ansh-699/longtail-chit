@@ -107,8 +107,12 @@ async function clock(rpc) {
   const account = o.send ? await accountBytes(rpc, CLOCK).catch(() => null) : null;
   return account ? Number(new DataView(account.data.buffer, account.data.byteOffset).getBigInt64(32, true)) : Math.floor(Date.now() / 1000);
 }
-/** A failed send's program error code, or null when it went through. */
-const refusal = (promise) => promise.then(() => null, (error) => String(error.message).match(/"Custom":(\d+)/)?.[1] ?? String(error.message).split("\n")[0]);
+/**
+ * A failed send's program error code, or null when it went through. The
+ * code arrives quoted ("Custom":"28685"): @solana/kit reads it as a bigint
+ * and the kit's `send` prints bigints as strings.
+ */
+const refusal = (promise) => promise.then(() => null, (error) => String(error.message).match(/"Custom":"?(\d+)/)?.[1] ?? String(error.message).split("\n")[0]);
 
 // ---- the private rollup's front door ----------------------------------
 const doorTokens = new Map();
@@ -208,7 +212,8 @@ note(`the circle holds ${cloned?.lamports} lamports in the rollup after activati
 // Once delegated, no randomness can be asked for again: not on Solana, where the delegation program owns the circle, and not in the rollup.
 const againL1 = await refusal(onMainnet("start again on Solana, once delegated", [await startIx(new Uint8Array(32).fill(1))], admin));
 const againEr = await refusal(inRollup("start in the rollup", [await startIx(new Uint8Array(32).fill(2))], admin));
-check("no randomness can be asked for once the circle is delegated", againL1 !== null && againEr !== null, `Solana: ${againL1}; rollup: ${againEr}`);
+// Solana: the circle is the delegation program's (InvalidAccount); the rollup: Chit itself refuses an active circle (CircleNotForming).
+check("no randomness can be asked for once the circle is delegated", againL1 === String(0x6b01) && againEr === String(0x7006), `Solana refused with ${againL1}, the rollup with ${againEr}`);
 
 // The circle pays its own commits, Live's rent, the permission and the crank: top it up first (chitd does this every pass).
 const circleBefore = o.send ? await lamportsOn(er, circle) : 0n;
