@@ -6,6 +6,8 @@ use std::net::SocketAddr;
 use anyhow::{anyhow, bail, Context, Result};
 use feed_kit::solana::{pubkey, Pubkey};
 
+use crate::scheduler::TopUpPolicy;
+
 /// The other token a circle may accept, and the pool it is priced from.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Alt {
@@ -35,6 +37,9 @@ pub struct Config {
     pub poll_seconds: Option<u64>,
     /// Addresses of circles to watch besides the ones discovered.
     pub circles: Vec<Pubkey>,
+    /// When delegated fee payers (circles, the sponsor) get lamports in the
+    /// rollup: `TOPUP_BELOW_SOL` and `TOPUP_SOL`.
+    pub top_up: TopUpPolicy,
 }
 
 impl Config {
@@ -114,6 +119,20 @@ impl Config {
             })
             .transpose()?
             .unwrap_or_default();
+        let sol = |name: &str, default: u64| -> Result<u64> {
+            get(name).map_or(Ok(default), |text| {
+                text.parse::<f64>()
+                    .ok()
+                    .filter(|sol| sol.is_finite() && *sol >= 0.0 && *sol < 1_000.0)
+                    .map(|sol| (sol * 1e9).round() as u64)
+                    .ok_or_else(|| anyhow!("{name} must be a number of SOL under 1,000"))
+            })
+        };
+        let default = TopUpPolicy::default();
+        let top_up = TopUpPolicy {
+            below: sol("TOPUP_BELOW_SOL", default.below)?,
+            amount: sol("TOPUP_SOL", default.amount)?,
+        };
         Ok(Self {
             l1_rpc_url,
             tee_rpc_url,
@@ -134,6 +153,7 @@ impl Config {
                 })
                 .transpose()?,
             circles,
+            top_up,
         })
     }
 }
@@ -234,6 +254,28 @@ mod tests {
         .contains("ALT_INDEX"));
         assert!(error(&with(&[("BOT_KEYPAIRS_JSON", "{}")])).contains("BOT_KEYPAIRS_JSON"));
         assert!(error(&with(&[("STATUS_ADDR", "nowhere")])).contains("STATUS_ADDR"));
+    }
+
+    #[test]
+    fn top_ups_default_or_come_in_sol() {
+        assert_eq!(parse(&BASE).unwrap().top_up, TopUpPolicy::default());
+        let config = parse(&[
+            BASE[0],
+            BASE[1],
+            ("TOPUP_BELOW_SOL", "0.01"),
+            ("TOPUP_SOL", "0.25"),
+        ])
+        .unwrap();
+        assert_eq!(
+            config.top_up,
+            TopUpPolicy {
+                below: 10_000_000,
+                amount: 250_000_000
+            }
+        );
+        for bad in ["-1", "lots", "NaN", "5000"] {
+            assert!(error(&[BASE[0], BASE[1], ("TOPUP_SOL", bad)]).contains("TOPUP_SOL"));
+        }
     }
 
     #[test]

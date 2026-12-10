@@ -9,13 +9,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use chit::state::*;
 use feed_kit::{
     now_s,
     rpc::Rpc,
     solana::{b58, pubkey, set_compute_unit_limit, sign_transaction, Instruction, Keypair, Pubkey},
+    topup::delegated_lamports_transfer,
 };
 use rollup_kit::{account::Layout, magicblock::DELEGATION_PROGRAM_ID};
 use serde_json::{json, Value};
@@ -24,12 +25,17 @@ use crate::{
     bots::{bot_move, BotMove, Pending},
     ix::Chit,
     push,
-    scheduler::{decide, read, Action, View},
+    scheduler::{
+        affordable, decide, fee_payer, read, rent_exempt, top_up, Action, TopUpPolicy, View,
+    },
     status::SchedulerStatus,
 };
 
 /// A VRF request is not repeated within this long.
 const START_AGAIN_AFTER: Duration = Duration::from_secs(120);
+/// Nor a top-up of the same account: it reached a local rollup in about
+/// half a second, and a pass must not stack them while one is on its way.
+const TOP_UP_AGAIN_AFTER: Duration = Duration::from_secs(120);
 
 pub struct Runner {
     pub l1: Rpc,
@@ -42,18 +48,27 @@ pub struct Runner {
     /// The Worker's URL and service token, for push events.
     pub worker: Option<(String, String)>,
     pub status: Arc<Mutex<SchedulerStatus>>,
+    pub top_up: TopUpPolicy,
     /// Circles seen so far; a delegated circle stays known after a restart
     /// because discovery also asks the delegation program.
     pub known: BTreeSet<Pubkey>,
     /// Each circle as it ran at the last pass, for push events.
     seen: HashMap<Pubkey, Box<Circle>>,
     started: HashMap<Pubkey, Instant>,
+    topped: HashMap<Pubkey, Instant>,
     /// Bot commitments waiting for their reveal, by circle and bot.
     pending: HashMap<(Pubkey, Pubkey), Pending>,
 }
 
 fn account_data(value: &Value) -> Option<Vec<u8>> {
     B64.decode(value["data"][0].as_str()?).ok()
+}
+
+async fn balance(rpc: &Rpc, key: &Pubkey) -> Result<u64> {
+    let result = rpc
+        .call("getBalance", json!([b58(key), {"commitment": "confirmed"}]))
+        .await?;
+    result["value"].as_u64().context("getBalance: no value")
 }
 
 impl Runner {
@@ -67,6 +82,7 @@ impl Runner {
         worker: Option<(String, String)>,
         known: Vec<Pubkey>,
         status: Arc<Mutex<SchedulerStatus>>,
+        top_up: TopUpPolicy,
     ) -> Self {
         Self {
             l1,
@@ -77,9 +93,11 @@ impl Runner {
             http: reqwest::Client::new(),
             worker,
             status,
+            top_up,
             known: known.into_iter().collect(),
             seen: HashMap::new(),
             started: HashMap::new(),
+            topped: HashMap::new(),
             pending: HashMap::new(),
         }
     }
@@ -153,9 +171,65 @@ impl Runner {
             .or_default() += 1;
     }
 
+    /// A delegated fee payer's balance in the rollup, noted in the status.
+    async fn rollup_balance(&self, account: &Pubkey, len: usize) -> Result<u64> {
+        let lamports = balance(&self.rollup, account)
+            .await
+            .with_context(|| format!("the rollup balance of {}", b58(account)))?;
+        let mut status = self.status.lock().expect("status lock");
+        let payer = status.fee_payers.entry(b58(account)).or_default();
+        payer.rollup_lamports = lamports;
+        payer.spendable_lamports = lamports.saturating_sub(rent_exempt(len));
+        Ok(lamports)
+    }
+
+    /// Sends `amount` lamports from the reporter key on mainnet to the
+    /// delegated `account` in the rollup, unless one is already on its way
+    /// or the key cannot spare it.
+    async fn send_top_up(&mut self, account: &Pubkey, amount: u64) -> Result<()> {
+        if self
+            .topped
+            .get(account)
+            .is_some_and(|at| at.elapsed() < TOP_UP_AGAIN_AFTER)
+        {
+            return Ok(());
+        }
+        let keeper = self.key.pubkey();
+        let available = balance(&self.l1, &keeper).await?;
+        if !affordable(available, amount) {
+            bail!(
+                "{} needs a top-up but the reporter {} holds only {available} lamports: fund it",
+                b58(account),
+                b58(&keeper)
+            );
+        }
+        let instruction = delegated_lamports_transfer(&keeper, account, amount, &rand::random())?;
+        self.send(&self.l1, &self.key, &[instruction])
+            .await
+            .with_context(|| format!("top-up of {}", b58(account)))?;
+        self.topped.insert(*account, Instant::now());
+        self.count("topUp");
+        let mut status = self.status.lock().expect("status lock");
+        let payer = status.fee_payers.entry(b58(account)).or_default();
+        payer.top_ups += 1;
+        payer.last_top_up_at = Some(now_s());
+        Ok(())
+    }
+
+    /// The sponsor pays the rent of `Ref` in the rollup.
+    async fn sponsor(&mut self) -> Result<()> {
+        let sponsor = self.chit.sponsor();
+        let lamports = self.rollup_balance(&sponsor, Sponsor::LEN).await?;
+        match top_up(lamports, Sponsor::LEN, &self.top_up) {
+            Some(amount) => self.send_top_up(&sponsor, amount).await,
+            None => Ok(()),
+        }
+    }
+
     async fn act(&mut self, circle: &Pubkey, mint: [Pubkey; TOKENS], action: Action) -> Result<()> {
         let (chit, me) = (self.chit, self.key.pubkey());
         let (name, instructions) = match action {
+            Action::TopUp { amount } => return self.send_top_up(circle, amount).await,
             Action::Start => {
                 if self
                     .started
@@ -349,7 +423,7 @@ impl Runner {
             .filter_map(|(_, data)| read(data))
             .collect();
 
-        let actions = decide(&View {
+        let view = View {
             now: now_s() as i64,
             rollup_mode,
             l1: &l1,
@@ -358,7 +432,17 @@ impl Runner {
             live: live.as_ref(),
             crank_exists,
             receipts: &receipts,
-        });
+        };
+        // A running circle pays for everything it does in the rollup: its
+        // top-up goes first.
+        let lamports = match (rollup_mode && delegated, rollup.as_ref()) {
+            (true, Some(_)) => Some(self.rollup_balance(&address, Circle::LEN).await?),
+            _ => None,
+        };
+        let mut actions: Vec<Action> = fee_payer(&view, lamports, &self.top_up)
+            .into_iter()
+            .collect();
+        actions.extend(decide(&view));
         let mint = [l1.mint, l1.alt_mint];
         for action in actions {
             self.act(&address, mint, action).await?;
@@ -380,6 +464,11 @@ impl Runner {
     pub async fn pass(&mut self) {
         if let Err(error) = self.discover().await {
             self.fail(&error);
+        }
+        if self.rollup_mode() {
+            if let Err(error) = self.sponsor().await {
+                self.fail(&error);
+            }
         }
         let circles: Vec<Pubkey> = self.known.iter().copied().collect();
         for address in &circles {

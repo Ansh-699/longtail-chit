@@ -1,7 +1,10 @@
 //! `/status`: what the service is doing, with no secret in it. `/healthz`
 //! comes from feed-kit and fails after 30 s without a landed post.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 
 use feed_kit::{budget::Budget, reporter::ReporterStatus};
 use serde_json::{json, Value};
@@ -14,9 +17,22 @@ pub struct SchedulerStatus {
     pub circles: usize,
     pub last_pass_at: Option<u64>,
     /// Instructions sent, by name.
-    pub sent: std::collections::BTreeMap<String, u64>,
+    pub sent: BTreeMap<String, u64>,
     pub errors: u64,
     pub last_error: Option<String>,
+    /// Delegated fee payers (each running circle, the sponsor) by address.
+    pub fee_payers: BTreeMap<String, FeePayer>,
+}
+
+/// A delegated fee payer as the last pass found it in the rollup.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeePayer {
+    pub rollup_lamports: u64,
+    /// What it can spend: the part above its rent-exempt minimum.
+    pub spendable_lamports: u64,
+    pub top_ups: u64,
+    pub last_top_up_at: Option<u64>,
 }
 
 /// Each `Ref` slot and its reporter's status.
@@ -65,14 +81,33 @@ mod tests {
         let reporters: Slots = vec![(0, slot(Some(50))), (1, slot(None)), (14, slot(Some(70)))];
         assert_eq!(last_landed(&reporters), Some(70));
         assert_eq!(last_landed(&vec![(0, slot(None))]), None);
+        let payer = FeePayer {
+            rollup_lamports: 50_000_000,
+            spendable_lamports: 7_349_120,
+            top_ups: 1,
+            last_top_up_at: Some(60),
+        };
         let scheduler = Mutex::new(SchedulerStatus {
             passes: 3,
+            fee_payers: BTreeMap::from([("Circle1".to_string(), payer)]),
             ..SchedulerStatus::default()
         });
         let body = body("rollup", &reporters, &Budget::new(30, 10_000), &scheduler);
         assert_eq!(body["slots"].as_array().unwrap().len(), 3);
         assert_eq!(body["slots"][2]["slot"], 14);
         assert_eq!(body["scheduler"]["passes"], 3);
+        let payer = &body["scheduler"]["feePayers"]["Circle1"];
+        assert_eq!(
+            (&payer["rollupLamports"], &payer["spendableLamports"]),
+            (
+                &serde_json::json!(50_000_000),
+                &serde_json::json!(7_349_120)
+            )
+        );
+        assert_eq!(
+            (&payer["topUps"], &payer["lastTopUpAt"]),
+            (&serde_json::json!(1), &serde_json::json!(60))
+        );
         assert_eq!(body["coingeckoBudget"]["monthly"], 10_000);
         assert_eq!(body["data"], "Powered by CoinGecko");
     }

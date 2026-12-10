@@ -224,6 +224,7 @@ async fn run(config: Config) -> Result<()> {
         config.worker.clone(),
         config.circles.clone(),
         scheduler_status.clone(),
+        config.top_up,
     );
     tokio::spawn(async move {
         loop {

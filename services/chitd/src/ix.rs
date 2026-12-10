@@ -84,6 +84,9 @@ impl Chit {
         }
     }
 
+    pub fn sponsor(&self) -> Pubkey {
+        self.pda(&[SPONSOR_SEED])
+    }
     pub fn config(&self) -> Pubkey {
         self.pda(&[CONFIG_SEED])
     }
@@ -498,6 +501,7 @@ pub(crate) mod tests {
         let (organiser, circle) = (key(&i["organiser"]), key(&p["circle"]));
         let usdc = key(&i["usdcMint"]);
         assert_eq!(chit.config(), key(&p["config"]));
+        assert_eq!(chit.sponsor(), key(&p["sponsor"]));
         assert_eq!(chit.reference(), key(&p["ref"]));
         assert_eq!(chit.record(&organiser), key(&p["record"]));
         assert_eq!(chit.circle(&organiser, 1), circle);

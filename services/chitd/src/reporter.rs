@@ -66,7 +66,10 @@ pub struct UnitPrices {
 /// as feed-kit's `simple_prices` decodes it. Any missing price or update
 /// time refuses the whole response.
 pub fn units(rows: &HashMap<String, SimplePrices>) -> Result<UnitPrices> {
-    let row = |id: &str| rows.get(id).ok_or_else(|| anyhow!("simple/price has no {id}"));
+    let row = |id: &str| {
+        rows.get(id)
+            .ok_or_else(|| anyhow!("simple/price has no {id}"))
+    };
     let price = |id: &str, vs: &str| -> Result<f64> {
         row(id)?
             .prices

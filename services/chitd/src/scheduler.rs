@@ -14,6 +14,7 @@ use chit::{
     state::*,
 };
 use feed_kit::solana::Pubkey;
+use rollup_kit::account::Layout;
 
 /// How late the crank or a post-commit action may be before the service
 /// does its work, in seconds.
@@ -22,15 +23,28 @@ pub const GRACE: i64 = 20;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
     // Mainnet.
+    /// Lamports for the circle in the rollup, where it pays its own commits
+    /// (MagicBlock's delegated lamports transfer, sent on mainnet).
+    TopUp {
+        amount: u64,
+    },
     Start,
     Activate,
     Cancel,
-    Pay { wallet: Pubkey, k: u8 },
-    Record { seat: u8, member: Pubkey },
+    Pay {
+        wallet: Pubkey,
+        k: u8,
+    },
+    Record {
+        seat: u8,
+        member: Pubkey,
+    },
     // The rollup (mainnet too in local mode).
     Seal,
     Schedule,
-    Credit { wallet: Pubkey },
+    Credit {
+        wallet: Pubkey,
+    },
     Tick,
     Finish,
 }
@@ -43,6 +57,67 @@ impl Action {
             Action::Seal | Action::Schedule | Action::Credit { .. } | Action::Tick | Action::Finish
         )
     }
+}
+
+/// Solana's rent-exempt minimum for an account of `len` bytes (the default
+/// rent: 3,480 lamports a byte-year, two years). A delegated fee payer must
+/// keep it in the rollup too: a commit that would take it below is refused
+/// with `InsufficientFundsForRent` (seen on a local rollup, 9 Dec 2026).
+pub fn rent_exempt(len: usize) -> u64 {
+    (len as u64 + 128) * 3_480 * 2
+}
+
+/// When a delegated fee payer gets lamports in the rollup, and how many.
+/// Both are lamports above the account's rent-exempt minimum.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TopUpPolicy {
+    /// Top up when the account holds less than this above its rent.
+    pub below: u64,
+    /// What one top-up sends.
+    pub amount: u64,
+}
+
+impl Default for TopUpPolicy {
+    /// A paid commit was 6,000 lamports on a local rollup; devnet's price
+    /// is not known yet, so the floor leaves room for hundreds.
+    fn default() -> Self {
+        Self {
+            below: 5_000_000,
+            amount: 20_000_000,
+        }
+    }
+}
+
+/// What the key that pays for top-ups keeps for its own fees (feed-kit's
+/// rule).
+pub const KEEPER_RESERVE: u64 = 100_000_000;
+
+/// The top-up a delegated fee payer of `len` bytes holding `balance`
+/// lamports in the rollup needs, if any.
+pub fn top_up(balance: u64, len: usize, policy: &TopUpPolicy) -> Option<u64> {
+    (balance < rent_exempt(len).saturating_add(policy.below)).then_some(policy.amount)
+}
+
+/// True when the keeper holding `keeper_balance` on mainnet can send
+/// `amount` and keep its reserve.
+pub fn affordable(keeper_balance: u64, amount: u64) -> bool {
+    amount
+        .checked_add(KEEPER_RESERVE)
+        .is_some_and(|need| keeper_balance >= need)
+}
+
+/// The top-up a circle needs before anything else is sent to it: only a
+/// circle that runs in the rollup pays for anything there (`Live`, the
+/// book's permission, the crank, every commit). `lamports` is its rollup
+/// balance, `None` when it could not be read.
+pub fn fee_payer(view: &View, lamports: Option<u64>, policy: &TopUpPolicy) -> Option<Action> {
+    let running = view.rollup_mode
+        && view.delegated
+        && view
+            .rollup
+            .is_some_and(|circle| circle.status == STATUS_ACTIVE);
+    let amount = top_up(lamports.filter(|_| running)?, Circle::LEN, policy)?;
+    Some(Action::TopUp { amount })
 }
 
 /// One circle as both layers show it.
@@ -450,6 +525,71 @@ mod tests {
         };
         assert_eq!(decide(&view), [Action::Tick]);
         assert!(Action::Tick.in_rollup() && !Action::Start.in_rollup());
+    }
+
+    #[test]
+    fn rent_is_the_default_rent_exempt_minimum() {
+        // `solana rent 0` and `solana rent 165` on any cluster.
+        assert_eq!(rent_exempt(0), 890_880);
+        assert_eq!(rent_exempt(165), 2_039_280);
+        assert_eq!(rent_exempt(Circle::LEN), (6_000 + 128) * 6_960);
+    }
+
+    #[test]
+    fn a_fee_payer_is_topped_up_below_the_floor_only() {
+        let policy = TopUpPolicy {
+            below: 1_000,
+            amount: 50_000,
+        };
+        let floor = rent_exempt(24) + 1_000;
+        assert_eq!(top_up(floor - 1, 24, &policy), Some(50_000));
+        assert_eq!(top_up(floor, 24, &policy), None);
+        // Holding only its rent, the counter's sponsor could not commit.
+        assert_eq!(top_up(rent_exempt(24), 24, &policy), Some(50_000));
+        assert_eq!(top_up(0, 24, &policy), Some(50_000));
+        // The keeper keeps its reserve.
+        assert!(affordable(50_000 + KEEPER_RESERVE, 50_000));
+        assert!(!affordable(50_000 + KEEPER_RESERVE - 1, 50_000));
+        assert!(!affordable(u64::MAX, u64::MAX));
+        // A top-up is a mainnet transaction.
+        assert!(!Action::TopUp { amount: 1 }.in_rollup());
+    }
+
+    #[test]
+    fn only_a_circle_running_in_the_rollup_is_topped_up() {
+        let (mut circle, receipts) = (circle(), receipts());
+        let policy = TopUpPolicy::default();
+        let low = rent_exempt(Circle::LEN) + policy.below - 1;
+        let high = rent_exempt(Circle::LEN) + policy.below;
+        let view = |circle: &Circle, rollup_mode: bool, delegated: bool, found: bool| {
+            let rollup = found.then_some(circle);
+            let view = View {
+                now: NOW,
+                rollup_mode,
+                l1: circle,
+                delegated,
+                rollup,
+                live: None,
+                crank_exists: true,
+                receipts: &receipts,
+            };
+            (
+                fee_payer(&view, Some(low), &policy),
+                fee_payer(&view, Some(high), &policy),
+                fee_payer(&view, None, &policy),
+            )
+        };
+        let topped = Some(Action::TopUp {
+            amount: policy.amount,
+        });
+        assert_eq!(view(&circle, true, true, true), (topped, None, None));
+        // Local mode, not delegated, or not cloned into the rollup yet.
+        assert_eq!(view(&circle, false, false, true), (None, None, None));
+        assert_eq!(view(&circle, true, false, true), (None, None, None));
+        assert_eq!(view(&circle, true, true, false), (None, None, None));
+        // Finished: the last commit hands it back; nothing more to pay for.
+        circle.status = STATUS_CLOSED;
+        assert_eq!(view(&circle, true, true, true), (None, None, None));
     }
 
     #[test]
