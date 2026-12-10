@@ -363,6 +363,25 @@ fn start_asks_for_randomness_and_the_callback_draws() {
     assert_eq!(world.circle(&c).status, STATUS_FORMING);
 }
 
+#[test]
+fn start_refuses_any_queue_but_the_default() {
+    let mut world = world(Dlp::Mock).unwrap();
+    let t = terms(1, world.now());
+    let (c, _members) = world.forming(&t, USDC, 200 * ONE);
+    // MagicBlock's other queues, and one an outsider's own oracle serves:
+    // whoever runs the oracle knows the randomness before choosing the seed.
+    let own = Address::new_from_array([9; 32]);
+    for queue in [vrf::DEFAULT_TEST_QUEUE, vrf::DEFAULT_EPHEMERAL_QUEUE, own] {
+        let mut ix = world.start_ix(&c, [5; 32]);
+        assert_eq!(ix.accounts[4].pubkey, vrf::DEFAULT_QUEUE);
+        ix.accounts[4] = w(queue);
+        assert_err(world.env.send_payer(ix), KitError::InvalidAccount);
+    }
+    assert_eq!(world.circle(&c).status, STATUS_FORMING);
+    let meta = world.start(&c, [5; 32]).expect("start on the default queue");
+    assert_eq!(recorded_calls(&meta, &vrf::VRF_PROGRAM_ID).len(), 1);
+}
+
 // ---- activation ----
 
 fn activation_delegates(dlp: Dlp) {

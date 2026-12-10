@@ -41,7 +41,7 @@ All `repr(C)`, padded by hand, with rollup-kit's header (`disc [8], version, bum
 | 4 | `join` | mainnet | wallet | first free seat, stake into the vault, `Receipt`. Real circles need a record with a Genesis Token and no default |
 | 5 | `guarantee` | mainnet | guarantor | a non-member stands behind one seat while the circle forms |
 | 6 | `leave` | mainnet | wallet | while forming: refund everything, free the seat |
-| 7 | `start` | mainnet | anyone | full, or past the fill deadline with three seats: asks the VRF for the draw |
+| 7 | `start` | mainnet | anyone | full, or past the fill deadline with three seats: asks the VRF for the draw, on MagicBlock's default queue only (`Cuj97gg…`; any other is refused, since whoever runs a queue's oracle knows its randomness first). Chit's only randomness request, made on Solana before the circle is delegated |
 | 8 | `on_draw` | mainnet | VRF identity | Fisher-Yates shuffle of the occupied seats |
 | 9 | `activate` | mainnet | anyone | round 1 may open; delegates `Circle` and `Book` |
 | 10 | `deposit` | mainnet | wallet | tokens into the vault, `receipt.deposited` up. Works while delegated |

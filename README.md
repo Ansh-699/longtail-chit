@@ -67,7 +67,7 @@ export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
 # 2. The program
 cargo test -p chit --lib                                        # 37: the settlement maths on the host
 cargo build-sbf --manifest-path programs/chit/Cargo.toml --features bpf-entrypoint --sbf-out-dir target/deploy
-REQUIRE_REAL_DLP=1 cargo test -p chit --features runtime-tests  # 115 in all, against the built chit.so
+REQUIRE_REAL_DLP=1 cargo test -p chit --features runtime-tests  # 116 in all, against the built chit.so
 
 # 3. The service
 cargo test -p chitd                                             # 36, and 2 live ones ignored
@@ -158,7 +158,7 @@ Verified means a command ran here and passed on 10 Dec 2026, unless it says 9 De
 | The settlement maths: dividend split without losing an atom, forced win, default waterfall, holdback release, the ledger identity | `cargo test -p chit --lib`: 37 host tests |
 | Every instruction and its refusals, in local mode, on the built `chit.so` | `REQUIRE_REAL_DLP=1 cargo test -p chit --features runtime-tests`: circle 19, round 17, default 11, custody 6, reference 4 |
 | The vaults cover every claim across random histories, with late commits and rollup resets, and end empty | `--test runtime_property`: 10 seeds, 61 rounds settled, 26 forced wins, 4 defaults; and 10 hostile forming histories (joins, leaves, guarantors whose members left, deposits, payouts and closes at any moment), 4 cancelled and 6 run to the end, every token back where it started |
-| The rollup-mode paths are well-formed, and a bid on a book that is not sealed is refused | `--test runtime_rollup`: 15 tests. Delegation against MagicBlock's real delegation program (with `REQUIRE_REAL_DLP=1`, so it cannot be skipped): the binary in `target/deploy` (sha256 `2d6b859d…1718`) and, run separately, the one shipped in `@magicblock-labs/ephemeral-validator` 2.0.3 (`54d0acd1…5212`), which is what the local rollup uses. Everything else against rollup-kit's mocks, each Magic call compared with the official crate's bytes |
+| The rollup-mode paths are well-formed, a bid on a book that is not sealed is refused, and `start` refuses any VRF queue but MagicBlock's default | `--test runtime_rollup`: 16 tests. Delegation against MagicBlock's real delegation program (with `REQUIRE_REAL_DLP=1`, so it cannot be skipped): the binary in `target/deploy` (sha256 `2d6b859d…1718`) and, run separately, the one shipped in `@magicblock-labs/ephemeral-validator` 2.0.3 (`54d0acd1…5212`), which is what the local rollup uses. Everything else against rollup-kit's mocks, each Magic call compared with the official crate's bytes |
 | `tick` fits a crank's 200,000 units and `pay` an action's 120,000, at 32 seats | `--test runtime_cu`: 3 tests; numbers in `docs/cost.md` |
 | The TypeScript client matches the program | `--test abi_fixtures` writes 35 accepted instructions, 7 accounts, layouts, PDAs and maths vectors; `pnpm --filter chit-client test`: 55, including the scripts' dry runs |
 | The tests have teeth | `python3 scripts/mutate.py`: 67 one-line mutations of the program, each rebuilt and run against the suites; 67 of 67 made a test fail (9 Dec; none of their lines changed since). `python3 scripts/mutate-chitd.py`: 12 mutations of `chitd`'s round-2 rules (top-ups, the pool side, unit prices, configuration, attribution); 12 of 12 made a test fail. The attribution test was checked the same way by hand: removing the credit from a screen, or from the widget, fails it |

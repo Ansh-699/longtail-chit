@@ -576,8 +576,14 @@ pub fn draw(circle: &mut Circle, seed: &[u8; 32]) {
 /// vrf_program]`. Data `seed [32]`.
 ///
 /// In rollup mode asks MagicBlock's VRF for randomness; `on_draw` receives
-/// it. In local mode there is no VRF: the seed in the data is the draw, so
-/// whoever sends it picks the order. That path is for tests only.
+/// it. The queue must be MagicBlock's default one: a queue served by an
+/// oracle of the sender's own would tell them the randomness in advance,
+/// and they could try seeds until the order suited them. This is Chit's only
+/// randomness request, and it is made on Solana while the circle is still
+/// forming, before `activate` delegates it: inside the rollup a wallet
+/// cannot pay the VRF program's fee. In local mode there is no VRF: the
+/// seed in the data is the draw, so whoever sends it picks the order. That
+/// path is for tests only.
 pub fn start(program_id: &Address, accounts: &[AccountView], data: &mut Reader) -> ProgramResult {
     let [payer, config, circle_view, rest @ ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
@@ -595,6 +601,7 @@ pub fn start(program_id: &Address, accounts: &[AccountView], data: &mut Reader) 
         return Err(ProgramError::NotEnoughAccountKeys);
     };
     if identity.address().to_bytes() != PROGRAM_IDENTITY.0
+        || *oracle_queue.address() != vrf::DEFAULT_QUEUE
         || *vrf_program.address() != vrf::VRF_PROGRAM_ID
     {
         return Err(KitError::InvalidAccount.into());
