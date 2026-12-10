@@ -1,0 +1,348 @@
+// Chit end to end on a local Solana validator and a local MagicBlock rollup,
+// in rollup mode: fresh wallets, three members, three rounds, a withdrawal
+// with its post-commit action, the finish, and the final state on the
+// mainnet-layer accounts (vault empty, money conserved, records written,
+// circle closed). One refusal (a bid above the maximum) and one retry of a
+// post-commit action by hand. Exit code 1 if any check fails.
+//
+//   ID=<any address: the local validator loads the program there, no keypair needed>
+//   CHIT_PROGRAM_ID=$ID cargo build-sbf --manifest-path programs/chit/Cargo.toml --features bpf-entrypoint --sbf-out-dir target/e2e
+//   LOCAL_ROLLUP_PRIVATE=1 ../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so" -- bash -c '
+//     vrf-oracle --rpc-url http://127.0.0.1:8899 --websocket-url ws://127.0.0.1:8900 & oracle=$!
+//     node scripts/local-e2e.mjs --program "$0" --send; status=$?
+//     kill $oracle; exit $status' "$ID"
+//
+// The program must be built with the address it is loaded at (the VRF
+// identities are derived from it at compile time); target/e2e keeps that
+// build apart from target/deploy, which the LiteSVM tests load.
+//
+// Options: --sealing tee|commit-reveal (default tee), --crank manual|hydra
+// (default manual), --door <url> (default http://127.0.0.1:6699), --out <file>.
+// Without --send it prints every transaction it would send and sends nothing.
+//
+// What it needs besides the two validators local-rollup.sh starts:
+//
+// * The VRF oracle, always. `start` asks MagicBlock's VRF program for the
+//   draw and only that program can sign `on_draw`, so the draw has no manual
+//   path: without the oracle the run stops at "the VRF drew the order".
+//   `vrf-oracle` ships in @magicblock-labs/ephemeral-validator; the command
+//   above is how `mb-stack --vrf` starts it. The base validator already
+//   holds its queue (Cuj97ggrhhidhbu39TijNVqE74xvKJ69gDervRUXAxGh).
+// * The query filtering service on 127.0.0.1:6699 for --sealing tee
+//   (LOCAL_ROLLUP_PRIVATE=1 starts it). Every rollup transaction then goes
+//   through it with the signer's login token, as on a private rollup, and
+//   the privacy checks read the book through it. --sealing commit-reveal
+//   needs nothing beyond the two validators and the VRF oracle.
+// * A Hydra cranker only with --crank hydra:
+//     HYDRA_CRANKER_KEYPAIR=<keypair> hydra-cranker --ephemeral --rpc-url http://127.0.0.1:7799 \
+//       --ws-url ws://127.0.0.1:7800 --prometheus-port 9797
+//   (`mb-stack --cranker`). The default, --crank manual, sends `tick`
+//   itself: it is permissionless, so a direct call replaces the crank.
+// * Not chitd: the script posts the reference value itself (`post_ref`, as
+//   chitd's reporter would), tops up the fee payers (as chitd's scheduler
+//   would), and sends `credit`, `tick`, `pay` and `record` by hand.
+//
+// Read results come from the rollup's own port (7799), which a real private
+// rollup keeps inside its TEE: this run cannot show that the operator is
+// unable to read the book.
+import { writeFileSync } from "node:fs";
+import { address, generateKeyPairSigner, getBase58Decoder, getUtf8Encoder, lamports, signBytes } from "@solana/kit";
+import { computeUnitLimit, createSession, Data, DELEGATION_PROGRAM_ID, topUp, topUpRentPoolPda, transferInstruction, ZERO_ADDRESS } from "rollup-kit-web";
+import { CLUSTERS, createMint, mintTo } from "rollup-kit-web/scripts";
+
+import { accountBytes, banner, chit, chitOptions, isLocal, rpcFor, send } from "./lib.mjs";
+
+const LOCAL_VALIDATOR = "mAGicPQYBMvcYveUZA5F5UNNwyHvfYh5xkLS2Fr1mev";
+const CLOCK = address("SysvarC1ock11111111111111111111111111111111");
+const USDC = 1_000_000n;
+const { STATUS, PHASE, SEALING } = chit;
+
+const o = chitOptions({ sealing: "tee", crank: "manual", door: "http://127.0.0.1:6699", out: "" });
+if (!o.get("l1") && !process.env.L1_RPC_URL) o.l1 = CLUSTERS.localnet;
+if (!o.get("er") && !process.env.ER_RPC_URL) o.er = CLUSTERS["er-local"];
+o.validator ||= LOCAL_VALIDATOR;
+const validator = address(o.validator);
+const tee = o.sealing === "tee";
+const hydra = o.crank === "hydra";
+if (!["tee", "commit-reveal"].includes(o.sealing) || !["manual", "hydra"].includes(o.crank)) throw new Error("--sealing tee|commit-reveal, --crank manual|hydra");
+if (!isLocal(o) || !isLocal({ l1: o.door, er: o.door })) throw new Error(`local-e2e only runs against this machine: ${o.l1}, ${o.er}, ${o.door}`);
+banner(o, `Chit: local end to end (${o.sealing}, ${o.crank} crank)`);
+const program = o.program;
+const [l1, er] = [rpcFor(o.l1), rpcFor(o.er)];
+
+// ---- checks, waits, reads ----------------------------------------------
+const results = [];
+function check(name, pass, detail = "") {
+  if (!o.send) return console.log(`[dry-run] check: ${name}`);
+  results.push({ check: name, pass: !!pass, detail: String(detail) });
+  console.log(`${pass ? "PASS" : "FAIL"}  ${name}${detail ? `  (${String(detail).slice(0, 200)})` : ""}`);
+  return !!pass;
+}
+const note = (text) => o.send && console.log(`      ${text}`);
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Polls `read` until `done(value)`, running `between` after each miss. Returns the value, or null on timeout. */
+async function until(label, read, done, seconds = 60, between = null) {
+  if (!o.send) return console.log(`[dry-run] wait: ${label}`), null;
+  const deadline = Date.now() + seconds * 1000;
+  for (;;) {
+    const value = await read().catch(() => null);
+    if (value !== null && done(value)) return value;
+    if (Date.now() > deadline) return console.log(`      timed out after ${seconds} s: ${label}`), null;
+    if (between) await between().catch((error) => console.log(`      (${String(error.message).split("\n")[0]})`));
+    await wait(1000);
+  }
+}
+const circleOn = async (rpc) => {
+  const account = await accountBytes(rpc, circle);
+  return account ? { owner: account.owner, lamports: account.lamports, state: chit.decodeCircle(account.data) } : null;
+};
+const lamportsOn = async (rpc, account) => (await accountBytes(rpc, account))?.lamports ?? 0n;
+const tokens = async (account) => {
+  const { value } = await l1.getTokenAccountBalance(account).send().catch(() => ({ value: { amount: "0" } }));
+  return BigInt(value.amount);
+};
+/** Unix seconds as the cluster's clock has it: the rollup and mainnet each time their own instructions. */
+async function clock(rpc) {
+  const account = o.send ? await accountBytes(rpc, CLOCK).catch(() => null) : null;
+  return account ? Number(new DataView(account.data.buffer, account.data.byteOffset).getBigInt64(32, true)) : Math.floor(Date.now() / 1000);
+}
+/** A failed send's program error code, or null when it went through. */
+const refusal = (promise) => promise.then(() => null, (error) => String(error.message).match(/"Custom":(\d+)/)?.[1] ?? String(error.message).split("\n")[0]);
+
+// ---- the private rollup's front door ----------------------------------
+const doorTokens = new Map();
+/** Challenge, sign, log in: the token a wallet uses the private rollup with. */
+async function login(signer) {
+  if (!doorTokens.has(signer.address)) {
+    const challenge = await (await fetch(`${o.door}/auth/challenge?pubkey=${signer.address}`)).json();
+    const signature = getBase58Decoder().decode(await signBytes(signer.keyPair.privateKey, getUtf8Encoder().encode(challenge.challenge)));
+    const response = await fetch(`${o.door}/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pubkey: signer.address, challenge: challenge.challenge, signature }) });
+    const body = await response.json().catch(() => ({}));
+    if (!body.token) throw new Error(`login refused for ${signer.address}: ${response.status}`);
+    doorTokens.set(signer.address, body.token);
+  }
+  return doorTokens.get(signer.address);
+}
+/** Where `signer` sends rollup transactions: through the door with its own token in a Tee circle. */
+const rollupFor = async (signer) => (tee && o.send ? rpcFor(`${o.door}/?token=${await login(signer)}`) : er);
+async function doorCall(method, params, token) {
+  const response = await fetch(`${o.door}/?token=${token}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+  return response.json().catch(() => ({ error: `${response.status}` }));
+}
+const inRollup = async (label, instructions, signer, extra = []) => send(o, await rollupFor(signer), `ER ${label}`, instructions, signer, extra);
+const onMainnet = (label, instructions, signer, extra = []) => send(o, l1, `L1 ${label}`, instructions, signer, extra);
+
+// ---- 0. Fresh wallets and a USDC of our own -----------------------------
+async function wallet(sol) {
+  const signer = await generateKeyPairSigner();
+  if (o.send) {
+    const signature = await l1.requestAirdrop(signer.address, lamports(BigInt(sol) * 1_000_000_000n)).send();
+    await until("the airdrop", async () => (await l1.getSignatureStatuses([signature]).send()).value[0]?.confirmationStatus ?? null, (s) => s === "confirmed" || s === "finalized", 30);
+  }
+  return signer;
+}
+if (o.send && (await accountBytes(l1, await chit.configPda(program)))) throw new Error(`the program at ${program} is already initialised; this run wants a fresh deployment`);
+// The admin is also the reporter, the attester, the organiser and the key that pays top-ups.
+const admin = await wallet(50);
+const members = [await wallet(5), await wallet(5), await wallet(5)];
+const [A, B, C] = members;
+const usdc = await createMint(o, l1, admin, 6);
+const start = 100n * USDC;
+for (const member of members) await mintTo(o, l1, admin, usdc, member.address, start);
+const atas = await Promise.all(members.map((m) => chit.ataPda(m.address, usdc)));
+
+// ---- 1. Config, the sponsor, the reference --------------------------------
+await onMainnet("init_config (delegates the sponsor)", [await chit.initConfig(program, { admin: admin.address, validator, reporter: admin.address, attester: admin.address, usdcMint: usdc, practiceMint: ZERO_ADDRESS, altMints: [ZERO_ADDRESS, ZERO_ADDRESS] })], admin);
+const sponsor = await chit.sponsorPda(program);
+check("the sponsor is delegated on mainnet", o.send && (await accountBytes(l1, sponsor))?.owner === DELEGATION_PROGRAM_ID);
+
+// A fresh local validator starts the ephemeral SPL program's rent pool empty.
+await onMainnet("fund the ephemeral SPL rent pool (local only)", [transferInstruction(admin.address, await topUpRentPoolPda(), 100_000_000)], admin);
+const sponsorBefore = o.send ? await lamportsOn(er, sponsor) : 0n;
+await onMainnet("top up the sponsor (deploy.mjs does the same)", [await topUp(admin.address, sponsor, 10_000_000n)], admin);
+const sponsorAfter = await until("the sponsor's top-up in the rollup", () => lamportsOn(er, sponsor), (l) => l >= sponsorBefore + 10_000_000n, 30);
+check("a top-up from mainnet reaches the delegated sponsor in the rollup", sponsorAfter !== null, `${sponsorBefore} -> ${sponsorAfter} lamports`);
+
+await inRollup("init_ref (Ref, an ephemeral account the sponsor pays for)", [await chit.initRef(program, { reporter: admin.address })], admin);
+const ref = await chit.refPda(program);
+check("Ref exists in the rollup and not on mainnet", o.send && (await accountBytes(er, ref))?.owner === program && (await accountBytes(l1, ref)) === null);
+/** One dollar is one USDC; posted as chitd's reporter would, just before a round opens. */
+const postUsd = async () => inRollup("post_ref (slot 0: USD)", [await chit.postRef(program, { reporter: admin.address, slot: 0, value: chit.PRICE_SCALE, confidence: 0n, publishTime: (await clock(er)) - 1, flags: 0 })], admin);
+
+// ---- 2. A circle: attest, create, join, draw, activate -------------------
+for (const member of members) {
+  const sgt = (await generateKeyPairSigner()).address; // stands in for the member's Genesis Token
+  await onMainnet(`attest ${member.address.slice(0, 6)}`, [await chit.attest(program, { attester: admin.address, wallet: member.address, sgtMint: sgt })], admin);
+}
+const now = await clock(l1);
+const terms = { id: BigInt(now), unit: 0, seatsMax: 3, mode: chit.MODE.auction, sealing: tee ? SEALING.tee : SEALING.commitReveal, altIndex: chit.CONSTANTS.noAlt, contributionUnits: 10_000_000n, stake: 5n * USDC, period: 60, window: 40, onTime: 20, fillDeadline: now + 900, maxDiscountBps: 3_000, lateBps: 500, holdbackBps: 2_000, holdbackNewBps: 5_000 };
+const circle = await chit.circlePda(program, admin.address, terms.id);
+const book = await chit.bookPda(program, circle);
+const vault = await chit.vaultPda(program, circle, usdc);
+await onMainnet("create_circle (3 seats, 10 USD a round, 0.03 SOL prefund)", [await chit.createCircle(program, { organiser: admin.address, terms, mint: usdc })], admin);
+const created = o.send ? await circleOn(l1) : null;
+check("the circle forms on mainnet, owned by the program", created?.owner === program && created.state.status === STATUS.forming);
+
+// B authorises a session key in its join transaction, as the app does.
+const session = await createSession(program, B.address, 3_600, await clock(l1));
+for (const [i, member] of members.entries()) {
+  const ixs = [await chit.join(program, { wallet: member.address, circle, mint: usdc }), await chit.deposit(program, { wallet: member.address, circle, mint: usdc, k: 0, amount: 35n * USDC })];
+  if (member === B) ixs.push(await chit.openSession(program, { owner: B.address, key: session.key.address, expiresAt: session.expiresAt }));
+  await onMainnet(`join and deposit 35 USDC, seat ${i}${member === B ? ", with a session key" : ""}`, ixs, member);
+}
+check("three seats taken, stakes and deposits in the vault", o.send && (await circleOn(l1))?.state.seats === 3 && (await tokens(vault)) === 3n * 40n * USDC);
+
+await onMainnet("start (asks the VRF program for the draw)", [await chit.start(program, { payer: admin.address, circle, seed: crypto.getRandomValues(new Uint8Array(32)) }, validator)], admin);
+const drawn = await until("the VRF drew the order (needs vrf-oracle)", () => circleOn(l1), (c) => c.state.status === STATUS.drawn, 90);
+if (o.send && !check("the VRF callback drew the order", drawn, drawn ? `order ${drawn.state.order.slice(0, 3).join(",")}` : "is vrf-oracle running against 127.0.0.1:8899?")) finish(1);
+
+await onMainnet("activate (delegates the circle and its book)", [computeUnitLimit(400_000), await chit.activate(program, { payer: admin.address, circle }, validator)], admin);
+check("the circle and the book are delegated on mainnet", o.send && (await accountBytes(l1, circle))?.owner === DELEGATION_PROGRAM_ID && (await accountBytes(l1, book))?.owner === DELEGATION_PROGRAM_ID);
+const cloned = await until("the circle in the rollup", () => circleOn(er), (c) => c.owner === program && c.state.status === STATUS.active, 30);
+check("the rollup has the circle as the program's, active", cloned);
+note(`the circle holds ${cloned?.lamports} lamports in the rollup after activation (its rent plus the 0.03 SOL prefund would be ${(6000n + 128n) * 6960n + 30_000_000n})`);
+
+// The circle pays its own commits, Live's rent, the permission and the crank: top it up first (chitd does this every pass).
+const circleBefore = o.send ? await lamportsOn(er, circle) : 0n;
+await onMainnet("top up the circle (the delegated fee payer)", [await topUp(admin.address, circle, 20_000_000n)], admin);
+const circleAfter = await until("the circle's top-up in the rollup", () => lamportsOn(er, circle), (l) => l >= circleBefore + 20_000_000n, 30);
+check("a top-up reaches the delegated circle in the rollup", circleAfter !== null, `${circleBefore} -> ${circleAfter} lamports`);
+
+// ---- 3. The rollup: seal, crank, credit ------------------------------------
+await inRollup(`seal (Live${tee ? ", and the book's private permission with no members" : ""})`, [await chit.seal(program, { payer: admin.address, circle })], admin);
+const live = await chit.livePda(program, circle);
+check("Live exists in the rollup only", o.send && (await accountBytes(er, live))?.owner === program && (await accountBytes(l1, live)) === null);
+if (tee) {
+  const permission = o.send ? await accountBytes(er, await chit.permissionPda(book)) : null;
+  check("the book's permission exists in the rollup and is private", permission?.owner === chit.PERMISSION_PROGRAM_ID && permission.data[34] === 1, `${permission?.data.length} bytes`);
+}
+if (hydra) {
+  await inRollup("schedule (the Hydra crank that ticks)", [await chit.schedule(program, { circle })], admin);
+  check("the crank exists in the rollup", o.send && (await accountBytes(er, await chit.crankPda(circle))) !== null);
+}
+for (const member of members) await inRollup("credit", [await chit.credit(program, { circle, wallet: member.address })], admin);
+const credited = o.send ? await circleOn(er) : null;
+check("every seat holds its 35 USDC in the rollup", credited?.state.seat.every((seat) => seat.bal[0] === 35n * USDC));
+
+// ---- 4. Rounds ------------------------------------------------------------
+const tick = async () => inRollup("tick", [await chit.tick(program, { circle }, validator)], admin);
+/** Waits for the crank, or ticks by hand, until `done`. */
+const advance = (label, done, seconds) => until(label, () => circleOn(er), done, hydra ? seconds + 60 : seconds, hydra ? null : tick);
+const actorOf = (member) => ({ signer: member.address, owner: member.address });
+const salts = new Map();
+/** A bid in the circle's own way: a plain discount into the sealed book, or a commitment now and its reveal later. */
+async function bid(member, seat, discountBps, as = actorOf(member), signer = member) {
+  if (tee) return inRollup(`place_bid ${discountBps} bps, seat ${seat}`, [await chit.placeBidPlain(program, { actor: as, circle, seat, discountBps }, validator)], signer);
+  const salt = crypto.getRandomValues(new Uint8Array(32));
+  salts.set(seat, { salt, discountBps, as, signer });
+  return inRollup(`place_bid (commitment), seat ${seat}`, [await chit.placeBid(program, { actor: as, circle, seat, commit: await chit.commitment(discountBps, salt, seat) })], signer);
+}
+async function revealAll(state) {
+  if (tee) return;
+  const revealsAt = o.send ? Number(state.roundOpenAt) + Number(state.window) - Math.floor(Number(state.window) / 4) : 0;
+  await until("the reveal window (last quarter)", () => clock(er), (t) => t >= revealsAt, 60);
+  for (const [seat, { salt, discountBps, as, signer }] of salts) {
+    const ix = await chit.revealBid(program, { actor: as, circle, seat, discountBps, salt });
+    const refused = await refusal(inRollup(`reveal_bid seat ${seat}`, [ix], signer));
+    if (discountBps > terms.maxDiscountBps) check("a reveal above the maximum discount is refused (BidTooHigh)", refused === String(0x700d), `refused with ${refused}`);
+    else if (refused) check(`seat ${seat}'s reveal`, false, refused);
+  }
+  salts.clear();
+}
+const seatOf = (state, member) => (state ? chit.seatOf(state, member.address) : members.indexOf(member));
+
+async function round(n, bids) {
+  await postUsd();
+  const open = await advance(`round ${n} open`, (c) => c.state.round === n && c.state.phase === PHASE.open, 90);
+  check(`round ${n} opened and every seat paid its 10 USDC from its balance`, open?.state.seat.every((seat) => seat.paidRound === n), open && `pot ${open.state.pot[0]}`);
+  const state = open?.state ?? null;
+  for (const step of bids) await step(state);
+  await revealAll(state);
+  const settled = await advance(`round ${n} settled`, (c) => c.state.round > n || c.state.phase === PHASE.done, 90);
+  return settled?.state ?? null;
+}
+
+// Round 1: A bids 500, B 300; C bids above the maximum and is refused.
+let bidSignature = null;
+const after1 = await round(1, [
+  async (s) => (bidSignature = (await bid(A, seatOf(s, A), 500))?.signature ?? null),
+  async (s) => bid(B, seatOf(s, B), 300),
+  async (s) => {
+    if (tee) {
+      const refused = await refusal(bid(C, seatOf(s, C), 3_001));
+      check("a bid above the maximum discount is refused (BidTooHigh)", refused === String(0x700d), `refused with ${refused}`);
+    } else await bid(C, seatOf(s, C), 3_001); // refused at its reveal
+  },
+  async () => {
+    if (!tee || !o.send) return;
+    // Nobody reads the sealed book through the door: not another member, not the bidder.
+    for (const [who, member] of [["another member", B], ["the bidder", A]]) {
+      const read = await doorCall("getAccountInfo", [book, { encoding: "base64" }], await login(member));
+      check(`${who} cannot read the sealed book through the door`, !read.result?.value, read.result?.value ? "returned data" : JSON.stringify(read.error ?? "no account"));
+    }
+    const bidData = getBase58Decoder().decode(new Data(chit.OPCODES.placeBid).u8(seatOf(null, A)).u16(500).done());
+    const seen = await doorCall("getTransaction", [bidSignature, { encoding: "json", maxSupportedTransactionVersion: 0 }], await login(B));
+    const exposed = (seen.result?.transaction?.message?.instructions ?? []).some((ix) => ix.data === bidData);
+    check("another member cannot read the bid from its transaction", !exposed, seen.result ? "a transaction came back without the bid" : "nothing returned");
+    const listed = await doorCall("getSignaturesForAddress", [A.address], await login(B));
+    note(`another member listing the bidder's rollup signatures gets ${listed.result ? `${listed.result.length}` : "none"}: that a wallet sent something is visible, which is why Chit does not promise to hide who bid`);
+  },
+]);
+const winner1 = after1 ? after1.seat.findIndex((seat) => seat.won === 1) : -1;
+check("round 1 went to the largest discount (A, 500 bps)", winner1 === seatOf(after1, A) && after1.discounts[0] === 500, `seat ${winner1}, ${after1?.discounts[0]} bps`);
+const committed = await until("round 1's settlement committed to mainnet", () => circleOn(l1), (c) => c.state.round === 2, 30);
+check("the settlement reached mainnet by a commit", committed);
+
+// A withdrawal: a rollup request whose commit carries an action that pays on mainnet.
+const ataA = atas[0];
+const beforeWithdraw = o.send ? await tokens(ataA) : 0n;
+await inRollup("request_withdrawal 5 USDC (commit with the pay action)", [await chit.requestWithdrawal(program, { actor: actorOf(A), circle, mint: usdc, k: 0, amount: 5n * USDC }, validator)], A);
+const paidByAction = await until("the pay action on mainnet", () => tokens(ataA), (t) => t === beforeWithdraw + 5n * USDC, 30);
+check("the post-commit action paid A's own token account on mainnet", paidByAction !== null, paidByAction === null ? "not within 30 s: the manual pay below covers it" : "");
+await onMainnet("pay by hand (the retry of the action; anyone may send it)", [await chit.pay(program, { circle, wallet: A.address, mint: usdc, k: 0 })], admin);
+check("after the retry A holds exactly the 5 USDC once", o.send && (await tokens(ataA)) === beforeWithdraw + 5n * USDC, `${o.send ? await tokens(ataA) : ""}`);
+
+// Round 2: B bids 200 with its session key, which has no lamports of its own.
+const after2 = await round(2, [
+  async (s) => {
+    const as = { signer: session.key.address, owner: B.address, session: session.pda };
+    const refused = await refusal(bid(B, seatOf(s, B), 200, as, session.key));
+    check("B's session key bids for it (no wallet prompt)", !refused, refused ?? "");
+    if (refused) await bid(B, seatOf(s, B), 200);
+  },
+]);
+check("round 2 went to B", after2?.seat[seatOf(after2, B)]?.won === 2);
+
+// Round 3, the last: no discount; C wins.
+const after3 = await round(3, []);
+check("round 3 went to C and the circle is done", after3?.seat[seatOf(after3, C)]?.won === 3 && after3.phase === PHASE.done);
+
+// ---- 5. Back to mainnet ---------------------------------------------------
+await inRollup("finish (commit and undelegate the circle and the book)", [await chit.finish(program, { circle }, validator)], admin);
+const back = await until("the circle back on mainnet, closed", () => circleOn(l1), (c) => c.owner === program && c.state.status === STATUS.closed, 60);
+check("the circle and the book are the program's again on mainnet", back && (await accountBytes(l1, book))?.owner === program);
+
+for (const [i, member] of members.entries()) await onMainnet(`pay seat ${i}`, [await chit.pay(program, { circle, wallet: member.address, mint: usdc, k: 0 })], admin);
+const finals = o.send ? await Promise.all(atas.map(tokens)) : [];
+check("the vault is empty: everyone was paid what the closed circle owed", o.send && (await tokens(vault)) === 0n);
+check("no USDC was made or lost: the members hold 300 between them", finals.reduce((a, b) => a + b, 0n) === 3n * start, finals.join(" + "));
+
+for (const [i, member] of members.entries()) await onMainnet(`record seat ${i}`, [await chit.record(program, { circle, seat: i, member: member.address })], admin);
+const records = o.send ? await Promise.all(members.map(async (m) => chit.decodeRecord((await accountBytes(l1, await chit.recordPda(program, m.address))).data))) : [];
+check("each wallet's record shows one finished circle and no default", records.length === 3 && records.every((r) => r.circlesDone === 1 && r.defaults === 0), records.map((r) => `${r.circlesDone}/${r.roundsOnTime}/${r.defaults}`).join(" "));
+
+await onMainnet("close_circle (the organiser takes the rent back)", [await chit.closeCircle(program, { organiser: admin.address, circle, mint: usdc })], admin);
+check("the circle, its book and its vault are gone", o.send && (await accountBytes(l1, circle)) === null && (await accountBytes(l1, vault)) === null);
+
+finish(0);
+
+function finish(code) {
+  if (!o.send) {
+    console.log("\nDry run complete: nothing was sent.");
+    process.exit(0);
+  }
+  const failed = results.filter((x) => !x.pass);
+  if (o.out) writeFileSync(o.out, JSON.stringify({ l1: o.l1, er: o.er, door: o.door, sealing: o.sealing, crank: o.crank, program, results }, null, 2));
+  console.log(`\n${results.length - failed.length} of ${results.length} checks passed`);
+  process.exit(failed.length || code ? 1 : 0);
+}
