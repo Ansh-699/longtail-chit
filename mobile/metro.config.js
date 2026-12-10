@@ -17,14 +17,14 @@ const uniwindConfig = withUniwindConfig(config, {
 //
 // * core/ is the app's logic and also a package of the repository's own
 //   workspace, whose install gives it a node_modules of its own (with
-//   @solana/kit 5.5.1, for its tests). Its imports resolve from this app,
-//   so the bundle holds the template's kit 8 and nothing else.
+//   @solana/kit 5.5.1, for its tests). Those links point into the
+//   repository's store, outside this project, which is all Metro watches,
+//   so core/'s imports fall through to this app's node_modules: the bundle
+//   holds the template's kit 8 and nothing else (checked on the source map).
 // * With CHIT_DEMO=1, a web build that renders the screens from the
 //   program's fixture accounts, for the README's screenshots (demo/). It
 //   swaps src/lib/platform.ts and the native-only modules for stand-ins.
 //   No Android build is affected.
-const CORE = path.resolve(__dirname, 'core') + path.sep
-const ENTRY = path.resolve(__dirname, 'index.js')
 const demo = process.env.CHIT_DEMO === '1'
 const PLATFORM = path.resolve(__dirname, 'src/lib/platform.ts')
 const STAND_INS = {
@@ -51,11 +51,9 @@ uniwindConfig.resolver.resolveRequest = (context, moduleName, platform) => {
     return ctx.resolveRequest(ctx, moduleName, platform)
   }
 
-  const fromCore = context.originModulePath.startsWith(CORE) && !context.originModulePath.includes(`${path.sep}node_modules${path.sep}`)
-  const ctx = fromCore && !moduleName.startsWith('.') ? { ...context, originModulePath: ENTRY } : context
   const resolved = defaultResolveRequest
-    ? defaultResolveRequest(ctx, moduleName, platform)
-    : ctx.resolveRequest(ctx, moduleName, platform)
+    ? defaultResolveRequest(context, moduleName, platform)
+    : context.resolveRequest(context, moduleName, platform)
   if (web && resolved.type === 'sourceFile' && resolved.filePath === PLATFORM) return { type: 'sourceFile', filePath: path.resolve(__dirname, 'demo/platform.ts') }
   return resolved
 }
