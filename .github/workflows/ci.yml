@@ -101,12 +101,19 @@ jobs:
           node-version: 24
       - run: pnpm install --frozen-lockfile
         working-directory: rollup-kit
-      - run: pnpm install --frozen-lockfile --ignore-workspace
+      # mobile/ is Solana Mobile's expo-kit-pinocchio template and its own pnpm root.
+      - run: pnpm install --frozen-lockfile
         working-directory: chit/mobile
       - run: pnpm typecheck
+        working-directory: chit/mobile
+      - name: The template's lint and format checks
+        run: pnpm lint:check && pnpm format:check
         working-directory: chit/mobile
       - run: pnpm export:android
         working-directory: chit/mobile
       - name: No key in the bundle
         working-directory: chit
         run: bash scripts/bundle-scan.sh mobile/dist/android
+      - name: The app's logic on the app's kit (8), as bundled
+        working-directory: chit
+        run: pnpm install --frozen-lockfile && pnpm test:mobile:app
