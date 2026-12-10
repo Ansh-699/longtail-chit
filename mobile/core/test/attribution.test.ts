@@ -4,7 +4,7 @@
 // too. A screen added without it, or a price added to a screen that has
 // none, fails here.
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -23,20 +23,20 @@ const PRICES = /\b(dueNow|dueText|usdcPerUnit|bidPanel|balanceOf|circleCard)\b|\
 /** On-chain pool and token data, from the Worker's token check. */
 const ONCHAIN = /\.token\(/;
 /** Screens that show no price at all. */
-const NO_PRICES = ["app/_layout.tsx", "app/(tabs)/_layout.tsx", "app/(tabs)/record.tsx", "app/practice.tsx"];
+const NO_PRICES = ["src/app/_layout.tsx", "src/app/(tabs)/_layout.tsx", "src/app/(tabs)/record.tsx", "src/app/practice.tsx"];
 
 describe("attribution", () => {
   it("names CoinGecko and GeckoTerminal as their terms ask, with links", () => {
     expect(ATTRIBUTION.coingecko).toEqual({ text: "Data by CoinGecko API", url: "https://www.coingecko.com/en/api" });
     expect(ATTRIBUTION.geckoterminal).toEqual({ text: "On-chain data provided by GeckoTerminal", url: "https://www.geckoterminal.com" });
     // The component shows the text and opens the link.
-    const parts = source("lib/parts.tsx");
+    const parts = source("src/lib/parts.tsx");
     expect(parts).toMatch(/ATTRIBUTION\.coingecko, ATTRIBUTION\.geckoterminal/);
     expect(parts).toContain("Linking.openURL(url)");
   });
 
   it("is on every screen that shows a price", () => {
-    const screens = files("app");
+    const screens = files("src/app");
     expect(screens.length).toBeGreaterThanOrEqual(9);
     for (const path of screens) {
       const text = source(path);
@@ -50,8 +50,8 @@ describe("attribution", () => {
   });
 
   it("is on the home screen widget, which shows the next contribution", () => {
-    const widget = source(relative(mobile, join(mobile, "widgets/NextDue.tsx")));
+    const widget = source("src/widgets/NextDue.tsx");
     expect(widget).toContain("text={ATTRIBUTION.coingecko.text}");
-    expect(widget).toContain('clickAction="OPEN_URI" clickActionData={{ uri: ATTRIBUTION.coingecko.url }}');
+    expect(widget).toMatch(/clickAction="OPEN_URI"\s+clickActionData=\{\{ uri: ATTRIBUTION\.coingecko\.url \}\}/);
   });
 });

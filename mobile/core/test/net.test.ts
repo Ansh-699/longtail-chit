@@ -1,9 +1,27 @@
-import { address, createKeyPairSignerFromPrivateKeyBytes, getAddressEncoder, getBase58Encoder } from "@solana/kit";
+import { readFileSync } from "node:fs";
+import {
+  address,
+  blockhash,
+  compileTransaction,
+  createKeyPairSignerFromPrivateKeyBytes,
+  createTransactionMessage,
+  getAddressEncoder,
+  getBase58Encoder,
+  getPublicKeyFromAddress,
+  getTransactionDecoder,
+  getTransactionEncoder,
+  partiallySignTransaction,
+  pipe,
+  setTransactionMessageFeePayer,
+  setTransactionMessageLifetimeUsingBlockhash,
+  verifySignature,
+  type Transaction,
+} from "@solana/kit";
 import { describe, expect, it } from "vitest";
 
 import * as push from "../push.ts";
 import * as tee from "../tee.ts";
-import { accountAddress, connect, SIGN_IN, signMessage, walletSigner, type Transact } from "../wallet.ts";
+import { signatureOf, SIWS, walletSigner } from "../wallet.ts";
 import { pushMessage, sgtMessage, workerClient, WorkerError } from "../worker.ts";
 import { fixture, memoryStore } from "./helpers.ts";
 
@@ -134,45 +152,34 @@ describe("push on the phone", () => {
 });
 
 describe("the phone wallet", () => {
-  const bytes = new Uint8Array(getAddressEncoder().encode(wallet));
-  const base64 = Buffer.from(bytes).toString("base64");
-
-  function fakeWallet() {
-    const seen: Record<string, unknown>[] = [];
-    const transact = (async (callback: (w: any) => Promise<unknown>) =>
-      callback({
-        authorize: async (input: Record<string, unknown>) => {
-          seen.push(input);
-          return { auth_token: "auth-2", accounts: [{ address: base64 }], sign_in_result: input.sign_in_payload ? { address: base64, signed_message: "bXNn", signature: "c2ln" } : undefined };
-        },
-        signTransactions: async ({ payloads }: { payloads: string[] }) => ({ signed_payloads: payloads }),
-        signMessages: async ({ payloads }: { payloads: string[] }) => ({ signed_payloads: [Buffer.concat([Buffer.from(payloads[0], "base64"), Buffer.alloc(64, 5)]).toString("base64")] }),
-      })) as unknown as Transact;
-    return { transact, seen };
-  }
-
-  it("connects and signs in with one authorisation", async () => {
-    const { transact, seen } = fakeWallet();
-    const connected = await connect(transact, "solana:devnet", "auth-1", SIGN_IN);
-    expect(connected).toEqual({ address: wallet, authToken: "auth-2", signIn: { message: "bXNn", signature: "c2ln" } });
-    expect(seen[0]).toMatchObject({ chain: "solana:devnet", auth_token: "auth-1", sign_in_payload: { statement: "Sign in to Chit" } });
-    expect(accountAddress(base64)).toBe(wallet);
-    // Without a payload the wallet only connects.
-    const plain = await connect(transact, "solana:mainnet");
-    expect(plain.signIn).toBeNull();
-    expect("sign_in_payload" in seen[1]).toBe(false);
+  it("signs a mainnet transaction through wallet-ui's signTransactions, wire bytes in and out", async () => {
+    const phone = await key();
+    const message = pipe(
+      createTransactionMessage({ version: 0 }),
+      (m) => setTransactionMessageFeePayer(phone.address, m),
+      (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash: blockhash("11111111111111111111111111111111"), lastValidBlockHeight: 0n }, m),
+    );
+    const unsigned = new Uint8Array(getTransactionEncoder().encode(compileTransaction(message)));
+    const seen: Transaction[] = [];
+    const signer = walletSigner(phone.address, async (transaction) => {
+      seen.push(transaction);
+      return partiallySignTransaction([phone.keyPair], transaction);
+    });
+    expect(signer.address).toBe(phone.address);
+    const signed = getTransactionDecoder().decode(await signer.signTransaction(unsigned, "solana:devnet"));
+    // The wallet was handed the transaction the app built, and its signature is over that message.
+    expect(seen.map((t) => t.messageBytes)).toEqual([signed.messageBytes]);
+    expect(await verifySignature(await getPublicKeyFromAddress(phone.address), signed.signatures[phone.address]!, signed.messageBytes)).toBe(true);
   });
 
-  it("signs a transaction and a message through the same wallet", async () => {
-    const { transact, seen } = fakeWallet();
-    const connected = await connect(transact, "solana:devnet");
-    const tokens: string[] = [];
-    const signer = walletSigner(transact, connected, (token) => tokens.push(token));
-    expect(signer.address).toBe(wallet);
-    expect(await signer.signTransaction(new Uint8Array([1, 2, 3]), "solana:devnet")).toEqual(new Uint8Array([1, 2, 3]));
-    expect(tokens).toEqual(["auth-2"]);
-    // The signature is the last 64 bytes of what the wallet returns.
-    expect(await signMessage(transact, connected, "solana:devnet", "hello")).toEqual(new Uint8Array(64).fill(5));
-    expect(seen.length).toBe(3);
+  it("takes the signature from what the wallet returns for a message", () => {
+    const signature = new Uint8Array(64).fill(5);
+    expect(signatureOf(new Uint8Array([...new TextEncoder().encode("hello"), ...signature]))).toEqual(signature);
+    expect(signatureOf(signature)).toEqual(signature);
+  });
+
+  it("names the app's own scheme in Privy's sign-in message", () => {
+    const { expo } = JSON.parse(readFileSync(new URL("../../app.json", import.meta.url), "utf8"));
+    expect([SIWS.domain, SIWS.uri]).toEqual([expo.scheme, `${expo.scheme}://privy-login`]);
   });
 });

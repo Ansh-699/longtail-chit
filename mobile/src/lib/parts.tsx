@@ -1,0 +1,65 @@
+/** Small shared pieces of the screens. */
+import React from "react";
+import { ActivityIndicator, Linking, Pressable, Text, View } from "react-native";
+
+import { ATTRIBUTION } from "../../core/model.ts";
+import { useApp } from "./app.tsx";
+import { color, ui } from "./theme.ts";
+
+export function Button({ label, onPress, quiet, disabled }: { label: string; onPress: () => void; quiet?: boolean; disabled?: boolean }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress} style={[quiet ? ui.buttonQuiet : ui.button, disabled && { opacity: 0.45 }]}>
+      <Text style={quiet ? ui.buttonQuietText : ui.buttonText}>{label}</Text>
+    </Pressable>
+  );
+}
+
+/** What the app is doing, or what went wrong, above whatever screen is open. */
+export function Status() {
+  const { busy, error, clearError } = useApp();
+  if (busy)
+    return (
+      <View style={[ui.card, ui.row]} accessibilityLiveRegion="polite">
+        <Text style={ui.text}>{busy}…</Text>
+        <ActivityIndicator color={color.accent} />
+      </View>
+    );
+  if (error)
+    return (
+      <Pressable onPress={clearError} style={[ui.card, { borderColor: color.bad }]} accessibilityRole="alert">
+        <Text style={ui.error}>{error}</Text>
+        <Text style={ui.muted}>Tap to dismiss</Text>
+      </Pressable>
+    );
+  return null;
+}
+
+/** A bar from 0 to 1. */
+export function Bar({ value, label }: { value: number; label: string }) {
+  const share = Math.max(0, Math.min(1, value));
+  return (
+    <View accessibilityRole="progressbar" accessibilityLabel={label} accessibilityValue={{ min: 0, max: 100, now: Math.round(share * 100) }} style={{ height: 8, borderRadius: 4, backgroundColor: color.line, overflow: "hidden", marginTop: 8 }}>
+      <View style={{ width: `${share * 100}%`, height: 8, backgroundColor: share === 0 ? color.bad : share < 1 ? color.warn : color.accent }} />
+    </View>
+  );
+}
+
+/**
+ * CoinGecko's credit, linked: on every screen that shows a price or an
+ * amount worked out from one. `onchain` adds GeckoTerminal's, for pool and
+ * token data.
+ */
+export function Attribution({ onchain }: { onchain?: boolean }) {
+  const credits = onchain ? [ATTRIBUTION.coingecko, ATTRIBUTION.geckoterminal] : [ATTRIBUTION.coingecko];
+  return (
+    <View>
+      {credits.map(({ text, url }) => (
+        <Text key={url} accessibilityRole="link" onPress={() => void Linking.openURL(url)} style={ui.attribution}>
+          {text}
+        </Text>
+      ))}
+    </View>
+  );
+}
+
+export const short = (address: string) => `${address.slice(0, 4)}…${address.slice(-4)}`;

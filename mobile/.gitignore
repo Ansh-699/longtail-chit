@@ -41,3 +41,7 @@ app-example
 # generated native folders
 /ios
 /android
+
+# Chit: the release keystore and the Firebase file come from EAS secrets
+*.keystore
+google-services.json
