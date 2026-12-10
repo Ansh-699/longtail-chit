@@ -378,7 +378,9 @@ fn start_refuses_any_queue_but_the_default() {
         assert_err(world.env.send_payer(ix), KitError::InvalidAccount);
     }
     assert_eq!(world.circle(&c).status, STATUS_FORMING);
-    let meta = world.start(&c, [5; 32]).expect("start on the default queue");
+    let meta = world
+        .start(&c, [5; 32])
+        .expect("start on the default queue");
     assert_eq!(recorded_calls(&meta, &vrf::VRF_PROGRAM_ID).len(), 1);
 }
 

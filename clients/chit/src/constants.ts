@@ -85,9 +85,11 @@ export const PRICE_SCALE = BigInt(CONSTANTS.priceScale);
 export const BPS = BigInt(CONSTANTS.bps);
 export const U64_MAX = (1n << 64n) - 1n;
 
-/** MagicBlock's VRF program and its default mainnet-layer queue. */
+/** MagicBlock's VRF program and its default mainnet-layer queue, the only one `start` accepts. */
 export const VRF_PROGRAM_ID = address("Vrf1RNUjXmQGjmQrQLvJHs9SNkvDJEsRVFPkfSQUwGz");
 export const VRF_QUEUE_ID = address("Cuj97ggrhhidhbu39TijNVqE74xvKJ69gDervRUXAxGh");
+/** The queue the vrf-oracle of MagicBlock's local validators serves: only a program built with `local-vrf` accepts it, for a local rollup. */
+export const VRF_TEST_QUEUE_ID = address("GKE6d7iv8kCBrsxr78W3xVdjGLLLJnxsGiuzrsZCGEvb");
 export const SLOT_HASHES_ID = address("SysvarS1otHashes111111111111111111111111111");
 /** Hydra, the rollup's crank program. */
 export const HYDRA_PROGRAM_ID = address("eHyd5BU8QffvHi4GnXwxrK4WpS7pM2x9UGKHBWii7mf");

@@ -165,12 +165,14 @@ export async function leave(program: Address, a: { wallet: Address; circle: Addr
 
 /**
  * 7. Mainnet, anyone, once the circle is full or past its fill deadline. In
- * rollup mode it asks the VRF program for the draw; in local mode `seed` is
- * the draw (tests only).
+ * rollup mode it asks the VRF program for the draw on MagicBlock's default
+ * queue (the program refuses any other; `queue` is for a `local-vrf` build on
+ * a local rollup, `VRF_TEST_QUEUE_ID`); in local mode `seed` is the draw
+ * (tests only).
  */
-export async function start(program: Address, a: { payer: Address; circle: Address; seed: Uint8Array }, validator?: Validator): Promise<Instruction> {
+export async function start(program: Address, a: { payer: Address; circle: Address; seed: Uint8Array; queue?: Address }, validator?: Validator): Promise<Instruction> {
   if (a.seed.length !== 32) throw new Error("the seed is 32 bytes");
-  const vrf = rollup(validator) ? [r(await programIdentityPda(program)), w(VRF_QUEUE_ID), r(SYSTEM_PROGRAM_ID), r(SLOT_HASHES_ID), r(VRF_PROGRAM_ID)] : [];
+  const vrf = rollup(validator) ? [r(await programIdentityPda(program)), w(a.queue ?? VRF_QUEUE_ID), r(SYSTEM_PROGRAM_ID), r(SLOT_HASHES_ID), r(VRF_PROGRAM_ID)] : [];
   return instruction(program, new Data(OPCODES.start).raw(a.seed), [ws(a.payer), r(await configPda(program)), w(a.circle), ...vrf]);
 }
 

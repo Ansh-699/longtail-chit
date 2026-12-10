@@ -5,16 +5,16 @@
 // circle closed). One refusal (a bid above the maximum) and one retry of a
 // post-commit action by hand. Exit code 1 if any check fails.
 //
-//   ID=<any address: the local validator loads the program there, no keypair needed>
-//   CHIT_PROGRAM_ID=$ID cargo build-sbf --manifest-path programs/chit/Cargo.toml --features bpf-entrypoint --sbf-out-dir target/e2e
-//   LOCAL_ROLLUP_PRIVATE=1 ../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so" -- bash -c '
-//     vrf-oracle --rpc-url http://127.0.0.1:8899 --websocket-url ws://127.0.0.1:8900 & oracle=$!
-//     node scripts/local-e2e.mjs --program "$0" --send; status=$?
-//     kill $oracle; exit $status' "$ID"
+//   ID=$(solana-keygen pubkey <a throwaway keypair under target/e2e>)
+//   CHIT_PROGRAM_ID=$ID cargo build-sbf --manifest-path programs/chit/Cargo.toml \
+//     --features bpf-entrypoint,local-vrf --sbf-out-dir target/e2e
+//   LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base ../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so" -- \
+//     node scripts/local-e2e.mjs --program "$ID" --send
 //
 // The program must be built with the address it is loaded at (the VRF
-// identities are derived from it at compile time); target/e2e keeps that
-// build apart from target/deploy, which the LiteSVM tests load.
+// identities are derived from it at compile time) and with `local-vrf`;
+// target/e2e keeps that build apart from target/deploy, which the LiteSVM
+// tests load.
 //
 // Options: --sealing tee|commit-reveal (default tee), --crank manual|hydra
 // (default manual), --door <url> (default http://127.0.0.1:6699), --out <file>.
@@ -22,22 +22,23 @@
 //
 // What it needs besides the two validators local-rollup.sh starts:
 //
-// * The VRF oracle, always. `start` asks MagicBlock's VRF program for the
-//   draw and only that program can sign `on_draw`, so the draw has no manual
-//   path: without the oracle the run stops at "the VRF drew the order".
-//   `vrf-oracle` ships in @magicblock-labs/ephemeral-validator; the command
-//   above is how `mb-stack --vrf` starts it. The base validator already
-//   holds its queue (Cuj97ggrhhidhbu39TijNVqE74xvKJ69gDervRUXAxGh).
+// * The VRF oracle on Solana, always (LOCAL_ROLLUP_VRF=base). `start` asks
+//   MagicBlock's VRF program for the draw and only that program can sign
+//   `on_draw`, so the draw has no manual path. A deployed Chit asks only
+//   MagicBlock's default queue (Cuj97gg…), which no local oracle serves:
+//   the base validator holds a copy of it, but its oracle is MagicBlock's
+//   (a request there went unanswered for 90 s on 10 Dec 2026). The local
+//   `vrf-oracle` runs as paywJi…, whose queue 0 is GKE6d7iv…
+//   (`VRF_TEST_QUEUE_ID`), so this script asks that one, and only a
+//   `local-vrf` build accepts it.
 // * The query filtering service on 127.0.0.1:6699 for --sealing tee
 //   (LOCAL_ROLLUP_PRIVATE=1 starts it). Every rollup transaction then goes
 //   through it with the signer's login token, as on a private rollup, and
 //   the privacy checks read the book through it. --sealing commit-reveal
 //   needs nothing beyond the two validators and the VRF oracle.
-// * A Hydra cranker only with --crank hydra:
-//     HYDRA_CRANKER_KEYPAIR=<keypair> hydra-cranker --ephemeral --rpc-url http://127.0.0.1:7799 \
-//       --ws-url ws://127.0.0.1:7800 --prometheus-port 9797
-//   (`mb-stack --cranker`). The default, --crank manual, sends `tick`
-//   itself: it is permissionless, so a direct call replaces the crank.
+// * Hydra's crank runner only with --crank hydra (LOCAL_ROLLUP_CRANKER=1).
+//   The default, --crank manual, sends `tick` itself: it is permissionless,
+//   so a direct call replaces the crank.
 // * Not chitd: the script posts the reference value itself (`post_ref`, as
 //   chitd's reporter would), tops up the fee payers (as chitd's scheduler
 //   would), and sends `credit`, `tick`, `pay` and `record` by hand.
@@ -192,15 +193,22 @@ for (const [i, member] of members.entries()) {
 }
 check("three seats taken, stakes and deposits in the vault", o.send && (await circleOn(l1))?.state.seats === 3 && (await tokens(vault)) === 3n * 40n * USDC);
 
-await onMainnet("start (asks the VRF program for the draw)", [await chit.start(program, { payer: admin.address, circle, seed: crypto.getRandomValues(new Uint8Array(32)) }, validator)], admin);
-const drawn = await until("the VRF drew the order (needs vrf-oracle)", () => circleOn(l1), (c) => c.state.status === STATUS.drawn, 90);
-if (o.send && !check("the VRF callback drew the order", drawn, drawn ? `order ${drawn.state.order.slice(0, 3).join(",")}` : "is vrf-oracle running against 127.0.0.1:8899?")) finish(1);
+// The draw is Chit's only randomness, asked for on Solana while the circle is still the program's.
+const startIx = (seed) => chit.start(program, { payer: admin.address, circle, seed, queue: chit.VRF_TEST_QUEUE_ID }, validator);
+const asked = await onMainnet("start (asks the VRF program for the draw, on Solana)", [await startIx(crypto.getRandomValues(new Uint8Array(32)))], admin);
+const askedAt = Date.now();
+const drawn = await until("the VRF drew the order (needs the base vrf-oracle)", () => circleOn(l1), (c) => c.state.status === STATUS.drawn, 90);
+if (o.send && !check("the local oracle answered on Solana and the callback drew the order", drawn?.owner === program, drawn ? `order ${drawn.state.order.slice(0, 3).join(",")}, about ${Date.now() - askedAt} ms after start was confirmed (${asked?.ms} ms)` : "is LOCAL_ROLLUP_VRF=base set, and the program built with local-vrf?")) finish(1);
 
 await onMainnet("activate (delegates the circle and its book)", [computeUnitLimit(400_000), await chit.activate(program, { payer: admin.address, circle }, validator)], admin);
 check("the circle and the book are delegated on mainnet", o.send && (await accountBytes(l1, circle))?.owner === DELEGATION_PROGRAM_ID && (await accountBytes(l1, book))?.owner === DELEGATION_PROGRAM_ID);
 const cloned = await until("the circle in the rollup", () => circleOn(er), (c) => c.owner === program && c.state.status === STATUS.active, 30);
 check("the rollup has the circle as the program's, active", cloned);
 note(`the circle holds ${cloned?.lamports} lamports in the rollup after activation (its rent plus the 0.03 SOL prefund would be ${(6000n + 128n) * 6960n + 30_000_000n})`);
+// Once delegated, no randomness can be asked for again: not on Solana, where the delegation program owns the circle, and not in the rollup.
+const againL1 = await refusal(onMainnet("start again on Solana, once delegated", [await startIx(new Uint8Array(32).fill(1))], admin));
+const againEr = await refusal(inRollup("start in the rollup", [await startIx(new Uint8Array(32).fill(2))], admin));
+check("no randomness can be asked for once the circle is delegated", againL1 !== null && againEr !== null, `Solana: ${againL1}; rollup: ${againEr}`);
 
 // The circle pays its own commits, Live's rent, the permission and the crank: top it up first (chitd does this every pass).
 const circleBefore = o.send ? await lamportsOn(er, circle) : 0n;

@@ -15,6 +15,11 @@ default = []
 bpf-entrypoint = []
 # The LiteSVM tests, which need the built `.so`.
 runtime-tests = []
+# A local rollup only: `start` asks the test queue the vrf-oracle of
+# MagicBlock's local validators serves instead of the default queue, which
+# no local oracle answers. That oracle's key ships in the binary, so a build
+# with this feature must never be deployed (`circle::VRF_QUEUE`).
+local-vrf = []
 
 [dependencies]
 rollup-kit = { path = "../../../rollup-kit/crates/rollup-kit", features = ["per"] }
