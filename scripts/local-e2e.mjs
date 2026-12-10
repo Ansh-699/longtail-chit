@@ -81,8 +81,8 @@ function check(name, pass, detail = "") {
 }
 const note = (text) => o.send && console.log(`      ${text}`);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-/** Polls `read` until `done(value)`, running `between` after each miss. Returns the value, or null on timeout. */
-async function until(label, read, done, seconds = 60, between = null) {
+/** Polls `read` every `pollMs` until `done(value)`, running `between` after each miss. Returns the value, or null on timeout. */
+async function until(label, read, done, seconds = 60, between = null, pollMs = 1000) {
   if (!o.send) return console.log(`[dry-run] wait: ${label}`), null;
   const deadline = Date.now() + seconds * 1000;
   for (;;) {
@@ -90,8 +90,26 @@ async function until(label, read, done, seconds = 60, between = null) {
     if (value !== null && done(value)) return value;
     if (Date.now() > deadline) return console.log(`      timed out after ${seconds} s: ${label}`), null;
     if (between) await between().catch((error) => console.log(`      (${String(error.message).split("\n")[0]})`));
-    await wait(1000);
+    await wait(pollMs);
   }
+}
+
+// ---- what the run measures (docs/cost.md) ----------------------------------
+/** Milliseconds from an event this client saw confirmed to its effect on the other layer, polled every 100 ms. */
+const latency = {};
+async function timed(name, label, read, done, seconds, since = Date.now()) {
+  const value = await until(label, read, done, seconds, null, 100);
+  if (value !== null) latency[name] = Date.now() - since;
+  return value;
+}
+/** Rollup balances of the fee payers at each milestone; the differences are what each step cost them. */
+const ledger = [];
+async function snap(at, payers) {
+  if (!o.send) return;
+  const row = { at };
+  for (const [name, account] of Object.entries(payers)) row[name] = String(await lamportsOn(er, account));
+  ledger.push(row);
+  note(`${at}: ${Object.entries(payers).map(([name]) => `${name} ${row[name]}`).join(", ")} lamports in the rollup`);
 }
 const circleOn = async (rpc) => {
   const account = await accountBytes(rpc, circle);
@@ -164,13 +182,15 @@ check("the sponsor is delegated on mainnet", o.send && (await accountBytes(l1, s
 // A fresh local validator starts the ephemeral SPL program's rent pool empty.
 await onMainnet("fund the ephemeral SPL rent pool (local only)", [transferInstruction(admin.address, await topUpRentPoolPda(), 100_000_000)], admin);
 const sponsorBefore = o.send ? await lamportsOn(er, sponsor) : 0n;
+await snap("after init_config", { sponsor });
 await onMainnet("top up the sponsor (deploy.mjs does the same)", [await topUp(admin.address, sponsor, 10_000_000n)], admin);
-const sponsorAfter = await until("the sponsor's top-up in the rollup", () => lamportsOn(er, sponsor), (l) => l >= sponsorBefore + 10_000_000n, 30);
-check("a top-up from mainnet reaches the delegated sponsor in the rollup", sponsorAfter !== null, `${sponsorBefore} -> ${sponsorAfter} lamports`);
+const sponsorAfter = await timed("sponsorTopUp", "the sponsor's top-up in the rollup", () => lamportsOn(er, sponsor), (l) => l >= sponsorBefore + 10_000_000n, 30);
+check("a top-up from mainnet reaches the delegated sponsor in the rollup", sponsorAfter !== null, `${sponsorBefore} -> ${sponsorAfter} lamports, ${latency.sponsorTopUp} ms after the mainnet transaction`);
 
 await inRollup("init_ref (Ref, an ephemeral account the sponsor pays for)", [await chit.initRef(program, { reporter: admin.address })], admin);
 const ref = await chit.refPda(program);
 check("Ref exists in the rollup and not on mainnet", o.send && (await accountBytes(er, ref))?.owner === program && (await accountBytes(l1, ref)) === null);
+await snap("after init_ref", { sponsor });
 /** One dollar is one USDC; posted as chitd's reporter would, just before a round opens. */
 const postUsd = async () => inRollup("post_ref (slot 0: USD)", [await chit.postRef(program, { reporter: admin.address, slot: 0, value: chit.PRICE_SCALE, confidence: 0n, publishTime: (await clock(er)) - 1, flags: 0 })], admin);
 
@@ -199,10 +219,11 @@ check("three seats taken, stakes and deposits in the vault", o.send && (await ci
 
 // The draw is Chit's only randomness, asked for on Solana while the circle is still the program's.
 const startIx = (seed) => chit.start(program, { payer: admin.address, circle, seed, queue: chit.VRF_TEST_QUEUE_ID }, validator);
-const asked = await onMainnet("start (asks the VRF program for the draw, on Solana)", [await startIx(crypto.getRandomValues(new Uint8Array(32)))], admin);
-const askedAt = Date.now();
-const drawn = await until("the VRF drew the order (needs the base vrf-oracle)", () => circleOn(l1), (c) => c.state.status === STATUS.drawn, 90);
-if (o.send && !check("the local oracle answered on Solana and the callback drew the order", drawn?.owner === program, drawn ? `order ${drawn.state.order.slice(0, 3).join(",")}, about ${Date.now() - askedAt} ms after start was confirmed (${asked?.ms} ms)` : "is LOCAL_ROLLUP_VRF=base set, and the program built with local-vrf?")) finish(1);
+const startPayer = o.send ? await lamportsOn(l1, admin.address) : 0n;
+await onMainnet("start (asks the VRF program for the draw, on Solana)", [await startIx(crypto.getRandomValues(new Uint8Array(32)))], admin);
+note(`the request cost its payer ${startPayer - (o.send ? await lamportsOn(l1, admin.address) : 0n)} lamports on Solana, the 5,000 fee included`);
+const drawn = await timed("vrfCallback", "the VRF drew the order (needs the base vrf-oracle)", () => circleOn(l1), (c) => c.state.status === STATUS.drawn, 90);
+if (o.send && !check("the local oracle answered on Solana and the callback drew the order", drawn?.owner === program, drawn ? `order ${drawn.state.order.slice(0, 3).join(",")}, ${latency.vrfCallback} ms after start was confirmed` : "is LOCAL_ROLLUP_VRF=base set, and the program built with local-vrf?")) finish(1);
 
 await onMainnet("activate (delegates the circle and its book)", [computeUnitLimit(400_000), await chit.activate(program, { payer: admin.address, circle }, validator)], admin);
 check("the circle and the book are delegated on mainnet", o.send && (await accountBytes(l1, circle))?.owner === DELEGATION_PROGRAM_ID && (await accountBytes(l1, book))?.owner === DELEGATION_PROGRAM_ID);
@@ -217,9 +238,10 @@ check("no randomness can be asked for once the circle is delegated", againL1 ===
 
 // The circle pays its own commits, Live's rent, the permission and the crank: top it up first (chitd does this every pass).
 const circleBefore = o.send ? await lamportsOn(er, circle) : 0n;
+await snap("after activate", { circle });
 await onMainnet("top up the circle (the delegated fee payer)", [await topUp(admin.address, circle, 20_000_000n)], admin);
-const circleAfter = await until("the circle's top-up in the rollup", () => lamportsOn(er, circle), (l) => l >= circleBefore + 20_000_000n, 30);
-check("a top-up reaches the delegated circle in the rollup", circleAfter !== null, `${circleBefore} -> ${circleAfter} lamports`);
+const circleAfter = await timed("circleTopUp", "the circle's top-up in the rollup", () => lamportsOn(er, circle), (l) => l >= circleBefore + 20_000_000n, 30);
+check("a top-up reaches the delegated circle in the rollup", circleAfter !== null, `${circleBefore} -> ${circleAfter} lamports, ${latency.circleTopUp} ms after the mainnet transaction`);
 
 // ---- 3. The rollup: seal, crank, credit ------------------------------------
 await inRollup(`seal (Live${tee ? ", and the book's private permission with no members" : ""})`, [await chit.seal(program, { payer: admin.address, circle })], admin);
@@ -229,9 +251,13 @@ if (tee) {
   const permission = o.send ? await accountBytes(er, await chit.permissionPda(book)) : null;
   check("the book's permission exists in the rollup and is private", permission?.owner === chit.PERMISSION_PROGRAM_ID && permission.data[34] === 1, `${permission?.data.length} bytes`);
 }
+await snap("after seal", { circle });
+const crank = await chit.crankPda(circle);
 if (hydra) {
   await inRollup("schedule (the Hydra crank that ticks)", [await chit.schedule(program, { circle })], admin);
-  check("the crank exists in the rollup", o.send && (await accountBytes(er, await chit.crankPda(circle))) !== null);
+  const crankAccount = o.send ? await accountBytes(er, crank) : null;
+  check("the crank exists in the rollup, owned by Hydra", crankAccount?.owner === chit.HYDRA_PROGRAM_ID, `${crankAccount?.data.length} bytes, ${crankAccount?.lamports} lamports`);
+  await snap("after schedule", { circle, crank });
 }
 for (const member of members) await inRollup("credit", [await chit.credit(program, { circle, wallet: member.address })], admin);
 const credited = o.send ? await circleOn(er) : null;
@@ -264,14 +290,33 @@ async function revealAll(state) {
 }
 const seatOf = (state, member) => (state ? chit.seatOf(state, member.address) : members.indexOf(member));
 
+/** When this client saw the tick that settled the last round confirmed (manual crank only). */
+let settleTickAt = null;
 async function round(n, bids) {
   await postUsd();
   const open = await advance(`round ${n} open`, (c) => c.state.round === n && c.state.phase === PHASE.open, 90);
-  check(`round ${n} opened and every seat paid its 10 USDC from its balance`, open?.state.seat.every((seat) => seat.paidRound === n), open && `pot ${open.state.pot[0]}`);
+  const dueAt = open ? Number(open.state.startAt) + (n - 1) * Number(open.state.period) : 0;
+  check(`round ${n} opened and every seat paid its 10 USDC from its balance`, open?.state.seat.every((seat) => seat.paidRound === n), open && `pot ${open.state.pot[0]}, opened ${Number(open.state.roundOpenAt) - dueAt} s after it was due`);
   const state = open?.state ?? null;
   for (const step of bids) await step(state);
   await revealAll(state);
+  const payers = hydra ? { circle, crank } : { circle };
+  await snap(`round ${n}: bids in, before the settlement`, payers);
+  const closesAt = state ? Number(state.roundOpenAt) + Number(state.window) : 0;
+  if (!hydra && state) {
+    // One tick as soon as the window has closed, so the commit can be timed from it.
+    await until(`round ${n}'s window closes`, () => clock(er), (t) => t >= closesAt, 90);
+    settleTickAt = await tick().then(
+      () => Date.now(),
+      (error) => {
+        note(`(the settling tick failed: ${String(error.message).split("\n")[0]})`);
+        return null;
+      },
+    );
+  }
   const settled = await advance(`round ${n} settled`, (c) => c.state.round > n || c.state.phase === PHASE.done, 90);
+  if (settled) note(`round ${n} settled; the rollup's clock read ${(await clock(er)) - closesAt} s past the window's close when this client saw it`);
+  await snap(`round ${n} settled, its commit scheduled`, payers);
   return settled?.state ?? null;
 }
 
@@ -303,15 +348,17 @@ const after1 = await round(1, [
 ]);
 const winner1 = after1 ? after1.seat.findIndex((seat) => seat.won === 1) : -1;
 check("round 1 went to the largest discount (A, 500 bps)", winner1 === seatOf(after1, A) && after1.discounts[0] === 500, `seat ${winner1}, ${after1?.discounts[0]} bps`);
-const committed = await until("round 1's settlement committed to mainnet", () => circleOn(l1), (c) => c.state.round === 2, 30);
-check("the settlement reached mainnet by a commit", committed);
+const committed = await timed("settlementCommit", "round 1's settlement committed to mainnet", () => circleOn(l1), (c) => c.state.round === 2, 30, settleTickAt ?? Date.now());
+check("the settlement reached mainnet by a commit", committed, `${latency.settlementCommit} ms after ${settleTickAt ? "the settling tick was confirmed" : "the rollup was seen settled"}`);
 
 // A withdrawal: a rollup request whose commit carries an action that pays on mainnet.
 const ataA = atas[0];
 const beforeWithdraw = o.send ? await tokens(ataA) : 0n;
+await snap("before request_withdrawal", { circle });
 await inRollup("request_withdrawal 5 USDC (commit with the pay action)", [await chit.requestWithdrawal(program, { actor: actorOf(A), circle, mint: usdc, k: 0, amount: 5n * USDC }, validator)], A);
-const paidByAction = await until("the pay action on mainnet", () => tokens(ataA), (t) => t === beforeWithdraw + 5n * USDC, 30);
-check("the post-commit action paid A's own token account on mainnet", paidByAction !== null, paidByAction === null ? "not within 30 s: the manual pay below covers it" : "");
+const paidByAction = await timed("withdrawalAction", "the pay action on mainnet", () => tokens(ataA), (t) => t === beforeWithdraw + 5n * USDC, 30);
+check("the post-commit action paid A's own token account on mainnet", paidByAction !== null, paidByAction === null ? "not within 30 s: the manual pay below covers it" : `${latency.withdrawalAction} ms after the request was confirmed in the rollup`);
+await snap("after request_withdrawal (a commit with an action)", { circle });
 await onMainnet("pay by hand (the retry of the action; anyone may send it)", [await chit.pay(program, { circle, wallet: A.address, mint: usdc, k: 0 })], admin);
 check("after the retry A holds exactly the 5 USDC once", o.send && (await tokens(ataA)) === beforeWithdraw + 5n * USDC, `${o.send ? await tokens(ataA) : ""}`);
 
@@ -331,9 +378,12 @@ const after3 = await round(3, []);
 check("round 3 went to C and the circle is done", after3?.seat[seatOf(after3, C)]?.won === 3 && after3.phase === PHASE.done);
 
 // ---- 5. Back to mainnet ---------------------------------------------------
+await snap("before finish", hydra ? { circle, crank } : { circle });
 await inRollup("finish (commit and undelegate the circle and the book)", [await chit.finish(program, { circle }, validator)], admin);
-const back = await until("the circle back on mainnet, closed", () => circleOn(l1), (c) => c.owner === program && c.state.status === STATUS.closed, 60);
-check("the circle and the book are the program's again on mainnet", back && (await accountBytes(l1, book))?.owner === program);
+const back = await timed("undelegate", "the circle back on mainnet, closed", () => circleOn(l1), (c) => c.owner === program && c.state.status === STATUS.closed, 60);
+check("the circle and the book are the program's again on mainnet", back && (await accountBytes(l1, book))?.owner === program, `${latency.undelegate} ms after finish was confirmed in the rollup`);
+await snap("after finish (a commit and undelegation)", { circle });
+note(`the circle holds ${back?.lamports} lamports on mainnet again; it held ${created?.lamports} when it was created there`);
 
 for (const [i, member] of members.entries()) await onMainnet(`pay seat ${i}`, [await chit.pay(program, { circle, wallet: member.address, mint: usdc, k: 0 })], admin);
 const finals = o.send ? await Promise.all(atas.map(tokens)) : [];
@@ -357,7 +407,8 @@ function finish(code) {
     process.exit(0);
   }
   const failed = results.filter((x) => !x.pass);
-  if (o.out) writeFileSync(o.out, JSON.stringify({ l1: o.l1, er: o.er, door: o.door, sealing: o.sealing, crank: o.crank, program, results }, null, 2));
+  if (o.out) writeFileSync(o.out, JSON.stringify({ l1: o.l1, er: o.er, door: o.door, sealing: o.sealing, crank: o.crank, program, results, latency, ledger }, null, 2));
+  console.log(`\nlatency (ms): ${JSON.stringify(latency)}`);
   console.log(`\n${results.length - failed.length} of ${results.length} checks passed`);
   process.exit(failed.length || code ? 1 : 0);
 }
