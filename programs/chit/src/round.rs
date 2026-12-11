@@ -503,10 +503,14 @@ pub fn stalled_at(circle: &Circle) -> i64 {
 ///
 /// 1. What every winner still holds back of its payout, the pot (this
 ///    round's dues, if one is open) and the remainder kept for the next
-///    pot go, per token, in equal shares to the active seats that have not
-///    won: they paid into pots others took, and the held part is what was
-///    kept back for the winners' remaining dues. What does not divide goes
-///    to the first of them in drawn order.
+///    pot go, per token, to the active seats that have not won, in
+///    proportion to what each paid in (`paid_total`): they paid into pots
+///    others took, and the held part is what was kept back for the winners'
+///    remaining dues. So each loses the same part of what it paid, and a
+///    seat that skipped a contribution takes none of what the others paid
+///    for it (equal shares gave it a part of the open round's dues it did
+///    not pay). Equal shares only when none of them paid anything. What
+///    does not divide goes to the first of them in drawn order.
 /// 2. Every seat's balance, held payout and stake become withdrawn, which
 ///    `pay` sends on mainnet; an unused guarantee is its guarantor's again.
 ///
@@ -514,7 +518,25 @@ pub fn stalled_at(circle: &Circle) -> i64 {
 /// [`CIRCLE_UNWOUND`]: its records count no finished circle.
 pub fn unwind_circle(circle: &mut Circle) -> Result<(), Error> {
     let waiting = |seat: &Seat| seat.status == SEAT_ACTIVE && seat.won == 0;
-    let count = circle.seat.iter().filter(|seat| waiting(seat)).count() as u64;
+    let paid: u128 = circle
+        .seat
+        .iter()
+        .filter(|seat| waiting(seat))
+        .map(|seat| u128::from(seat.paid_total))
+        .sum();
+    let weight = |seat: &Seat| {
+        if paid == 0 {
+            1
+        } else {
+            u128::from(seat.paid_total)
+        }
+    };
+    let total: u128 = circle
+        .seat
+        .iter()
+        .filter(|seat| waiting(seat))
+        .map(weight)
+        .sum();
     let first = circle.order[..circle.rounds as usize]
         .iter()
         .map(|&index| index as usize)
@@ -530,11 +552,14 @@ pub fn unwind_circle(circle: &mut Circle) -> Result<(), Error> {
                 }
             }
             let pool = u64::try_from(pool).map_err(|_| overflow())?;
-            let share = pool / count;
+            let mut given = 0;
             for seat in circle.seat.iter_mut().filter(|seat| waiting(seat)) {
+                // At most `pool`: a seat's weight is part of `total`.
+                let share = (u128::from(pool) * weight(seat) / total) as u64;
                 add(&mut seat.bal[k], share)?;
+                given += share;
             }
-            add(&mut circle.seat[first].bal[k], pool - share * count)?;
+            add(&mut circle.seat[first].bal[k], pool - given)?;
         }
     }
     circle.flags |= CIRCLE_UNWOUND;
@@ -1597,6 +1622,37 @@ mod tests {
         assert_eq!(got, [26_664_001, 26_664_000, 0, 26_664_000]);
         let total: u64 = t.circle.seat[..4].iter().map(|s| s.withdrawn[0]).sum();
         assert_eq!(total, 4 * 500_000_000, "every atom");
+    }
+
+    #[test]
+    fn a_seat_that_did_not_pay_the_open_round_takes_none_of_what_the_others_paid_into_it() {
+        // Round 1: seat 0 wins 400, 80 held, 26.666666 released a round.
+        let mut t = Table::new(4, 500_000_000);
+        t.open();
+        t.settle();
+        // Seat 1 takes its balance out and does not pay round 2; seats 0, 2
+        // and 3 do. Then the round stalls.
+        let seat = &mut t.circle.seat[1];
+        seat.withdrawn[0] += core::mem::take(&mut seat.bal[0]);
+        t.open();
+        assert_eq!(t.circle.seat[1].paid_round, 1);
+        // What each seat had before: its balance and what it took out.
+        let before: Vec<u64> = t.circle.seat[..4]
+            .iter()
+            .map(|s| s.bal[0] + s.withdrawn[0])
+            .collect();
+        unwind_circle(&mut t.circle).unwrap();
+        balanced(&t.circle);
+        // The pool, 300 of round-2 dues and seat 0's 53.333334 still held,
+        // goes as each seat that has not won paid in: seat 1 paid 100, seats
+        // 2 and 3 200 each, so each loses the same part of what it paid.
+        // With equal shares seat 1 took 117.777778, a third of what the
+        // others paid in round 2, and ended above them.
+        let got: Vec<u64> = (1..4)
+            .map(|i| t.circle.seat[i].withdrawn[0] - before[i])
+            .collect();
+        assert_eq!(got.iter().sum::<u64>(), 300_000_000 + 53_333_334);
+        assert_eq!(got, [70_666_668, 141_333_333, 141_333_333]);
     }
 
     #[test]

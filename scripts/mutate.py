@@ -12,7 +12,8 @@ On 9 Dec 2026: 67 of 67 made a test fail. On 11 Dec 2026 (round 4): 14 and 50,
 brought up to date with the code, and 67 to 69, new for the rollup's book of
 bids: 5 of 5. Round 5 (11 Dec): 14, 21 and 69 brought up to date, 70 to 87
 new (the nonces, the crank's cancel, the unwind, the commit reserve): 21 of
-21."""
+21. Round 5's review: 85 brought up to date, 88 new (the unwind's shares
+by what each seat paid in): 2 of 2."""
 import os, re, shutil, subprocess, sys, json
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -114,9 +115,11 @@ M = [
  ("round.rs", "    if !done && now()? < stalled_at(circle) {", "    if false {", "finish: unwinds before the stall"),
  ("round.rs", "    due.saturating_add(circle.period.max(MIN_STALL))", "    due.saturating_add(circle.period)", "stalled_at: no day's floor"),
  ("round.rs", "                    pool += u128::from(core::mem::take(&mut seat.held[k]));\n", "", "unwind: a winner keeps its held payout"),
- ("round.rs", "            add(&mut circle.seat[first].bal[k], pool - share * count)?;\n", "", "unwind: what does not divide is lost"),
+ ("round.rs", "            add(&mut circle.seat[first].bal[k], pool - given)?;\n", "", "unwind: what does not divide is lost"),
  ("record.rs", "    } else if !unwound {", "    } else {", "record: an unwound circle counts as finished"),
  ("round.rs", "        if circle_view.lamports() < floor {", "        if false {", "tick: the crank settles a circle that cannot pay the commit"),
+ # Review of round 5: the unwind shares by what each seat paid in.
+ ("round.rs", "            u128::from(seat.paid_total)\n        }", "            1\n        }", "unwind: equal shares whatever each paid"),
 ]
 
 def sh(cmd, **kw):
