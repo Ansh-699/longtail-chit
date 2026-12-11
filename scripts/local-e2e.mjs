@@ -280,10 +280,20 @@ if (tee) {
 }
 await snap("after seal", { circle });
 const crank = await chit.crankPda(circle);
+/** A Hydra crank's header (hydra-api 0.2.2 `state::Crank`): the slot of its next run, its interval and its runs so far. */
+const u64 = (data, offset) => Number(new DataView(data.buffer, data.byteOffset, data.byteLength).getBigUint64(offset, true));
+const crankOf = async () => {
+  const account = await accountBytes(er, crank);
+  return account && { owner: account.owner, size: account.data.length, lamports: account.lamports, nextExec: u64(account.data, 64), interval: u64(account.data, 72), executed: u64(account.data, 96) };
+};
+let scheduledAt = null;
 if (hydra) {
-  await inRollup("schedule (the Hydra crank that ticks)", [await chit.schedule(program, { circle })], admin);
-  const crankAccount = o.send ? await accountBytes(er, crank) : null;
-  check("the crank exists in the rollup, owned by Hydra", crankAccount?.owner === chit.HYDRA_PROGRAM_ID, `${crankAccount?.data.length} bytes, ${crankAccount?.lamports} lamports`);
+  const scheduled = await inRollup("schedule (the Hydra crank that ticks)", [await chit.schedule(program, { circle })], admin);
+  const made = o.send ? await crankOf() : null;
+  check("the crank exists in the rollup, owned by Hydra", made?.owner === chit.HYDRA_PROGRAM_ID, `${made?.size} bytes, ${made?.lamports} lamports`);
+  // rollup-kit's crank now starts one interval out; it started at slot 0, and Hydra caught up once a slot.
+  scheduledAt = o.send ? Number((await er.getTransaction(scheduled.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }).send())?.slot ?? -1) : null;
+  check("its first run is one interval after the slot it was made in", made?.executed === 0 && made.nextExec === scheduledAt + made.interval, `made in slot ${scheduledAt}, first run at ${made?.nextExec}, every ${made?.interval} slots`);
   await snap("after schedule", { circle, crank });
 }
 for (const member of members) await inRollup("credit", [await chit.credit(program, { circle, wallet: member.address })], admin);
@@ -456,6 +466,12 @@ await onMainnet("pay C by hand again", [await chit.pay(program, { circle, wallet
 check("a second retry pays nothing more", o.send && (await tokens(ataC)) === beforeC.tokens + USDC && (await paidC()) === beforeC.paid + USDC);
 
 // ---- 6. Back to mainnet ---------------------------------------------------
+if (hydra && o.send) {
+  // Due at the first run and every interval after it, never more often.
+  const [ran, at] = [await crankOf(), Number(await er.getSlot({ commitment: "confirmed" }).send())];
+  const due = Math.floor((at - (scheduledAt + ran.interval)) / ran.interval) + 1;
+  check("the crank ran once an interval, not once a slot", ran.executed >= 1 && ran.executed <= due, `${ran.executed} runs by slot ${at}, ${due} due`);
+}
 await snap("before finish", hydra ? { circle, crank } : { circle });
 await inRollup("finish (commit and undelegate the circle)", [await chit.finish(program, { circle }, validator)], admin);
 const back = await timed("undelegate", "the circle back on mainnet, closed", () => circleOn(l1), (c) => c.owner === program && c.state.status === STATUS.closed, 60);
