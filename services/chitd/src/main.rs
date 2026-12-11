@@ -31,7 +31,7 @@ use std::{
 use anyhow::{Context, Result};
 use chit::{
     reference::REF_CAPS,
-    state::{Ref, RefSlot, UNIT_SLOTS},
+    state::{Ref, RefSlot, Sponsor, UNIT_SLOTS},
 };
 use feed_kit::{
     budget::{Budget, Poll},
@@ -153,6 +153,19 @@ async fn run(config: Config) -> Result<()> {
     } else {
         config.tee_rpc_url.clone()
     };
+
+    // `Ref` is at the nonce the sponsor keeps, read once here.
+    // ponytail: a Ref made again (the rollup lost it) is at a new nonce, which
+    // chitd takes at its next start (it restarts for every private rollup
+    // token); read it every pass if that wait matters.
+    let ref_nonce = Rpc::new(&rollup_url)?
+        .account(&chit.sponsor())
+        .await?
+        .and_then(|data| scheduler::read::<Sponsor>(&data))
+        .map(|sponsor| sponsor.ref_nonce)
+        .filter(|nonce| *nonce != [0; 8])
+        .context("the sponsor names no Ref yet: send init_ref first (scripts/deploy.mjs)")?;
+    let chit = chit.with_ref_nonce(ref_nonce);
 
     // CoinGecko, inside the plan's budget or not at all.
     let plan = Plan::from_env()?;

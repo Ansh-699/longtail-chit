@@ -251,12 +251,12 @@ impl Runner {
         }
     }
 
-    /// `sealed` is the running circle's `seal_nonce`.
+    /// `nonces` are the running circle's `seal_nonce` and `crank_nonce`.
     async fn act(
         &mut self,
         circle: &Pubkey,
         mint: [Pubkey; TOKENS],
-        sealed: Nonce,
+        (sealed, crank): (Nonce, Nonce),
         action: Action,
     ) -> Result<()> {
         let (chit, me) = (self.chit, self.key.pubkey());
@@ -311,7 +311,10 @@ impl Runner {
                 "seal",
                 vec![chit.seal(&me, circle, tee, &fresh_nonce(), &sealed)],
             ),
-            Action::Schedule => ("schedule", vec![chit.schedule(circle, &sealed)]),
+            Action::Schedule => (
+                "schedule",
+                vec![chit.schedule(circle, &sealed, &fresh_nonce(), &crank)],
+            ),
             Action::Credit { wallet } => ("credit", vec![chit.credit(circle, &wallet)]),
             Action::Tick => ("tick", vec![chit.tick(circle, &sealed)]),
             Action::Finish => ("finish", vec![chit.finish(circle, &sealed)]),
@@ -450,8 +453,12 @@ impl Runner {
         } else {
             Some(&l1)
         };
-        // `Live` and the book are at the nonce the running circle keeps.
-        let sealed = running.map_or([0; 8], |circle| circle.seal_nonce);
+        // `Live` and the book are at the nonce the running circle keeps, and
+        // so is its crank.
+        let nonces = running.map_or(([0; 8], [0; 8]), |circle| {
+            (circle.seal_nonce, circle.crank_nonce)
+        });
+        let (sealed, crank) = nonces;
         let live: Option<Live> = match self
             .rollup
             .account(&self.chit.live(&address, &sealed))
@@ -461,9 +468,10 @@ impl Runner {
             None => None,
         };
         let crank_exists = rollup_mode
+            && crank != [0; 8]
             && self
                 .rollup
-                .account(&self.chit.crank(&address))
+                .account(&self.chit.crank(&address, &crank))
                 .await?
                 .is_some();
         let circle_filter = json!({"memcmp": {"offset": 16, "bytes": b58(&address)}});
@@ -496,7 +504,7 @@ impl Runner {
         actions.extend(decide(&view));
         let mint = [l1.mint, l1.alt_mint];
         for action in actions {
-            self.act(&address, mint, sealed, action).await?;
+            self.act(&address, mint, nonces, action).await?;
         }
         if let Some(now) = running {
             if let (Some(before), Some((url, token))) = (self.seen.get(&address), &self.worker) {

@@ -245,14 +245,16 @@ impl Walk {
     fn post(&mut self) {
         let flags = if self.alt_refused { REF_REFUSE } else { 0 };
         if self.world.post(UNIT_USD as u8, self.unit_px, 0).is_err() {
-            self.unit_px = self.world.env.get::<Ref>(&reference()).slots[0].px.value;
+            self.unit_px = self.world.env.get::<Ref>(&self.world.reference()).slots[0]
+                .px
+                .value;
         }
         if self
             .world
             .post(UNIT_SLOTS as u8, self.alt_px, flags)
             .is_err()
         {
-            self.alt_px = self.world.env.get::<Ref>(&reference()).slots[UNIT_SLOTS]
+            self.alt_px = self.world.env.get::<Ref>(&self.world.reference()).slots[UNIT_SLOTS]
                 .px
                 .value;
         }

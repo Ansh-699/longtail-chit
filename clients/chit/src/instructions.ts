@@ -211,23 +211,31 @@ export const openSession = (program: Address, a: { owner: Address; key: Address;
 /** 12. Mainnet, the wallet: revokes the key. */
 export const closeSession = (program: Address, a: { owner: Address; key: Address }) => closeSessionInstruction(program, OPCODES.closeSession, a);
 
-/** 13. Rollup, the reporter: creates `Ref`. */
-export async function initRef(program: Address, a: { reporter: Address }): Promise<Instruction> {
-  return instruction(program, new Data(OPCODES.initRef), [
+/**
+ * 13. Rollup, the reporter: creates `Ref` at `nonce` (fresh for every send;
+ * another while it is refused with `AddressTaken`). `current` is the
+ * sponsor's `refNonce` when it has one: a second `Ref` is made only once
+ * the rollup lost that one.
+ */
+export async function initRef(program: Address, a: { reporter: Address; nonce: Uint8Array; current?: Uint8Array }): Promise<Instruction> {
+  if (a.nonce.length !== 8) throw new Error("the nonce is 8 bytes");
+  const current = isNonce(a.current) ? [r(await refPda(program, a.current))] : [];
+  return instruction(program, new Data(OPCODES.initRef).raw(a.nonce), [
     ws(a.reporter),
     r(await configPda(program)),
     w(await sponsorPda(program)),
-    w(await refPda(program)),
+    w(await refPda(program, a.nonce)),
     r(SYSTEM_PROGRAM_ID),
     w(MAGIC_VAULT_ID),
     r(MAGIC_PROGRAM_ID),
+    ...current,
   ]);
 }
 
-/** 14. Rollup, the reporter: posts one reference value at 12 decimals. */
-export async function postRef(program: Address, a: { reporter: Address; slot: number; value: Int; confidence: Int; publishTime: Int; flags: number }): Promise<Instruction> {
+/** 14. Rollup, the reporter: posts one reference value at 12 decimals into `Ref` at the sponsor's `refNonce`. */
+export async function postRef(program: Address, a: { reporter: Address; refNonce: Uint8Array; slot: number; value: Int; confidence: Int; publishTime: Int; flags: number }): Promise<Instruction> {
   const data = new Data(OPCODES.postRef).u8(a.slot).i64(a.value).u64(a.confidence).i64(a.publishTime).u8(a.flags);
-  return instruction(program, data, [rs(a.reporter), r(await configPda(program)), w(await refPda(program))]);
+  return instruction(program, data, [rs(a.reporter), r(await configPda(program)), r(await sponsorPda(program)), w(await refPda(program, a.refNonce))]);
 }
 
 /**
@@ -272,13 +280,14 @@ export async function credit(program: Address, a: { circle: Address; wallet: Add
 }
 
 /** 17. Rollup, the member or a session: pays this round's contribution from the seat's balance in token `k`. */
-export async function payDue(program: Address, a: { actor: Actor; circle: Address; sealNonce: Uint8Array; k: number; maxAmount: Int }): Promise<Instruction> {
+export async function payDue(program: Address, a: { actor: Actor; circle: Address; sealNonce: Uint8Array; refNonce: Uint8Array; k: number; maxAmount: Int }): Promise<Instruction> {
   return instruction(program, new Data(OPCODES.payDue).u8(a.k).u64(a.maxAmount), [
     rs(a.actor.signer),
     w(a.circle),
     r(await receiptPda(program, a.circle, a.actor.owner)),
     r(await livePda(program, a.circle, a.sealNonce)),
-    r(await refPda(program)),
+    r(await sponsorPda(program)),
+    r(await refPda(program, a.refNonce)),
     sessionOf(a.actor),
   ]);
 }
@@ -306,12 +315,13 @@ export async function revealBid(program: Address, a: { actor: Actor; circle: Add
 }
 
 /** 20. Rollup, no signer: opens the round when it is time, settles it when its window is over. */
-export async function tick(program: Address, a: { circle: Address; sealNonce: Uint8Array }, validator?: Validator): Promise<Instruction> {
+export async function tick(program: Address, a: { circle: Address; sealNonce: Uint8Array; refNonce: Uint8Array }, validator?: Validator): Promise<Instruction> {
   return instruction(program, new Data(OPCODES.tick), [
     w(a.circle),
     w(await bidsIn(program, a.circle, a.sealNonce, validator)),
     r(await configPda(program)),
-    r(await refPda(program)),
+    r(await sponsorPda(program)),
+    r(await refPda(program, a.refNonce)),
     w(await livePda(program, a.circle, a.sealNonce)),
     ...(await commitTail(validator)),
   ]);
@@ -369,18 +379,27 @@ export async function closeCircle(program: Address, a: { organiser: Address; cir
 /** 26. Mainnet, anyone: a circle past its fill deadline with fewer than three seats. */
 export const cancel = async (program: Address, a: { circle: Address }): Promise<Instruction> => instruction(program, new Data(OPCODES.cancel), [w(a.circle)]);
 
-/** 27. Rollup mode only, anyone: creates the crank that ticks the circle. */
-export async function schedule(program: Address, a: { circle: Address; sealNonce: Uint8Array }): Promise<Instruction> {
-  return instruction(program, new Data(OPCODES.schedule), [
+/**
+ * 27. Rollup mode only, anyone: creates the crank that ticks the circle, its
+ * seed ending with `nonce` (fresh for every send; another while it is
+ * refused with `AddressTaken`). `current` is the circle's `crankNonce` when
+ * it has one: another crank is made only once that one is gone.
+ */
+export async function schedule(program: Address, a: { circle: Address; sealNonce: Uint8Array; refNonce: Uint8Array; nonce: Uint8Array; current?: Uint8Array }): Promise<Instruction> {
+  if (a.nonce.length !== 8) throw new Error("the nonce is 8 bytes");
+  const current = isNonce(a.current) ? [r(await crankPda(a.circle, a.current))] : [];
+  return instruction(program, new Data(OPCODES.schedule).raw(a.nonce), [
     w(a.circle),
     r(await bidsPda(program, a.circle, a.sealNonce)),
     r(await configPda(program)),
-    r(await refPda(program)),
+    r(await sponsorPda(program)),
+    r(await refPda(program, a.refNonce)),
     r(await livePda(program, a.circle, a.sealNonce)),
-    w(await crankPda(a.circle)),
+    w(await crankPda(a.circle, a.nonce)),
     w(MAGIC_VAULT_ID),
     r(MAGIC_PROGRAM_ID),
     r(HYDRA_PROGRAM_ID),
+    ...current,
   ]);
 }
 

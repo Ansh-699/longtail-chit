@@ -8,7 +8,7 @@
 import { generateKeyPairSigner } from "@solana/kit";
 import { withFreshNonce } from "rollup-kit-web";
 
-import { banner, check, chit, chitOptions, circleOn, mintOr, rpcFor, send, signerFor, until } from "./lib.mjs";
+import { accountBytes, banner, check, chit, chitOptions, circleOn, mintOr, rpcFor, send, signerFor, until } from "./lib.mjs";
 
 const o = chitOptions({ sealing: "commit-reveal", seats: "3" });
 banner(o, "Chit: devnet end to end");
@@ -40,7 +40,9 @@ await send(o, l1, "activate (delegates the circle)", [await chit.activate(o.prog
 let sealNonce = null;
 await withFreshNonce(async (nonce) => send(o, er, "seal", [await chit.seal(o.program, { payer: payer.address, circle, sealing: terms.sealing, nonce: (sealNonce = nonce) }, v)], payer));
 if (o.send) sealNonce = (await circleOn(er, circle)).state.sealNonce;
-if (v) await send(o, er, "schedule (the crank that ticks)", [await chit.schedule(o.program, { circle, sealNonce })], payer);
+// Ref is at the nonce the sponsor keeps.
+const refNonce = o.send ? chit.decodeSponsor((await accountBytes(er, await chit.sponsorPda(o.program))).data).refNonce : new Uint8Array(8).fill(1);
+if (v) await withFreshNonce(async (nonce) => send(o, er, "schedule (the crank that ticks)", [await chit.schedule(o.program, { circle, sealNonce, refNonce, nonce })], payer));
 for (const member of members) await send(o, er, "credit", [await chit.credit(o.program, { circle, wallet: member.address })], payer);
 for (let round = 1; round <= members.length; round++) {
   await until(o, `round ${round} is open (crank or chitd ticked)`, () => circleOn(er, circle), (c) => c?.state.round === round && c.state.phase === chit.PHASE.open);

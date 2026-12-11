@@ -38,6 +38,8 @@ export interface CircleView {
   delegated: boolean;
   live: chit.Live | null;
   ref: chit.Ref | null;
+  /** The nonce `Ref` is at, which the sponsor keeps (zeros before `init_ref`). */
+  refNonce: Uint8Array;
   /** The wallet's receipt (mainnet), when it has one. */
   receipt: chit.Receipt | null;
 }
@@ -49,10 +51,12 @@ export async function readCircle(rpcs: Rpcs, config: ChainConfig, circle: Addres
   const committed = tryDecode(main, chit.decodeCircle);
   if (!main || !committed) return null;
   const delegated = main.owner === DELEGATION_PROGRAM_ID;
-  const [running, ref] = await fetchAccounts(rpcs.rollup, [circle, await chit.refPda(config.program)]);
+  const [running, sponsor] = await fetchAccounts(rpcs.rollup, [circle, await chit.sponsorPda(config.program)]);
   const current = (delegated ? tryDecode(running, chit.decodeCircle) : null) ?? committed;
-  // `Live` is at the nonce the circle was sealed at, which the running copy keeps.
-  const [live] = await fetchAccounts(rpcs.rollup, [await chit.livePda(config.program, circle, current.sealNonce)]);
+  // `Live` is at the nonce the circle was sealed at, which the running copy
+  // keeps; `Ref` at the nonce the sponsor keeps.
+  const refNonce = tryDecode(sponsor, chit.decodeSponsor)?.refNonce ?? new Uint8Array(8);
+  const [live, ref] = await fetchAccounts(rpcs.rollup, [await chit.livePda(config.program, circle, current.sealNonce), await chit.refPda(config.program, refNonce)]);
   return {
     address: circle,
     circle: current,
@@ -60,6 +64,7 @@ export async function readCircle(rpcs: Rpcs, config: ChainConfig, circle: Addres
     delegated,
     live: tryDecode(live, chit.decodeLive),
     ref: tryDecode(ref, chit.decodeRef),
+    refNonce,
     receipt: tryDecode(receiptAccount, chit.decodeReceipt),
   };
 }
@@ -143,7 +148,7 @@ export async function topUpSteps(config: ChainConfig, view: CircleView, a: { wal
 
 /** Pay this round's contribution by hand (when the automatic debit found the balance short). */
 export async function payDueSteps(config: ChainConfig, view: CircleView, who: Actor, k: number, maxAmount: bigint): Promise<Step[]> {
-  return [{ layer: "rollup", label: "Pay this round", instructions: [await chit.payDue(config.program, { actor: who, circle: view.address, sealNonce: view.circle.sealNonce, k, maxAmount })] }];
+  return [{ layer: "rollup", label: "Pay this round", instructions: [await chit.payDue(config.program, { actor: who, circle: view.address, sealNonce: view.circle.sealNonce, refNonce: view.refNonce, k, maxAmount })] }];
 }
 
 /**

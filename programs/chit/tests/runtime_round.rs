@@ -265,7 +265,8 @@ fn members_pay_during_the_window() {
         w(c),
         r(receipt(&c, &e)),
         r(world.live_of(&c)),
-        r(reference()),
+        r(sponsor()),
+        r(world.reference()),
         r(SYSTEM),
     ];
     assert_err(

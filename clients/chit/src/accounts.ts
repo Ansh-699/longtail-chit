@@ -52,6 +52,7 @@ export const LAYOUTS = {
       carry: 264,
       discounts: 280,
       seal_nonce: 344,
+      crank_nonce: 352,
       seat: 368,
     },
   },
@@ -60,6 +61,7 @@ export const LAYOUTS = {
     disc: "",
     fields: { member: 0, guarantor: 32, bal: 64, credited: 80, withdrawn: 96, held: 112, release: 128, stake: 144, guarantee: 152, paid_total: 160, won: 168, paid_round: 169, status: 170, tier: 171, on_time: 172, late: 173, covered: 174, flags: 175 },
   },
+  Sponsor: { size: 24, disc: "CHITSPON", fields: { ref_nonce: 16 } },
   Book: { size: 1600, disc: "CHITBOOK", fields: { round: 10, count: 11, circle: 16, entries: 64 } },
   Entry: { size: 48, disc: "", fields: { value: 0, at: 8, commit: 16 } },
   Ref: { size: 1040, disc: "CHITREF_", fields: { slots: 16 } },
@@ -88,6 +90,13 @@ export function decodeConfig(bytes: Uint8Array) {
   };
 }
 export type Config = ReturnType<typeof decodeConfig>;
+
+/** Pays `Ref`'s rent in the rollup and keeps the nonce `Ref` is at (`refPda`); zeros before `init_ref`. */
+export function decodeSponsor(bytes: Uint8Array) {
+  const { size, disc, fields: f } = LAYOUTS.Sponsor;
+  return { refNonce: view(bytes, size, disc).slice(f.ref_nonce, 8) };
+}
+export type Sponsor = ReturnType<typeof decodeSponsor>;
 
 /** A wallet's repayment record across circles (mainnet). */
 export function decodeRecord(bytes: Uint8Array) {
@@ -191,6 +200,8 @@ export function decodeCircle(bytes: Uint8Array) {
     discounts: Array.from({ length: CONSTANTS.maxSeats }, (_, i) => v.u16(f.discounts + 2 * i)),
     /** The nonce `seal` made `Live` and the book of bids at; zeros before. Every address of those two is derived from it. */
     sealNonce: v.slice(f.seal_nonce, 8),
+    /** The nonce at the end of its crank's seed (`crankPda`); zeros before `schedule`. */
+    crankNonce: v.slice(f.crank_nonce, 8),
     seat: Array.from({ length: seatsMax }, (_, i) => decodeSeat(v, f.seat + i * LAYOUTS.Seat.size)),
   };
 }

@@ -197,12 +197,32 @@ await onMainnet("top up the sponsor (deploy.mjs does the same)", [await topUp(ad
 const sponsorAfter = await timed("sponsorTopUp", "the sponsor's top-up in the rollup", () => lamportsOn(er, sponsor), (l) => l >= sponsorBefore + 10_000_000n, 30);
 check("a top-up from mainnet reaches the delegated sponsor in the rollup", sponsorAfter !== null, `${sponsorBefore} -> ${sponsorAfter} lamports, ${latency.sponsorTopUp} ms after the mainnet transaction`);
 
-await inRollup("init_ref (Ref, an ephemeral account the sponsor pays for)", [await chit.initRef(program, { reporter: admin.address })], admin);
-const ref = await chit.refPda(program);
-check("Ref exists in the rollup and not on mainnet", o.send && (await accountBytes(er, ref))?.owner === program && (await accountBytes(l1, ref)) === null);
+// A stranger who funds an address on Solana before the rollup makes an
+// account there stops it for good (local rollup, 11 Dec 2026): before round
+// 5, ["ref"] (no round of any circle could open), a circle's ["bids"] and
+// ["live"], and its crank. The stranger funds each old address here, and a
+// new one at a nonce it saw, and nothing is stopped.
+const stranger = await wallet(2);
+const fund = async (what, at) => onMainnet(`a stranger funds ${what} on Solana`, [transferInstruction(stranger.address, at, 1_000_000)], stranger);
+const SYSTEM = "11111111111111111111111111111111";
+const funded = async (at) => {
+  const account = o.send ? await accountBytes(er, at) : null;
+  return account?.owner === SYSTEM && account.data.length === 0;
+};
+await fund('the old ["ref"] address', await pda(program, ["ref"]));
+const seenRef = newNonce();
+await fund("Ref's address at a nonce it saw", await chit.refPda(program, seenRef));
+const refTaken = await refusal(inRollup("init_ref at that nonce", [await chit.initRef(program, { reporter: admin.address, nonce: seenRef })], admin));
+check("init_ref at an address someone funded is refused (AddressTaken)", refTaken === ADDRESS_TAKEN, `refused with ${refTaken}`);
+await withFreshNonce(async (nonce) => inRollup("init_ref at a fresh nonce (Ref, an ephemeral account the sponsor pays for)", [await chit.initRef(program, { reporter: admin.address, nonce })], admin));
+// Readers find Ref at the nonce the sponsor keeps.
+const refNonce = o.send ? chit.decodeSponsor((await accountBytes(er, sponsor)).data).refNonce : newNonce();
+const ref = await chit.refPda(program, refNonce);
+check("Ref exists in the rollup at the sponsor's nonce, and not on mainnet", o.send && (await accountBytes(er, ref))?.owner === program && (await accountBytes(l1, ref)) === null, chit.toHex(refNonce));
+check('the old ["ref"] address the stranger funded holds its lamports and nothing else', o.send && (await funded(await pda(program, ["ref"]))));
 await snap("after init_ref", { sponsor });
 /** One dollar is one USDC; posted as chitd's reporter would, just before a round opens. */
-const postUsd = async () => inRollup("post_ref (slot 0: USD)", [await chit.postRef(program, { reporter: admin.address, slot: 0, value: chit.PRICE_SCALE, confidence: 0n, publishTime: (await clock(er)) - 1, flags: 0 })], admin);
+const postUsd = async () => inRollup("post_ref (slot 0: USD)", [await chit.postRef(program, { reporter: admin.address, refNonce, slot: 0, value: chit.PRICE_SCALE, confidence: 0n, publishTime: (await clock(er)) - 1, flags: 0 })], admin);
 
 // ---- 2. A circle: attest, create, join, draw, activate -------------------
 for (const member of members) {
@@ -273,14 +293,13 @@ check("a top-up reaches the delegated circle in the rollup", circleAfter !== nul
 // them (local rollup, 11 Dec 2026). The stranger funds them here, and the
 // book's permission there, and `seal` still goes through: it makes them at a
 // nonce nobody can know before it lands.
-const stranger = await wallet(2);
 const fixedBids = await pda(program, ["bids", addressBytes(circle)]);
 const fixedAddresses = { bids: fixedBids, live: await pda(program, ["live", addressBytes(circle)]), ...(tee ? { permission: await chit.permissionPda(fixedBids) } : {}) };
-for (const [name, at] of Object.entries(fixedAddresses)) await onMainnet(`a stranger funds the old ${name} address on Solana`, [transferInstruction(stranger.address, at, 1_000_000)], stranger);
+for (const [name, at] of Object.entries(fixedAddresses)) await fund(`the old ${name} address`, at);
 const sealIx = async (nonce) => chit.seal(program, { payer: admin.address, circle, sealing: terms.sealing, nonce }, validator);
 // A nonce someone saw (a failed transaction shows it) and funded is refused before anything is made.
 const seenNonce = newNonce();
-await onMainnet("a stranger funds the book's address at a nonce it saw", [transferInstruction(stranger.address, await chit.bidsPda(program, circle, seenNonce), 1_000_000)], stranger);
+await fund("the book's address at a nonce it saw", await chit.bidsPda(program, circle, seenNonce));
 const taken = await refusal(inRollup("seal at that nonce", [await sealIx(seenNonce)], admin));
 check("seal at an address someone funded is refused (AddressTaken) and makes nothing", taken === ADDRESS_TAKEN && o.send && (await circleOn(er)).state.sealNonce.every((byte) => byte === 0), `refused with ${taken}`);
 let sealNonce = null;
@@ -299,10 +318,11 @@ if (tee) {
   const permission = o.send ? await accountBytes(er, await chit.permissionPda(bids)) : null;
   check("the book's permission exists in the rollup and is private", permission?.owner === chit.PERMISSION_PROGRAM_ID && permission.data[34] === 1, `${permission?.data.length} bytes`);
 }
-const stillFunded = o.send ? await Promise.all(Object.values(fixedAddresses).map((at) => accountBytes(er, at))) : [];
-check("the old addresses the stranger funded hold its lamports and nothing else", stillFunded.length === Object.keys(fixedAddresses).length && stillFunded.every((a) => a?.owner === "11111111111111111111111111111111" && a.data.length === 0), stillFunded.map((a) => a?.lamports).join(", "));
+const stillFunded = o.send ? await Promise.all(Object.values(fixedAddresses).map(funded)) : [];
+check("the old addresses the stranger funded hold its lamports and nothing else", stillFunded.length === Object.keys(fixedAddresses).length && stillFunded.every(Boolean));
 await snap("after seal", { circle });
-const crank = await chit.crankPda(circle);
+/** The circle's crank, at the nonce the circle keeps (`schedule`). */
+let crank = null;
 /** A Hydra crank's header (hydra-api 0.2.2 `state::Crank`): the slot of its next run, its interval and its runs so far. */
 const u64 = (data, offset) => Number(new DataView(data.buffer, data.byteOffset, data.byteLength).getBigUint64(offset, true));
 const crankOf = async () => {
@@ -311,7 +331,16 @@ const crankOf = async () => {
 };
 let scheduledAt = null;
 if (hydra) {
-  const scheduled = await inRollup("schedule (the Hydra crank that ticks)", [await chit.schedule(program, { circle, sealNonce })], admin);
+  // The crank's seed ends with a nonce too: the old fixed seed's address, funded, changes nothing.
+  await fund("the crank's old address", await pda(chit.HYDRA_PROGRAM_ID, ["crank", addressBytes(circle), chit.fromHex(chit.CONSTANTS.crankSeed)]));
+  const seenCrank = newNonce();
+  await fund("the crank's address at a nonce it saw", await chit.crankPda(circle, seenCrank));
+  const scheduleIx = async (nonce) => chit.schedule(program, { circle, sealNonce, refNonce, nonce });
+  const crankTaken = await refusal(inRollup("schedule at that nonce", [await scheduleIx(seenCrank)], admin));
+  check("schedule at an address someone funded is refused (AddressTaken)", crankTaken === ADDRESS_TAKEN, `refused with ${crankTaken}`);
+  const scheduled = await withFreshNonce(async (nonce) => inRollup("schedule at a fresh nonce (the Hydra crank that ticks)", [await scheduleIx(nonce)], admin));
+  const crankNonce = o.send ? (await circleOn(er)).state.crankNonce : newNonce();
+  crank = await chit.crankPda(circle, crankNonce);
   const made = o.send ? await crankOf() : null;
   check("the crank exists in the rollup, owned by Hydra", made?.owner === chit.HYDRA_PROGRAM_ID, `${made?.size} bytes, ${made?.lamports} lamports`);
   // rollup-kit's crank now starts one interval out; it started at slot 0, and Hydra caught up once a slot.
@@ -324,7 +353,7 @@ const credited = o.send ? await circleOn(er) : null;
 check("every seat holds its 35 USDC in the rollup", credited?.state.seat.every((seat) => seat.bal[0] === 35n * USDC));
 
 // ---- 4. Rounds ------------------------------------------------------------
-const tick = async () => inRollup("tick", [await chit.tick(program, { circle, sealNonce }, validator)], admin);
+const tick = async () => inRollup("tick", [await chit.tick(program, { circle, sealNonce, refNonce }, validator)], admin);
 /** Waits for the crank, or ticks by hand, until `done`. */
 const advance = (label, done, seconds) => until(label, () => circleOn(er), done, hydra ? seconds + 60 : seconds, hydra ? null : tick);
 const actorOf = (member) => ({ signer: member.address, owner: member.address });

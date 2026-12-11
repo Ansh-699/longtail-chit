@@ -30,6 +30,7 @@ async function world(delegated = true) {
   ahead[chit.LAYOUTS.Circle.fields.round] = 3;
   const rollup = new Map<string, FakeAccount>([
     [circle, { data: ahead, owner: PROGRAM }],
+    [pdas.sponsor, { data: sample("sponsor"), owner: PROGRAM }],
     [pdas.live, { data: sample("live"), owner: PROGRAM }],
     [pdas.ref, { data: sample("ref"), owner: PROGRAM }],
   ]);
@@ -44,9 +45,12 @@ describe("reading a circle", () => {
     expect([view.delegated, view.circle.round, view.committed.round]).toEqual([true, 3, 2]);
     expect(view.receipt?.wallet).toBe(organiser);
     expect([view.live?.round, view.ref?.slots.length]).toEqual([1, 16]);
-    // One call to mainnet; the rollup's `Live` is read at the nonce its circle keeps.
+    // One call to mainnet; the rollup's `Live` and `Ref` are read at the nonces its circle and sponsor keep.
     expect([w.calls.l1.length, w.calls.rollup.length]).toEqual([1, 2]);
-    expect(w.calls.rollup[1]).toEqual([pdas.live]);
+    expect(w.calls.rollup).toEqual([
+      [circle, pdas.sponsor],
+      [pdas.live, pdas.ref],
+    ]);
     expect(w.calls.l1[0]).toEqual([circle, pdas.receipt]);
     // The screens work on what was read.
     expect(circleCard(view.circle, view.live, view.ref, view.receipt, organiser, 0).progress).toBe("Round 3 of 3");

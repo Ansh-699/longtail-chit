@@ -19,6 +19,7 @@ const member = await signerFor(o);
 // The bids are in the rollup's book, an ephemeral account at the nonce the circle keeps; ["book", circle] stays on mainnet, unused.
 const sealNonce = o.send ? (await circleOn(tee, circle)).state.sealNonce : new Uint8Array(8).fill(1);
 const book = await chit.bidsPda(o.program, circle, sealNonce);
+const refNonce = o.send ? chit.decodeSponsor((await accountBytes(tee, await chit.sponsorPda(o.program))).data).refNonce : new Uint8Array(8).fill(1);
 const mainnetBook = await chit.bookPda(o.program, circle);
 const permission = await chit.permissionPda(book);
 console.log(`circle ${circle}\nbook   ${book}\npermission ${permission}\n`);
@@ -36,7 +37,7 @@ const outsiderRead = o.send ? await accountBytes(tee, book).catch(() => null) : 
 check(o, "getAccountInfo(book) through this endpoint returns nothing or is refused", outsiderRead === null);
 
 console.log("4. A transaction from a non-member still drives the program over the sealed book.");
-await send(o, tee, "tick (no signer of the circle; settles when the window is over)", [await chit.tick(o.program, { circle, sealNonce }, o.validatorAddress ?? member.address)], member);
+await send(o, tee, "tick (no signer of the circle; settles when the window is over)", [await chit.tick(o.program, { circle, sealNonce, refNonce }, o.validatorAddress ?? member.address)], member);
 
 console.log("5. Nothing of the book reaches mainnet: the rollup's book is not there at all, and the mainnet one holds no entry.");
 const [onMainnet, mainnet] = o.send ? [await accountBytes(l1, book), await accountBytes(l1, mainnetBook)] : [null, null];

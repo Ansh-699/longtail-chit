@@ -54,12 +54,14 @@ fn ws(pubkey: Pubkey) -> AccountMeta {
     }
 }
 
-/// The deployed program and the validator its config names (all zeros in
-/// local mode, where no instruction carries a rollup tail).
+/// The deployed program, the validator its config names (all zeros in
+/// local mode, where no instruction carries a rollup tail), and the nonce
+/// `Ref` is at, which the sponsor keeps (`main` reads it at startup).
 #[derive(Clone, Copy)]
 pub struct Chit {
     pub program: Pubkey,
     pub validator: Pubkey,
+    pub ref_nonce: Nonce,
 }
 
 impl Chit {
@@ -67,7 +69,12 @@ impl Chit {
         Self {
             program: chit::ID.to_bytes(),
             validator,
+            ref_nonce: [0; 8],
         }
+    }
+
+    pub fn with_ref_nonce(self, ref_nonce: Nonce) -> Self {
+        Self { ref_nonce, ..self }
     }
 
     fn rollup(&self) -> bool {
@@ -90,8 +97,9 @@ impl Chit {
     pub fn config(&self) -> Pubkey {
         self.pda(&[CONFIG_SEED])
     }
+    /// `Ref`, at the sponsor's nonce.
     pub fn reference(&self) -> Pubkey {
-        self.pda(&[REF_SEED])
+        self.pda(&[REF_SEED, &self.ref_nonce])
     }
     pub fn record(&self, wallet: &Pubkey) -> Pubkey {
         self.pda(&[RECORD_SEED, wallet])
@@ -127,10 +135,10 @@ impl Chit {
             &chit::custody::ASSOCIATED_TOKEN_PROGRAM_ID.to_bytes(),
         )
     }
-    pub fn crank(&self, circle: &Pubkey) -> Pubkey {
-        crank::find_ephemeral_crank_pda(circle, &chit::round::CRANK_SEED)
-            .0
-            .to_bytes()
+    /// The circle's crank, at the nonce the circle keeps.
+    pub fn crank(&self, circle: &Pubkey, nonce: &Nonce) -> Pubkey {
+        let seed = crank::nonce_seed(chit::round::CRANK_SEED, nonce);
+        crank::find_ephemeral_crank_pda(circle, &seed).0.to_bytes()
     }
     pub fn permission(&self, account: &Pubkey) -> Pubkey {
         find_program_address(
@@ -277,7 +285,12 @@ impl Chit {
         data.push(flags);
         self.ix(
             data,
-            vec![rs(*reporter), r(self.config()), w(self.reference())],
+            vec![
+                rs(*reporter),
+                r(self.config()),
+                r(self.sponsor()),
+                w(self.reference()),
+            ],
         )
     }
 
@@ -402,6 +415,7 @@ impl Chit {
             w(*circle),
             w(self.bids(circle, nonce)),
             r(self.config()),
+            r(self.sponsor()),
             r(self.reference()),
             w(self.live(circle, nonce)),
         ];
@@ -416,22 +430,33 @@ impl Chit {
         self.ix(vec![opcode::FINISH], accounts)
     }
 
-    /// 27. Rollup mode only.
-    pub fn schedule(&self, circle: &Pubkey, nonce: &Nonce) -> Instruction {
-        self.ix(
-            vec![opcode::SCHEDULE],
-            vec![
-                w(*circle),
-                r(self.bids(circle, nonce)),
-                r(self.config()),
-                r(self.reference()),
-                r(self.live(circle, nonce)),
-                w(self.crank(circle)),
-                w(EPHEMERAL_VAULT_ID.to_bytes()),
-                r(MAGIC_PROGRAM_ID.to_bytes()),
-                r(crank::HYDRA_EPHEMERAL_PROGRAM_ID.to_bytes()),
-            ],
-        )
+    /// 27, rollup mode only, at `nonce` (fresh for every send). `current`
+    /// is the circle's `crank_nonce` (zeros before its first crank).
+    pub fn schedule(
+        &self,
+        circle: &Pubkey,
+        sealed: &Nonce,
+        nonce: &Nonce,
+        current: &Nonce,
+    ) -> Instruction {
+        let mut accounts = vec![
+            w(*circle),
+            r(self.bids(circle, sealed)),
+            r(self.config()),
+            r(self.sponsor()),
+            r(self.reference()),
+            r(self.live(circle, sealed)),
+            w(self.crank(circle, nonce)),
+            w(EPHEMERAL_VAULT_ID.to_bytes()),
+            r(MAGIC_PROGRAM_ID.to_bytes()),
+            r(crank::HYDRA_EPHEMERAL_PROGRAM_ID.to_bytes()),
+        ];
+        if *current != [0; 8] {
+            accounts.push(r(self.crank(circle, current)));
+        }
+        let mut data = vec![opcode::SCHEDULE];
+        data.extend_from_slice(nonce);
+        self.ix(data, accounts)
     }
 }
 
@@ -458,6 +483,10 @@ pub(crate) mod tests {
         (0..text.len() / 2)
             .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap())
             .collect()
+    }
+
+    pub fn nonce_of(value: &Value) -> Nonce {
+        unhex(value.as_str().unwrap()).try_into().unwrap()
     }
 
     fn array(value: &Value) -> [u8; 32] {
@@ -524,7 +553,7 @@ pub(crate) mod tests {
     fn addresses_match_the_program() {
         let f = fixture();
         let (i, p) = (&f["inputs"], &f["pdas"]);
-        let chit = Chit::new(key(&i["validator"]));
+        let chit = Chit::new(key(&i["validator"])).with_ref_nonce(nonce_of(&i["refNonce"]));
         let (organiser, circle) = (key(&i["organiser"]), key(&p["circle"]));
         let usdc = key(&i["usdcMint"]);
         assert_eq!(chit.config(), key(&p["config"]));
@@ -536,7 +565,10 @@ pub(crate) mod tests {
         assert_eq!(chit.live(&circle, &nonce), key(&p["live"]));
         assert_eq!(chit.receipt(&circle, &organiser), key(&p["receipt"]));
         assert_eq!(chit.vault(&circle, &usdc), key(&p["vault"]));
-        assert_eq!(chit.crank(&circle), key(&p["crank"]));
+        assert_eq!(
+            chit.crank(&circle, &nonce_of(&i["crankNonce"])),
+            key(&p["crank"])
+        );
         assert_eq!(chit.bids(&circle, &nonce), key(&p["bids"]));
         assert_eq!(
             chit.permission(&chit.bids(&circle, &nonce)),
@@ -549,8 +581,8 @@ pub(crate) mod tests {
     fn every_builder_matches_what_the_program_accepted() {
         let f = fixture();
         let i = &f["inputs"];
-        let chit = Chit::new(key(&i["validator"]));
-        let local = Chit::new([0; 32]);
+        let chit = Chit::new(key(&i["validator"])).with_ref_nonce(nonce_of(&i["refNonce"]));
+        let local = Chit::new([0; 32]).with_ref_nonce(nonce_of(&i["local"]["refNonce"]));
         let circle = key(&f["pdas"]["circle"]);
         let (organiser, member1) = (key(&i["organiser"]), key(&i["member1"]));
         let (admin, reporter, usdc) = (key(&i["admin"]), key(&i["reporter"]), key(&i["usdcMint"]));
@@ -558,8 +590,6 @@ pub(crate) mod tests {
         let seed = array(&i["startSeed"]);
         let l = &i["local"];
         let local_circle = key(&l["circle"]);
-        let nonce_of =
-            |value: &Value| -> Nonce { unhex(value.as_str().unwrap()).try_into().unwrap() };
         let (nonce, tee_nonce, local_nonce) = (
             nonce_of(&i["sealNonce"]),
             nonce_of(&i["tee"]["sealNonce"]),
@@ -676,6 +706,10 @@ pub(crate) mod tests {
         same(&f, "tickLocal", local.tick(&local_circle, &local_nonce));
         same(&f, "finish", chit.finish(&circle, &nonce));
         same(&f, "finishLocal", local.finish(&local_circle, &local_nonce));
-        same(&f, "schedule", chit.schedule(&circle, &nonce));
+        same(
+            &f,
+            "schedule",
+            chit.schedule(&circle, &nonce, &nonce_of(&i["crankNonce"]), &[0; 8]),
+        );
     }
 }

@@ -6,7 +6,7 @@
 //   node scripts/deploy.mjs
 //   node scripts/deploy.mjs --send --program <id> --validator <key> --usdc <mint> --practice <mint> \
 //        --reporter <key> --attester <key> [--alt <mint>] [--sponsor-topup <lamports>]
-import { topUp, topUpRentPoolPda, transferInstruction, ZERO_ADDRESS } from "rollup-kit-web";
+import { topUp, topUpRentPoolPda, transferInstruction, withFreshNonce, ZERO_ADDRESS } from "rollup-kit-web";
 
 import { accountBytes, banner, chit, chitOptions, isLocal, mintOr, rpcFor, send, signerFor, until } from "./lib.mjs";
 
@@ -20,7 +20,8 @@ console.log(`
 2. init_config, below, signed by the program's upgrade authority (--keypair): the program
    checks its ProgramData account and refuses anyone else, and refuses for good once upgrades
    are disabled. In rollup mode it delegates the sponsor, which then gets its first top-up in the rollup.
-3. init_ref in the rollup, below, by the reporter.
+3. init_ref in the rollup, below, by the reporter: Ref at a nonce the sponsor keeps (another
+   nonce while one is refused as AddressTaken, someone having funded its address).
 `);
 
 const admin = await signerFor(o);
@@ -51,7 +52,7 @@ if (o.validatorAddress) {
 }
 
 if (roles.reporter === admin.address) {
-  await send(o, er, "init_ref", [await chit.initRef(o.program, { reporter: admin.address })], admin);
+  await withFreshNonce(async (nonce) => send(o, er, "init_ref", [await chit.initRef(o.program, { reporter: admin.address, nonce })], admin));
 } else {
   console.log("init_ref: the reporter is another key; run chitd's key through this script with --reporter unset, or send init_ref from it.");
 }

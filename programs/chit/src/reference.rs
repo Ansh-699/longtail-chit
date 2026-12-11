@@ -29,31 +29,61 @@ pub const REF_CAPS: Caps = Caps::DEFAULT;
 pub const PRICE_SCALE: u128 = 1_000_000_000_000;
 
 /// 13 `init_ref` (rollup; the reporter): `[reporter (s,w), config, sponsor
-/// (w), ref (w), system_program, magic_vault (w), magic_program]`.
+/// (w), ref (w), system_program, magic_vault (w), magic_program]`, then the
+/// current `Ref` once the sponsor keeps a nonce. Data `nonce [8]`: random,
+/// not all zeros.
+///
+/// Makes `Ref` at `["ref", nonce]` and writes the nonce into the sponsor in
+/// the same transaction, so nobody can know the address before it exists
+/// and fund it first: at the fixed `["ref"]` that stopped the rollup from
+/// ever making it, and every circle of the deployment from opening a round
+/// (local rollup, 11 Dec 2026). An address someone did fund is refused
+/// (`AddressTaken`): send again with a fresh nonce. Once there is a `Ref`,
+/// another is made only when the rollup lost it, at a fresh nonce: the old
+/// one is public.
 ///
 /// In rollup mode `Ref` is an ephemeral account paid by the sponsor; in
 /// local mode an ordinary one paid by the reporter.
-pub fn init_ref(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
-    let [reporter, config, sponsor, reference, _system, magic_vault, magic_program, ..] = accounts
+pub fn init_ref(
+    program_id: &Address,
+    accounts: &[AccountView],
+    data: &mut Reader,
+) -> ProgramResult {
+    let [reporter, config, sponsor_view, reference, _system, magic_vault, magic_program, rest @ ..] =
+        accounts
     else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
+    let nonce = magicblock::read_nonce(data)?;
+    data.end()?;
     let config = load_config(config, program_id)?;
     if !reporter.is_signer() || reporter.address().to_bytes() != config.reporter {
         return Err(Error::Unauthorized.into());
     }
-    let (address, bump) = Address::find_program_address(&[REF_SEED], program_id);
+    let sponsor = load_mut::<Sponsor, 1>(sponsor_view, &[SPONSOR_SEED], program_id)?;
+    if sponsor.ref_nonce != [0; 8] {
+        let current = rest.first().ok_or(ProgramError::NotEnoughAccountKeys)?;
+        let (address, _) =
+            Address::find_program_address(&[REF_SEED, &sponsor.ref_nonce], program_id);
+        if *current.address() != address {
+            return Err(KitError::InvalidAccount.into());
+        }
+        if current.owned_by(program_id) {
+            return Err(KitError::AlreadyInitialized.into());
+        }
+    }
+    let (address, bump) = Address::find_program_address(&[REF_SEED, &nonce], program_id);
     if *reference.address() != address {
         return Err(KitError::InvalidAccount.into());
     }
     let b = [bump];
-    let ref_seeds = seeds!(REF_SEED, &b);
+    let ref_seeds = seeds!(REF_SEED, &nonce, &b);
     let ref_signer = Signer::from(&ref_seeds);
     if config.rollup() {
-        let sponsor_bump = [load_mut::<Sponsor, 1>(sponsor, &[SPONSOR_SEED], program_id)?.bump];
+        let sponsor_bump = [sponsor.bump];
         let sponsor_seeds = seeds!(SPONSOR_SEED, &sponsor_bump);
         magicblock::create_ephemeral(
-            sponsor,
+            sponsor_view,
             reference,
             magic_vault,
             magic_program,
@@ -64,19 +94,20 @@ pub fn init_ref(program_id: &Address, accounts: &[AccountView]) -> ProgramResult
         create_pda(reporter, reference, Ref::LEN, program_id, &[ref_signer])?;
     }
     init_header::<Ref>(bytes_mut(reference), bump)?;
+    sponsor.ref_nonce = nonce;
     Ok(())
 }
 
-/// 14 `post_ref` (rollup; the reporter): `[reporter (s), config, ref (w)]`,
-/// data `slot u8, value i64, confidence u64, publish_time i64, flags u8`.
-/// The kit refuses a post that moves too far, is too uncertain or is not
-/// newer than the last.
+/// 14 `post_ref` (rollup; the reporter): `[reporter (s), config, sponsor,
+/// ref (w)]`, data `slot u8, value i64, confidence u64, publish_time i64,
+/// flags u8`. `ref` is at the sponsor's nonce. The kit refuses a post that
+/// moves too far, is too uncertain or is not newer than the last.
 pub fn post_ref(
     program_id: &Address,
     accounts: &[AccountView],
     data: &mut Reader,
 ) -> ProgramResult {
-    let [reporter, config, reference, ..] = accounts else {
+    let [reporter, config, sponsor, reference, ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
     let slot = data.u8()? as usize;
@@ -92,7 +123,8 @@ pub fn post_ref(
     if slot >= REF_SLOTS || flags & !REF_REFUSE != 0 {
         return Err(Error::InvalidInstruction.into());
     }
-    let reference = load_mut::<Ref, 1>(reference, &[REF_SEED], program_id)?;
+    let nonce = ref_nonce(sponsor, program_id)?;
+    let reference = load_mut::<Ref, 2>(reference, &[REF_SEED, &nonce], program_id)?;
     let entry = &mut reference.slots[slot];
     entry
         .px

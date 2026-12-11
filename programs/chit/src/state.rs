@@ -5,14 +5,14 @@
 //! | Account | Seeds | Size | Where |
 //! | --- | --- | --- | --- |
 //! | `Config` | `"config"` | 272 | mainnet only |
-//! | `Sponsor` | `"sponsor"` | 24 | delegated; pays the rent of `Ref` |
+//! | `Sponsor` | `"sponsor"` | 24 | delegated; pays the rent of `Ref`, keeps its nonce |
 //! | `Record` | `"record", wallet` | 96 | mainnet only |
 //! | `Receipt` | `"receipt", circle, wallet` | 112 | mainnet only |
 //! | vault (SPL token account) | `"vault", circle, mint` | 165 | mainnet, its own authority |
 //! | `Circle` | `"circle", organiser, id u64 LE` | 6,000 | delegated at `activate` |
 //! | `Book` | `"book", circle` | 1,600 | mainnet only, never delegated: the bids in local mode |
 //! | `Book` | `"bids", circle, nonce` | 1,600 | rollup only (ephemeral, made by `seal`): the bids, private in a Tee circle |
-//! | `Ref` | `"ref"` | 1,040 | rollup only (ephemeral) |
+//! | `Ref` | `"ref", nonce` | 1,040 | rollup only (ephemeral, made by `init_ref`) |
 //! | `Live` | `"live", circle, nonce` | 64 | rollup only (ephemeral, made by `seal`) |
 //!
 //! **Addresses nobody can block.** Anyone can stop the rollup from ever
@@ -22,7 +22,9 @@
 //! `["bids", circle]` and `["live", circle]` on a local rollup). So the
 //! accounts `seal` makes end their seeds with a nonce its sender picks at
 //! random, `Circle.seal_nonce`, which `seal` writes into the circle in the
-//! transaction that makes them; every reader derives them from it.
+//! transaction that makes them; every reader derives them from it. `Ref`'s
+//! nonce is kept by the sponsor (`init_ref`), the crank's by the circle
+//! (`schedule`): the parent the creating instruction writes anyway.
 
 use pinocchio::{error::ProgramError, AccountView, Address};
 use rollup_kit::{
@@ -87,14 +89,16 @@ impl Config {
 }
 
 /// The program's fee payer for the one account no circle owns: it sponsors
-/// the rent of the ephemeral `Ref` in the rollup.
+/// the rent of the ephemeral `Ref` in the rollup, and keeps its nonce.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Sponsor {
     pub disc: [u8; 8],
     pub version: u8,
     pub bump: u8,
-    pub _pad: [u8; 14],
+    pub _pad: [u8; 6],
+    /// `Ref` is at `["ref", ref_nonce]`; all zeros until `init_ref`.
+    pub ref_nonce: Nonce,
 }
 
 /// A wallet's repayment record across circles: the seed of a credit history.
@@ -268,7 +272,10 @@ pub struct Circle {
     /// The nonce `seal` made `Live` and the book of bids at (their last
     /// seed); all zeros until the circle is sealed.
     pub seal_nonce: Nonce,
-    pub _reserved: [u8; 16],
+    /// The nonce at the end of the crank's seed (`schedule`); all zeros
+    /// until it is scheduled.
+    pub crank_nonce: Nonce,
+    pub _reserved: [u8; 8],
     pub seat: [Seat; MAX_SEATS],
 }
 
@@ -552,8 +559,20 @@ pub fn load_live_mut<'a>(
     load_mut::<Live, 3>(view, &[LIVE_SEED, circle.as_ref(), nonce], program_id)
 }
 
-pub fn load_ref<'a>(view: &'a AccountView, program_id: &Address) -> Result<&'a Ref, ProgramError> {
-    load::<Ref, 1>(view, &[REF_SEED], program_id, false)
+/// The sponsor's `Ref` nonce; `sponsor` as the rollup shows it (delegated)
+/// or, in local mode, as mainnet does.
+pub fn ref_nonce(sponsor: &AccountView, program_id: &Address) -> Result<Nonce, ProgramError> {
+    Ok(load::<Sponsor, 1>(sponsor, &[SPONSOR_SEED], program_id, false)?.ref_nonce)
+}
+
+/// `Ref`, at the nonce the sponsor keeps.
+pub fn load_ref<'a>(
+    view: &'a AccountView,
+    sponsor: &AccountView,
+    program_id: &Address,
+) -> Result<&'a Ref, ProgramError> {
+    let nonce = ref_nonce(sponsor, program_id)?;
+    load::<Ref, 2>(view, &[REF_SEED, &nonce], program_id, false)
 }
 
 /// A receipt of `circle`, whatever its kind. The PDA binds it to the circle

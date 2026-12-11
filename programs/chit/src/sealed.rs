@@ -151,8 +151,14 @@ pub fn seal(program_id: &Address, accounts: &[AccountView], data: &mut Reader) -
         return Ok(());
     }
 
-    if circle.seal_nonce != [0; 8] && all_there(program_id, circle, address, sealed)? {
-        return Err(KitError::AlreadyInitialized.into());
+    if circle.seal_nonce != [0; 8] {
+        if all_there(program_id, circle, address, sealed)? {
+            return Err(KitError::AlreadyInitialized.into());
+        }
+        // A crank the circle has runs `tick` over the accounts at the old
+        // nonce and can only fail now: forget it, so `schedule` can make
+        // one over the new accounts.
+        circle.crank_nonce = [0; 8];
     }
     let (book_address, book_bump) =
         Address::find_program_address(&[BIDS_SEED, address.as_ref(), &nonce], program_id);

@@ -112,7 +112,7 @@ pub fn process_instruction(
         DEPOSIT => custody::deposit(program_id, accounts, data),
         OPEN_SESSION => session::open_session(program_id, accounts, data),
         CLOSE_SESSION => session::close_session(program_id, accounts),
-        INIT_REF => reference::init_ref(program_id, accounts),
+        INIT_REF => reference::init_ref(program_id, accounts, data),
         POST_REF => reference::post_ref(program_id, accounts, data),
         SEAL => sealed::seal(program_id, accounts, data),
         CREDIT => custody::credit_seat(program_id, accounts),
@@ -126,7 +126,7 @@ pub fn process_instruction(
         RECORD => record::record(program_id, accounts, data),
         CLOSE_CIRCLE => circle::close_circle(program_id, accounts),
         CANCEL => circle::cancel(program_id, accounts),
-        SCHEDULE => round::schedule(program_id, accounts),
+        SCHEDULE => round::schedule(program_id, accounts, data),
         CLOSE_RECEIPT => custody::close_receipt(program_id, accounts),
         _ => Err(Error::InvalidInstruction.into()),
     }

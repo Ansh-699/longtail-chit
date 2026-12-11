@@ -19,6 +19,8 @@ const [organiser, member1, member2] = [address(inputs.organiser), address(inputs
 const circle = pdas.circle;
 /** The nonce the program sealed the circle at, which every address of its bids and `Live` ends with. */
 const sealNonce = chit.fromHex(inputs.sealNonce);
+/** The nonces of `Ref` (kept by the sponsor) and of the circle's crank (kept by the circle). */
+const [refNonce, crankNonce] = [chit.fromHex(inputs.refNonce), chit.fromHex(inputs.crankNonce)];
 
 /** Bigints as decimal strings and bytes as hex, the way the fixture holds them. */
 function plainValues(value: unknown): unknown {
@@ -73,7 +75,7 @@ describe("addresses", () => {
     const ours = {
       config: await chit.configPda(program),
       sponsor: await chit.sponsorPda(program),
-      ref: await chit.refPda(program),
+      ref: await chit.refPda(program, refNonce),
       record: await chit.recordPda(program, organiser),
       circle: await chit.circlePda(program, organiser, inputs.terms.id),
       book,
@@ -83,7 +85,7 @@ describe("addresses", () => {
       vault: await chit.vaultPda(program, circle, usdc),
       altVault: await chit.vaultPda(program, circle, alt),
       session: await chit.sessionPda(program, organiser, address(inputs.sessionKey)),
-      crank: await chit.crankPda(circle),
+      crank: await chit.crankPda(circle, crankNonce),
       permission: await chit.permissionPda(bids),
       programIdentity: await chit.programIdentityPda(program),
       vrfCallbackSigner: await chit.vrfCallbackSignerPda(program),
@@ -113,6 +115,7 @@ describe("accounts", () => {
     book: chit.decodeBook,
     ref: chit.decodeRef,
     live: chit.decodeLive,
+    sponsor: chit.decodeSponsor,
   } as const;
 
   it("decodes every live account to the values the program holds", () => {
@@ -142,7 +145,8 @@ describe("accounts", () => {
     for (const [name, decode] of Object.entries(decoders)) {
       const other = name === "config" ? "live" : "config";
       expect(tryDecode(bytes(samples[other].hex), decode as (b: Uint8Array) => unknown), name).toBeNull();
-      expect(tryDecode(bytes(samples[name].hex).subarray(0, 40), decode as (b: Uint8Array) => unknown), name).toBeNull();
+      // Short of every layout, the 24-byte sponsor's included.
+      expect(tryDecode(bytes(samples[name].hex).subarray(0, 16), decode as (b: Uint8Array) => unknown), name).toBeNull();
     }
   });
 });
@@ -198,7 +202,7 @@ describe("instructions, byte for byte", () => {
   const localMember: Actor = { signer: address(local.member), owner: address(local.member) };
   const localBidder: Actor = { signer: address(local.bidder), owner: address(local.bidder) };
   const tee = inputs.tee;
-  const [teeNonce, localNonce] = [bytes(tee.sealNonce), bytes(local.sealNonce)];
+  const [teeNonce, localNonce, localRef] = [bytes(tee.sealNonce), bytes(local.sealNonce), bytes(local.refNonce)];
 
   const built: Record<string, () => Promise<Instruction>> = {
     initConfig: () => chit.initConfig(program, { admin, validator, ...roles }),
@@ -216,16 +220,16 @@ describe("instructions, byte for byte", () => {
     deposit: () => chit.deposit(program, { wallet: organiser, circle, mint: usdc, ...inputs.deposit }),
     openSession: () => chit.openSession(program, { owner: organiser, key: session.signer, expiresAt: inputs.sessionExpiresAt }),
     closeSession: () => chit.closeSession(program, { owner: organiser, key: session.signer }),
-    initRef: () => chit.initRef(program, { reporter: roles.reporter }),
-    postRef: () => chit.postRef(program, { reporter: roles.reporter, ...inputs.postRef }),
+    initRef: () => chit.initRef(program, { reporter: roles.reporter, nonce: refNonce }),
+    postRef: () => chit.postRef(program, { reporter: roles.reporter, refNonce, ...inputs.postRef }),
     seal: () => chit.seal(program, { payer: admin, circle, sealing: chit.SEALING.commitReveal, nonce: sealNonce }, validator),
     sealTee: () => chit.seal(program, { payer: admin, circle: address(tee.circle), sealing: chit.SEALING.tee, nonce: teeNonce }, validator),
     sealLocal: () => chit.seal(program, { payer: address(local.admin), circle: address(local.circle), sealing: chit.SEALING.commitReveal, nonce: localNonce }),
-    schedule: () => chit.schedule(program, { circle, sealNonce }),
+    schedule: () => chit.schedule(program, { circle, sealNonce, refNonce, nonce: crankNonce }),
     credit: () => chit.credit(program, { circle, wallet: member1 }),
-    tick: () => chit.tick(program, { circle, sealNonce }, validator),
-    tickLocal: () => chit.tick(program, { circle: address(local.circle), sealNonce: localNonce }),
-    payDue: () => chit.payDue(program, { actor: session, circle, sealNonce, ...inputs.payDue }),
+    tick: () => chit.tick(program, { circle, sealNonce, refNonce }, validator),
+    tickLocal: () => chit.tick(program, { circle: address(local.circle), sealNonce: localNonce, refNonce: localRef }),
+    payDue: () => chit.payDue(program, { actor: session, circle, sealNonce, refNonce, ...inputs.payDue }),
     placeBid: () => chit.placeBid(program, { actor: session, circle, sealNonce, seat: inputs.bid.seat, commit: bytes(inputs.bid.commit) }, validator),
     placeBidLocal: () => chit.placeBid(program, { actor: localBidder, circle: address(local.circle), sealNonce: localNonce, seat: local.bid.seat, commit: bytes(local.bid.commit) }),
     placeBidPlain: () => chit.placeBidPlain(program, { actor: { signer: address(tee.member), owner: address(tee.member) }, circle: address(tee.circle), sealNonce: teeNonce, seat: tee.seat, discountBps: tee.discountBps }, validator),

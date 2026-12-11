@@ -179,7 +179,9 @@ fn layouts() -> Value {
             rounds, last_winner, flags, vault_bumps, unit, max_discount_bps, late_bps,
             holdback_bps, holdback_new_bps, last_discount_bps, alt_index, order, organiser, mint,
             alt_mint, id, contribution_units, stake, guaranteed, period, window, on_time,
-            start_at, round_open_at, fill_deadline, pot, carry, discounts, seal_nonce, seat),
+            start_at, round_open_at, fill_deadline, pot, carry, discounts, seal_nonce, crank_nonce,
+            seat),
+        "Sponsor": layout!(Sponsor, "CHITSPON", ref_nonce),
         "Seat": layout!(Seat, "", member, guarantor, bal, credited, withdrawn, held, release,
             stake, guarantee, paid_total, won, paid_round, status, tier, on_time, late, covered,
             flags),
@@ -198,6 +200,10 @@ fn config_values(c: &Config) -> Value {
         "usdcMint": key(&c.usdc_mint), "practiceMint": key(&c.practice_mint),
         "altMints": [key(&c.alt_mints[0]), key(&c.alt_mints[1])],
     })
+}
+
+fn sponsor_values(s: &Sponsor) -> Value {
+    json!({ "refNonce": hex(&s.ref_nonce) })
 }
 
 fn record_values(r: &Record) -> Value {
@@ -245,7 +251,8 @@ fn circle_values(c: &Circle) -> Value {
         "guaranteed": s(c.guaranteed), "period": s(c.period), "window": s(c.window),
         "onTime": s(c.on_time), "startAt": s(c.start_at), "roundOpenAt": s(c.round_open_at),
         "fillDeadline": s(c.fill_deadline), "pot": pair(&c.pot), "carry": pair(&c.carry),
-        "discounts": c.discounts.to_vec(), "sealNonce": hex(&c.seal_nonce), "seat": seats,
+        "discounts": c.discounts.to_vec(), "sealNonce": hex(&c.seal_nonce),
+        "crankNonce": hex(&c.crank_nonce), "seat": seats,
     })
 }
 
@@ -400,6 +407,14 @@ fn build() -> Value {
     world.env.enter_rollup(&[sponsor()]);
     world.init_ref().unwrap();
     rec!("initRef");
+    samples.insert(
+        "sponsor".into(),
+        sample(
+            &world,
+            &sponsor(),
+            sponsor_values(&world.env.get(&sponsor())),
+        ),
+    );
     world.refresh();
     rec!("postRef");
     let post_time = world.now();
@@ -407,8 +422,8 @@ fn build() -> Value {
         "ref".into(),
         sample(
             &world,
-            &reference(),
-            ref_values(&world.env.get(&reference())),
+            &world.reference(),
+            ref_values(&world.env.get(&world.reference())),
         ),
     );
 
@@ -464,6 +479,7 @@ fn build() -> Value {
     let seal_nonce = world.seal_nonce(&c);
     world.schedule(&c).unwrap();
     rec!("schedule");
+    let crank_nonce = world.circle(&c).crank_nonce;
     world.credit(&c, &m1.pubkey()).unwrap();
     rec!("credit");
     world.credit(&c, &m2.pubkey()).unwrap();
@@ -620,7 +636,7 @@ fn build() -> Value {
     let pdas = json!({
         "config": config().to_string(),
         "sponsor": sponsor().to_string(),
-        "ref": reference().to_string(),
+        "ref": world.reference().to_string(),
         "record": record(&o).to_string(),
         "circle": c.to_string(),
         "book": book(&c).to_string(),
@@ -630,7 +646,7 @@ fn build() -> Value {
         "vault": vault(&c, &USDC).to_string(),
         "altVault": vault(&c, &ALT).to_string(),
         "session": session_pda.to_string(),
-        "crank": crank_of(&c).to_string(),
+        "crank": crank_at(&c, &crank_nonce).to_string(),
         "permission": permission_address(&bids_at(&c, &seal_nonce)).to_string(),
         "programIdentity": Address::new_from_array(PROGRAM_IDENTITY.0).to_string(),
         "vrfCallbackSigner": VRF_CALLBACK_SIGNER.to_string(),
@@ -651,6 +667,8 @@ fn build() -> Value {
         "pause": pause,
         "organiser": o.to_string(),
         "sealNonce": hex(&seal_nonce),
+        "crankNonce": hex(&crank_nonce),
+        "refNonce": hex(&world.ref_nonce()),
         "member1": m1.pubkey().to_string(),
         "member2": m2.pubkey().to_string(),
         "guarantor": guarantor.pubkey().to_string(),
@@ -677,6 +695,7 @@ fn build() -> Value {
             "admin": local.admin().to_string(),
             "circle": lc.to_string(),
             "sealNonce": hex(&local.seal_nonce(&lc)),
+            "refNonce": hex(&local.ref_nonce()),
             "member": lm[0].pubkey().to_string(),
             "withdrawal": {"k": 0, "amount": s(ONE)},
             "bidder": lm[1].pubkey().to_string(),

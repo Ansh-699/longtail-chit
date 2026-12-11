@@ -38,7 +38,8 @@ use crate::{
 pub const BPS: u64 = 10_000;
 /// Rollup slots in a second (50 ms each).
 pub const SLOTS_PER_SECOND: u64 = 20;
-/// Seed of the one crank a circle schedules.
+/// Seed of the one crank a circle schedules, before `schedule` puts its
+/// nonce in the last 8 bytes (`crank::nonce_seed`).
 pub const CRANK_SEED: [u8; 32] = *b"chit-tick-0000000000000000000000";
 /// Second data byte of the `tick` the crank runs. Hydra parks a crank for
 /// good after 10 failed runs in a row (rollup-kit `per::crank`), so that
@@ -495,16 +496,17 @@ fn circle_seeds<'a>(
 }
 
 /// 20 `tick` (rollup; no signer, so a crank can call it): `[circle (w),
-/// book (w), config, ref, live (w)]`, then in rollup mode `[magic_context
-/// (w), fee_vault (w), magic_program]`. `book` and `live` are at the
-/// circle's `seal_nonce` (`state::load_bids_mut`).
+/// book (w), config, sponsor, ref, live (w)]`, then in rollup mode
+/// `[magic_context (w), fee_vault (w), magic_program]`. `book` and `live`
+/// are at the circle's `seal_nonce` (`state::load_bids_mut`), `ref` at the
+/// sponsor's nonce.
 ///
 /// Opens the round when it is time, settles it when its window is over,
 /// and commits the circle after a settlement. When nothing is due it
 /// succeeds and changes nothing: a crank whose instruction fails never
 /// advances. Data: none, or [`QUIET`] (the crank's form).
 pub fn tick(program_id: &Address, accounts: &[AccountView], data: &mut Reader) -> ProgramResult {
-    let [circle_view, book, config, reference, live, rest @ ..] = accounts else {
+    let [circle_view, book, config, sponsor, reference, live, rest @ ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
     let quiet = data.u8().is_ok_and(|flag| flag == QUIET);
@@ -531,7 +533,7 @@ pub fn tick(program_id: &Address, accounts: &[AccountView], data: &mut Reader) -
     // A round is opened when its time comes, and opened again when the
     // rollup lost the `Live` that held its contribution.
     if circle.phase == PHASE_SETTLED || live.round != circle.round {
-        let reference = load_ref(reference, program_id)?;
+        let reference = load_ref(reference, sponsor, program_id)?;
         let alt_px = reference::alt_value(reference, circle.alt_index, now).unwrap_or(0);
         // `StaleRef` comes before `open_round` changes anything.
         return match reference::unit_value(reference, circle.unit, now)
@@ -547,7 +549,7 @@ pub fn tick(program_id: &Address, accounts: &[AccountView], data: &mut Reader) -
     // What the settlement takes in the other token is worth no more than
     // its price now: one deposited after a fall in the window must not pay
     // at the opening price. Without a fresh price the opening one stands.
-    if let Some(now_px) = load_ref(reference, program_id)
+    if let Some(now_px) = load_ref(reference, sponsor, program_id)
         .ok()
         .and_then(|reference| reference::alt_value(reference, circle.alt_index, now).ok())
     {
@@ -564,14 +566,15 @@ pub fn tick(program_id: &Address, accounts: &[AccountView], data: &mut Reader) -
 }
 
 /// 17 `pay_due` (rollup; the member or a session with `ACTION_PAY`):
-/// `[signer (s), circle (w), receipt, live, ref, session]`, data `k u8,
-/// max_amount u64`. `session` is any account when the member signs.
+/// `[signer (s), circle (w), receipt, live, sponsor, ref, session]`, data
+/// `k u8, max_amount u64`. `session` is any account when the member signs.
 ///
 /// Pays this round's contribution from the seat's balance in token `k`,
 /// with the late fee once `on_time` has passed. The other token is priced
 /// at the reference of this moment, never above `max_amount`.
 pub fn pay_due(program_id: &Address, accounts: &[AccountView], data: &mut Reader) -> ProgramResult {
-    let [signer, circle_view, receipt, live, reference, session_view, ..] = accounts else {
+    let [signer, circle_view, receipt, live, sponsor, reference, session_view, ..] = accounts
+    else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
     let k = data.u8()? as usize;
@@ -614,7 +617,7 @@ pub fn pay_due(program_id: &Address, accounts: &[AccountView], data: &mut Reader
     let amount = match k {
         0 => need,
         1 => {
-            let reference = load_ref(reference, program_id)?;
+            let reference = load_ref(reference, sponsor, program_id)?;
             alt_amount(need, reference::alt_value(reference, alt_index, now)?)?
         }
         _ => return Err(Error::InvalidAmount.into()),
@@ -664,16 +667,31 @@ pub fn finish(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
     Ok(())
 }
 
-/// 27 `schedule` (rollup mode only; anyone, once): `[circle (w), book,
-/// config, ref, live, crank (w), magic_vault (w), magic_program,
-/// hydra_program]`. Creates the Hydra crank, paid by the circle, that calls
-/// `tick` every [`tick_seconds`] for as long as the circle can run.
-pub fn schedule(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
-    let [circle_view, book, config_view, reference, live, crank_view, magic_vault, magic_program, hydra_program, ..] =
+/// 27 `schedule` (rollup mode only; anyone): `[circle (w), book, config,
+/// sponsor, ref, live, crank (w), magic_vault (w), magic_program,
+/// hydra_program]`, then the circle's current crank once it has had one.
+/// Data `nonce [8]`: random, not all zeros. Creates the Hydra crank, paid
+/// by the circle, that calls `tick` every [`tick_seconds`] for as long as
+/// the circle can run.
+///
+/// The crank's seed is [`CRANK_SEED`] with the nonce in its last 8 bytes,
+/// written into the circle, so nobody can know its address before it
+/// exists and fund it first: a fixed seed let anyone stop the rollup from
+/// ever making it (local rollup, 11 Dec 2026). An address someone did fund
+/// is refused (`AddressTaken`): send again with a fresh nonce. One crank at
+/// a time: another only once the current one is gone.
+pub fn schedule(
+    program_id: &Address,
+    accounts: &[AccountView],
+    data: &mut Reader,
+) -> ProgramResult {
+    let [circle_view, book, config_view, sponsor, reference, live, crank_view, magic_vault, magic_program, hydra_program, rest @ ..] =
         accounts
     else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
+    let nonce = magicblock::read_nonce(data)?;
+    data.end()?;
     let config = load_config(config_view, program_id)?;
     if !config.rollup() {
         return Err(Error::InvalidInstruction.into());
@@ -692,17 +710,23 @@ pub fn schedule(program_id: &Address, accounts: &[AccountView]) -> ProgramResult
         true,
     )?;
     load_live(live, circle_view.address(), &circle.seal_nonce, program_id)?;
-    load_ref(reference, program_id)?;
-    // One crank at a time. Once Hydra has closed an exhausted one the
-    // address is free again and anyone can schedule the next.
-    if !crank_view.owned_by(&pinocchio_system::ID) || crank_view.data_len() != 0 {
-        return Err(KitError::AlreadyInitialized.into());
+    load_ref(reference, sponsor, program_id)?;
+    if circle.crank_nonce != [0; 8] {
+        let current = rest.first().ok_or(ProgramError::NotEnoughAccountKeys)?;
+        let seed = crank::nonce_seed(CRANK_SEED, &circle.crank_nonce);
+        if *current.address() != crank::crank_address(circle_view.address(), &seed) {
+            return Err(KitError::InvalidAccount.into());
+        }
+        if current.owned_by(&crank::HYDRA_EPHEMERAL_PROGRAM_ID) {
+            return Err(KitError::AlreadyInitialized.into());
+        }
     }
     let fee_vault = magicblock::fee_vault_address(&config.validator);
     let metas = [
         crank::SchedMeta::writable(circle_view.address().to_bytes()),
         crank::SchedMeta::writable(book.address().to_bytes()),
         crank::SchedMeta::readonly(config_view.address().to_bytes()),
+        crank::SchedMeta::readonly(sponsor.address().to_bytes()),
         crank::SchedMeta::readonly(reference.address().to_bytes()),
         crank::SchedMeta::writable(live.address().to_bytes()),
         crank::SchedMeta::writable(magicblock::MAGIC_CONTEXT_ID.to_bytes()),
@@ -716,14 +740,14 @@ pub fn schedule(program_id: &Address, accounts: &[AccountView]) -> ProgramResult
     let (id, bump) = (circle.id.to_le_bytes(), [circle.bump]);
     let signer_seeds = circle_seeds(circle, &id, &bump);
     // The kit checks the vault, the Magic and Hydra programs and the crank's
-    // address before it creates anything.
+    // address, and refuses one someone funded, before it creates anything.
     crank::schedule_runs(
         circle_view,
         crank_view,
         magic_vault,
         magic_program,
         hydra_program,
-        CRANK_SEED,
+        crank::nonce_seed(CRANK_SEED, &nonce),
         [0; 32],
         every as u64 * SLOTS_PER_SECOND,
         ticks,
@@ -733,7 +757,9 @@ pub fn schedule(program_id: &Address, accounts: &[AccountView]) -> ProgramResult
             data: &[crate::opcode::TICK, QUIET],
         },
         &[Signer::from(&signer_seeds)],
-    )
+    )?;
+    circle.crank_nonce = nonce;
+    Ok(())
 }
 
 #[cfg(test)]

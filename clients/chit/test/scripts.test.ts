@@ -46,6 +46,9 @@ describe("local-e2e.mjs", () => {
       "ER start in the rollup",
       "check: no randomness can be asked for once the circle is delegated",
       "top up the circle (the delegated fee payer)",
+      'a stranger funds the old ["ref"] address on Solana',
+      "check: init_ref at an address someone funded is refused (AddressTaken)",
+      "init_ref at a fresh nonce (Ref, an ephemeral account the sponsor pays for)",
       "a stranger funds the old bids address on Solana",
       "a stranger funds the old permission address on Solana",
       "check: seal at an address someone funded is refused (AddressTaken) and makes nothing",
@@ -80,7 +83,9 @@ describe("local-e2e.mjs", () => {
     const { code, out } = await run("local-e2e.mjs", "--sealing", "commit-reveal", "--crank", "hydra");
     expect(code).toBe(0);
     const labels = steps(out).join("\n");
-    expect(labels).toContain("schedule (the Hydra crank that ticks)");
+    expect(labels).toContain("a stranger funds the crank's old address on Solana");
+    expect(labels).toContain("check: schedule at an address someone funded is refused (AddressTaken)");
+    expect(labels).toContain("schedule at a fresh nonce (the Hydra crank that ticks)");
     expect(labels).toContain("reveal_bid seat 2");
     expect(labels).toContain("check: a reveal above the maximum discount is refused (BidTooHigh)");
     expect(labels).not.toContain("permission");

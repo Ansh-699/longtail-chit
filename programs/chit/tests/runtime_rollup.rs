@@ -223,36 +223,24 @@ fn the_reference_is_an_ephemeral_account_paid_by_the_sponsor() {
 
     // Some other account as the vault or the Magic program.
     let reporter = world.reporter.insecure_clone();
-    let good = vec![
-        ws(reporter.pubkey()),
-        r(config()),
-        w(sponsor()),
-        w(reference()),
-        r(SYSTEM),
-        w(MAGIC_VAULT),
-        r(MAGIC_PROGRAM),
-    ];
+    let nonce = world.nonce();
+    let good = world.init_ref_ix(&reporter.pubkey(), nonce);
     for (index, wrong) in [(5, w(live_at(&SYSTEM, &[1; 8]))), (6, r(SYSTEM))] {
         let mut bad = good.clone();
-        bad[index] = wrong;
+        bad.accounts[index] = wrong;
         assert_err(
-            world
-                .env
-                .send(world.env.ix(vec![INIT_REF], bad), &[&reporter]),
+            world.env.send(bad, &[&reporter]),
             KitError::MagicBlockInvalidAccount,
         );
     }
     // The sponsor of another program's making.
     let mut bad = good.clone();
-    bad[2] = w(config());
-    assert_err(
-        world
-            .env
-            .send(world.env.ix(vec![INIT_REF], bad), &[&reporter]),
-        KitError::InvalidAccount,
-    );
+    bad.accounts[2] = w(config());
+    assert_err(world.env.send(bad, &[&reporter]), KitError::InvalidAccount);
 
-    let meta = world.init_ref().expect("init_ref in rollup mode");
+    let meta = world
+        .init_ref_with(&reporter, nonce)
+        .expect("init_ref in rollup mode");
     let calls = magic_calls(&meta);
     assert_eq!(calls.len(), 1);
     assert_eq!(
@@ -265,20 +253,66 @@ fn the_reference_is_an_ephemeral_account_paid_by_the_sponsor() {
         seen(&calls[0]),
         [
             (sponsor(), true, true),
-            (reference(), true, true),
+            (ref_at(&nonce), true, true),
             (MAGIC_VAULT, false, true)
         ]
     );
-    assert_eq!(world.env.owner(&reference()), Some(ID));
-    assert_eq!(world.env.data(&reference()).len(), size_of::<Ref>());
-    assert_err(world.init_ref(), ProgramError::AccountAlreadyInitialized);
+    assert_eq!(world.ref_nonce(), nonce, "the sponsor keeps the nonce");
+    assert_eq!(world.env.owner(&ref_at(&nonce)), Some(ID));
+    assert_eq!(world.env.data(&ref_at(&nonce)).len(), size_of::<Ref>());
+    assert_err(world.init_ref(), KitError::AlreadyInitialized);
 
     // Posting works as in local mode, and schedules nothing: a reference
     // value is never committed.
     let meta = world.post(UNIT_INR as u8, INR_PX, 0).unwrap();
     assert!(magic_calls(&meta).is_empty());
-    let state = world.env.get::<Ref>(&reference());
+    let state = world.env.get::<Ref>(&ref_at(&nonce));
     assert_eq!(state.slots[UNIT_INR as usize].px.value, INR_PX);
+
+    // The rollup restarted without it: made again at a fresh nonce, the
+    // old one being public.
+    world
+        .env
+        .install(ref_at(&nonce), vec![0; size_of::<Ref>()], MAGIC_PROGRAM);
+    world.init_ref().expect("init_ref makes it again");
+    assert_ne!(world.ref_nonce(), nonce);
+    assert_eq!(world.env.owner(&world.reference()), Some(ID));
+}
+
+/// Anyone could fund `["ref"]` before `init_ref`, or a circle's crank at
+/// its fixed seed before `schedule`, and the rollup then refused to make
+/// them: no round of any circle could open, or the circle had no crank
+/// (local rollup, 11 Dec 2026, both refused with `0x6b0a`). At a nonce
+/// nobody can know first, a funded address is refused before anything is
+/// made, and the next nonce goes through.
+#[test]
+fn a_stranger_cannot_stop_init_ref_or_schedule_by_funding_their_addresses() {
+    let mut world = bare(Dlp::Mock).unwrap();
+    world.env.enter_rollup(&[sponsor()]);
+    let reporter = world.reporter.insecure_clone();
+    world.env.squat(pda(&[REF_SEED]));
+    let seen = world.nonce();
+    world.env.squat(ref_at(&seen));
+    assert_err(world.init_ref_with(&reporter, seen), KitError::AddressTaken);
+    assert_eq!(world.ref_nonce(), [0; 8], "nothing changed");
+    world.init_ref().expect("init_ref at a fresh nonce");
+    world.refresh();
+
+    let t = terms(1, world.now());
+    let (c, members) = delegated(&mut world, &t, 1_000 * ONE);
+    world.seal(&c).unwrap();
+    world.fund(&c, &members, 500 * ONE);
+    world.env.squat(crank::crank_address(&c, &CRANK_SEED));
+    let seen = world.nonce();
+    world.env.squat(crank_at(&c, &seen));
+    let before = world.env.data(&c);
+    assert_err(world.schedule_with(&c, seen), KitError::AddressTaken);
+    assert_eq!(world.env.data(&c), before, "nothing changed");
+    let meta = world.schedule(&c).expect("schedule at a fresh nonce");
+    assert_eq!(recorded_calls(&meta, &HYDRA).len(), 1);
+    assert_ne!(world.circle(&c).crank_nonce, [0; 8]);
+    assert_ne!(world.circle(&c).crank_nonce, seen);
+    world.open(&c);
 }
 
 // ---- the draw ----
@@ -827,7 +861,7 @@ fn a_settlement_commits_the_circle_and_nothing_else_does() {
     let good = world.tick_ix(&c);
     let send = |world: &mut World, tail: Vec<AccountMeta>| {
         let mut ix = good.clone();
-        ix.accounts.truncate(5);
+        ix.accounts.truncate(6);
         ix.accounts.extend(tail);
         world.env.send_payer(ix)
     };
@@ -1100,30 +1134,22 @@ fn a_finished_circle_returns_to_mainnet_and_closes() {
 #[test]
 fn schedule_creates_the_crank_that_ticks() {
     let (mut world, c, _) = running();
-    let crank_address = crank_of(&c);
-    let good = vec![
-        w(c),
-        r(world.book_of(&c)),
-        r(config()),
-        r(reference()),
-        r(world.live_of(&c)),
-        w(crank_address),
-        w(MAGIC_VAULT),
-        r(MAGIC_PROGRAM),
-        r(HYDRA),
-    ];
-    // The crank of another sponsor, or some other vault, Magic program or
-    // Hydra program.
+    let nonce = world.nonce();
+    let crank_address = crank_at(&c, &nonce);
+    let good = world.schedule_ix(&c, nonce);
+    // The crank of another sponsor or at another nonce, or some other vault,
+    // Magic program or Hydra program.
     for (index, wrong) in [
-        (5, w(crank_of(&world.book_of(&c)))),
-        (6, w(live_at(&SYSTEM, &[1; 8]))),
-        (7, r(SYSTEM)),
+        (6, w(crank_at(&world.book_of(&c), &nonce))),
+        (6, w(crank_at(&c, &[9; 8]))),
+        (7, w(live_at(&SYSTEM, &[1; 8]))),
         (8, r(SYSTEM)),
+        (9, r(SYSTEM)),
     ] {
         let mut bad = good.clone();
-        bad[index] = wrong;
+        bad.accounts[index] = wrong;
         assert_err(
-            world.env.send_payer(world.env.ix(vec![SCHEDULE], bad)),
+            world.env.send_payer(bad),
             KitError::MagicBlockInvalidAccount,
         );
     }
@@ -1132,32 +1158,45 @@ fn schedule_creates_the_crank_that_ticks() {
         (1, r(book(&c))),
         (1, r(bids_at(&c, &[9; 8]))),
         (3, r(config())),
-        (4, r(live_at(&c, &[9; 8]))),
+        (4, r(config())),
+        (4, r(ref_at(&[9; 8]))),
+        (5, r(live_at(&c, &[9; 8]))),
     ] {
         let mut bad = good.clone();
-        bad[index] = wrong;
-        assert_err(
-            world.env.send_payer(world.env.ix(vec![SCHEDULE], bad)),
-            KitError::InvalidAccount,
-        );
+        bad.accounts[index] = wrong;
+        assert_err(world.env.send_payer(bad), KitError::InvalidAccount);
     }
+    // A nonce of zeros, or none.
+    let mut zeros = good.clone();
+    zeros.data = vec![SCHEDULE, 0, 0, 0, 0, 0, 0, 0, 0];
+    assert_err(world.env.send_payer(zeros), KitError::InvalidValue);
+    let mut none = good.clone();
+    none.data = vec![SCHEDULE];
+    assert_err(world.env.send_payer(none), KitError::InvalidInstruction);
 
     // The rollup slot the crank is made in. Its first run is one interval
     // later: a start slot of 0 made Hydra run it once a slot to catch up.
     const SLOT: u64 = 500_000_000;
     world.env.svm.warp_to_slot(SLOT);
-    let meta = world.schedule(&c).expect("schedule");
+    let meta = world.schedule_with(&c, nonce).expect("schedule");
+    assert_eq!(
+        world.circle(&c).crank_nonce,
+        nonce,
+        "the circle keeps the nonce"
+    );
+    assert_eq!(world.crank_of(&c), crank_address);
     let calls = recorded_calls(&meta, &HYDRA);
     assert_eq!(calls.len(), 1);
-    // Hydra `Create`: discriminator, seed, authority (none), start slot
-    // (one interval from now), interval (60 s of 50 ms slots), remaining
-    // (one tick a minute for four rounds of 600 s, and 120 spare), tip,
-    // compute limit, then the one scheduled instruction: account count,
-    // data length, program, metas (flag 2 = writable), data.
+    // Hydra `Create`: discriminator, seed (the crank seed ending with the
+    // nonce), authority (none), start slot (one interval from now),
+    // interval (60 s of 50 ms slots), remaining (one tick a minute for four
+    // rounds of 600 s, and 120 spare), tip, compute limit, then the one
+    // scheduled instruction: account count, data length, program, metas
+    // (flag 2 = writable), data.
     let tick = world.tick_ix(&c);
     assert_eq!(tick_seconds(400), 60);
     let mut expected = vec![0u8];
-    expected.extend_from_slice(&CRANK_SEED);
+    expected.extend_from_slice(&crank::nonce_seed(CRANK_SEED, &nonce));
     expected.extend_from_slice(&[0; 32]);
     for value in [SLOT + 60 * 20, 60 * 20, 4 * 600 / 60 + 120, 0] {
         expected.extend_from_slice(&value.to_le_bytes());
@@ -1168,7 +1207,7 @@ fn schedule_creates_the_crank_that_ticks() {
     expected.extend_from_slice(ID.as_ref());
     // The scheduled instruction is the `tick` a client would send, in the
     // quiet form that does not refuse for timing.
-    assert_eq!(tick.accounts.len(), 8);
+    assert_eq!(tick.accounts.len(), 9);
     for account in &tick.accounts {
         assert!(!account.is_signer, "a crank cannot sign");
         expected.push(if account.is_writable { 2 } else { 0 });
@@ -1187,9 +1226,19 @@ fn schedule_creates_the_crank_that_ticks() {
         ]
     );
 
-    // One crank at a time: while Hydra holds the account, no second one.
+    // One crank at a time: while Hydra holds the account, no second one,
+    // whatever its nonce, and the current one must be the circle's.
     world.env.install(crank_address, vec![1; 64], HYDRA);
     assert_err(world.schedule(&c), KitError::AlreadyInitialized);
+    let mut bad = world.schedule_ix(&c, [8; 8]);
+    bad.accounts[10] = r(crank_at(&c, &[9; 8]));
+    assert_err(world.env.send_payer(bad), KitError::InvalidAccount);
+    let mut short = world.schedule_ix(&c, [8; 8]);
+    short.accounts.truncate(10);
+    assert_err(
+        world.env.send_payer(short),
+        ProgramError::NotEnoughAccountKeys,
+    );
 }
 
 /// Hydra retries a failed run and parks the crank for good after 10

@@ -96,10 +96,15 @@ M = [
  ("sealed.rs", "    book.round = circle.round;\n", "", "seal: a book made again takes no bids that round"),
  ("sealed.rs", "        program_id,\n        rollup,\n    )?;\n    let now = now()?;\n    if book.round != circle.round {\n        return Err(Error::RoundNotOpen.into());\n    }\n    let entry", "        program_id,\n        false,\n    )?;\n    let now = now()?;\n    if book.round != circle.round {\n        return Err(Error::RoundNotOpen.into());\n    }\n    let entry", "place_bid: the mainnet book in a rollup"),
  # Round 5: the accounts `seal` makes at a nonce.
- ("sealed.rs", "    if circle.seal_nonce != [0; 8] && all_there(program_id, circle, address, sealed)? {", "    if false {", "seal: made again while all there"),
+ ("sealed.rs", "        if all_there(program_id, circle, address, sealed)? {", "        if false {", "seal: made again while all there"),
  ("sealed.rs", "        || *permission.address() != permission_address(&book_address)\n", "", "all_there: any account as the permission"),
  ("sealed.rs", "    circle.seal_nonce = nonce;\n    Ok(())\n}", "    Ok(())\n}", "seal: the circle forgets the nonce"),
  ("sealed.rs", "        if circle.seal_nonce != [0; 8] {\n            return Err(KitError::AlreadyInitialized.into());\n        }\n", "", "seal: twice in local mode"),
+ ("reference.rs", "        if current.owned_by(program_id) {\n            return Err(KitError::AlreadyInitialized.into());\n        }\n", "", "init_ref: a second Ref while one is there"),
+ ("reference.rs", "        if *current.address() != address {\n            return Err(KitError::InvalidAccount.into());\n        }\n", "", "init_ref: any account as the current Ref"),
+ ("reference.rs", "    sponsor.ref_nonce = nonce;\n", "", "init_ref: the sponsor forgets the nonce"),
+ ("round.rs", "        if current.owned_by(&crank::HYDRA_EPHEMERAL_PROGRAM_ID) {\n            return Err(KitError::AlreadyInitialized.into());\n        }\n", "", "schedule: a second crank while one runs"),
+ ("round.rs", "    circle.crank_nonce = nonce;\n    Ok(())\n}", "    Ok(())\n}", "schedule: the circle forgets the nonce"),
 ]
 
 def sh(cmd, **kw):

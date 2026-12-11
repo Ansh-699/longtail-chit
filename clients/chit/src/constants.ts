@@ -5,6 +5,9 @@
  */
 import { address } from "@solana/kit";
 
+/** Hydra, the rollup's crank program (rollup-kit's). */
+export { HYDRA_EPHEMERAL_PROGRAM_ID as HYDRA_PROGRAM_ID } from "rollup-kit-web";
+
 /** First data byte of each instruction. */
 export const OPCODES = {
   initConfig: 0,
@@ -40,7 +43,7 @@ export const OPCODES = {
 
 export const CONSTANTS = {
   seeds: { config: "config", sponsor: "sponsor", record: "record", receipt: "receipt", vault: "vault", circle: "circle", book: "book", bids: "bids", ref: "ref", live: "live" },
-  /** Seed of the one crank a circle schedules ("chit-tick-" padded with zeros), as hex. */
+  /** Seed of the one crank a circle schedules ("chit-tick-" padded with zeros), as hex; `schedule` puts its nonce in the last 8 bytes. */
   crankSeed: "636869742d7469636b2d30303030303030303030303030303030303030303030",
   maxSeats: 32,
   minSeats: 3,
@@ -91,7 +94,5 @@ export const VRF_QUEUE_ID = address("Cuj97ggrhhidhbu39TijNVqE74xvKJ69gDervRUXAxG
 /** The queue the vrf-oracle of MagicBlock's local validators serves: only a program built with `local-vrf` accepts it, for a local rollup. */
 export const VRF_TEST_QUEUE_ID = address("GKE6d7iv8kCBrsxr78W3xVdjGLLLJnxsGiuzrsZCGEvb");
 export const SLOT_HASHES_ID = address("SysvarS1otHashes111111111111111111111111111");
-/** Hydra, the rollup's crank program. */
-export const HYDRA_PROGRAM_ID = address("eHyd5BU8QffvHi4GnXwxrK4WpS7pM2x9UGKHBWii7mf");
 /** The private rollup's permission program. */
 export const PERMISSION_PROGRAM_ID = address("ACLseoPoyC3cBqoUtkbjZ4aDrkurZW86v19pXz2XQnp1");

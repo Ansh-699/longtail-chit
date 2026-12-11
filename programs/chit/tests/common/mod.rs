@@ -58,8 +58,9 @@ pub fn config() -> Address {
 pub fn sponsor() -> Address {
     pda(&[SPONSOR_SEED])
 }
-pub fn reference() -> Address {
-    pda(&[REF_SEED])
+/// `Ref`, which `init_ref` makes at a nonce the sponsor keeps.
+pub fn ref_at(nonce: &[u8; 8]) -> Address {
+    pda(&[REF_SEED, nonce])
 }
 pub fn record(wallet: &Address) -> Address {
     pda(&[RECORD_SEED, wallet.as_ref()])
@@ -87,8 +88,9 @@ pub fn vault(circle: &Address, mint: &Address) -> Address {
 pub fn session(owner: &Address, key: &Address) -> Address {
     pda(&[b"session", owner.as_ref(), key.as_ref()])
 }
-pub fn crank_of(circle: &Address) -> Address {
-    crank::crank_address(circle, &CRANK_SEED)
+/// The crank `schedule` makes for `circle` at `nonce`.
+pub fn crank_at(circle: &Address, nonce: &[u8; 8]) -> Address {
+    crank::crank_address(circle, &crank::nonce_seed(CRANK_SEED, nonce))
 }
 
 /// The bytes of an account struct, to write a patched one back.
@@ -329,21 +331,37 @@ impl World {
 
     // ---- reference ----
 
-    pub fn init_ref_as(&mut self, reporter: &Keypair) -> Sent {
-        if self.rollup() && !self.env.exists(&reference()) {
-            self.env.stage_ephemeral(reference(), size_of::<Ref>());
-        }
-        let accounts = vec![
-            ws(reporter.pubkey()),
+    /// `init_ref` at `nonce`; once the sponsor keeps a nonce, the current
+    /// `Ref` goes along.
+    pub fn init_ref_ix(&self, reporter: &Address, nonce: [u8; 8]) -> Instruction {
+        let mut accounts = vec![
+            ws(*reporter),
             r(config()),
             w(sponsor()),
-            w(reference()),
+            w(ref_at(&nonce)),
             r(SYSTEM),
             w(MAGIC_VAULT),
             r(MAGIC_PROGRAM),
         ];
-        self.env
-            .send(self.env.ix(vec![INIT_REF], accounts), &[reporter])
+        if self.env.exists(&sponsor()) && self.ref_nonce() != [0; 8] {
+            accounts.push(r(self.reference()));
+        }
+        let mut data = vec![INIT_REF];
+        data.extend_from_slice(&nonce);
+        self.env.ix(data, accounts)
+    }
+
+    pub fn init_ref_with(&mut self, reporter: &Keypair, nonce: [u8; 8]) -> Sent {
+        if self.rollup() && !self.env.exists(&ref_at(&nonce)) {
+            self.env.stage_ephemeral(ref_at(&nonce), size_of::<Ref>());
+        }
+        let ix = self.init_ref_ix(&reporter.pubkey(), nonce);
+        self.env.send(ix, &[reporter])
+    }
+
+    pub fn init_ref_as(&mut self, reporter: &Keypair) -> Sent {
+        let nonce = self.nonce();
+        self.init_ref_with(reporter, nonce)
     }
 
     pub fn init_ref(&mut self) -> Sent {
@@ -366,7 +384,12 @@ impl World {
         data.extend_from_slice(&confidence.to_le_bytes());
         data.extend_from_slice(&publish_time.to_le_bytes());
         data.push(flags);
-        let accounts = vec![rs(reporter.pubkey()), r(config()), w(reference())];
+        let accounts = vec![
+            rs(reporter.pubkey()),
+            r(config()),
+            r(sponsor()),
+            w(self.reference()),
+        ];
         self.env.send(self.env.ix(data, accounts), &[reporter])
     }
 
@@ -426,6 +449,18 @@ impl World {
 
     pub fn circle(&self, c: &Address) -> Box<Circle> {
         Box::new(self.env.get::<Circle>(c))
+    }
+    /// The nonce `Ref` was made at, which the sponsor keeps.
+    pub fn ref_nonce(&self) -> [u8; 8] {
+        self.env.get::<Sponsor>(&sponsor()).ref_nonce
+    }
+    /// `Ref`, at the sponsor's nonce.
+    pub fn reference(&self) -> Address {
+        ref_at(&self.ref_nonce())
+    }
+    /// The circle's crank, at the nonce the circle keeps.
+    pub fn crank_of(&self, c: &Address) -> Address {
+        crank_at(c, &self.circle(c).crank_nonce)
     }
     /// The nonce the circle was sealed at (zeros before `seal`).
     pub fn seal_nonce(&self, c: &Address) -> [u8; 8] {
@@ -786,7 +821,8 @@ impl World {
             w(*c),
             w(self.book_of(c)),
             r(config()),
-            r(reference()),
+            r(sponsor()),
+            r(self.reference()),
             w(self.live_of(c)),
         ];
         accounts.extend(self.commit_tail());
@@ -803,19 +839,37 @@ impl World {
         self.env.send_payer(self.env.ix(vec![FINISH], accounts))
     }
 
+    /// `schedule` at a fresh nonce.
     pub fn schedule(&mut self, c: &Address) -> Sent {
-        let accounts = vec![
+        let nonce = self.nonce();
+        self.schedule_with(c, nonce)
+    }
+
+    /// `schedule`'s instruction at `nonce`; once the circle has had a crank,
+    /// the current one goes along.
+    pub fn schedule_ix(&self, c: &Address, nonce: [u8; 8]) -> Instruction {
+        let mut accounts = vec![
             w(*c),
             r(self.book_of(c)),
             r(config()),
-            r(reference()),
+            r(sponsor()),
+            r(self.reference()),
             r(self.live_of(c)),
-            w(crank_of(c)),
+            w(crank_at(c, &nonce)),
             w(MAGIC_VAULT),
             r(MAGIC_PROGRAM),
             r(HYDRA),
         ];
-        self.env.send_payer(self.env.ix(vec![SCHEDULE], accounts))
+        if self.circle(c).crank_nonce != [0; 8] {
+            accounts.push(r(self.crank_of(c)));
+        }
+        let mut data = vec![SCHEDULE];
+        data.extend_from_slice(&nonce);
+        self.env.ix(data, accounts)
+    }
+
+    pub fn schedule_with(&mut self, c: &Address, nonce: [u8; 8]) -> Sent {
+        self.env.send_payer(self.schedule_ix(c, nonce))
     }
 
     /// `pay_due` signed by `signer` for `owner`'s seat.
@@ -835,7 +889,8 @@ impl World {
             w(*c),
             r(receipt(c, owner)),
             r(self.live_of(c)),
-            r(reference()),
+            r(sponsor()),
+            r(self.reference()),
             r(session.unwrap_or(SYSTEM)),
         ];
         self.env.send(self.env.ix(data, accounts), &[signer])
