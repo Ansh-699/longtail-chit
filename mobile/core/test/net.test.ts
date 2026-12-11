@@ -6,6 +6,7 @@ import {
   createKeyPairSignerFromPrivateKeyBytes,
   createTransactionMessage,
   getAddressEncoder,
+  getBase58Decoder,
   getBase58Encoder,
   getPublicKeyFromAddress,
   getTransactionDecoder,
@@ -15,13 +16,17 @@ import {
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
   verifySignature,
+  type Rpc,
+  type SolanaRpcApi,
   type Transaction,
 } from "@solana/kit";
+import { explain } from "chit-client";
+import { transferInstruction, TxFailure } from "rollup-kit-web";
 import { describe, expect, it } from "vitest";
 
 import * as push from "../push.ts";
 import * as tee from "../tee.ts";
-import { signatureOf, SIWS, walletSigner } from "../wallet.ts";
+import { METHOD_NOT_FOUND, sendWithWallet, signatureOf, SIWS, walletSigner, type PhoneWallet } from "../wallet.ts";
 import { pushMessage, sgtMessage, workerClient, WorkerError } from "../worker.ts";
 import { fixture, memoryStore } from "./helpers.ts";
 
@@ -40,6 +45,19 @@ function fakeFetch(respond: (url: string, init?: RequestInit) => unknown) {
     return answer instanceof Response ? answer : new Response(JSON.stringify(answer));
   };
   return Object.assign(fetcher, { calls });
+}
+
+/** Mainnet for a send: a blockhash read at `slot`, then one of `statuses` a poll (the last repeats); what the app sent itself. */
+function sendRpc(statuses: unknown[], slot = 77n) {
+  const calls = { polls: 0, sent: [] as string[] };
+  const reply = (value: unknown) => ({ send: async () => value });
+  const rpc = {
+    getLatestBlockhash: () => reply({ context: { slot }, value: { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 100n } }),
+    getSignatureStatuses: () => reply({ value: [statuses[Math.min(calls.polls++, statuses.length - 1)] ?? null] }),
+    getTransaction: () => reply(null),
+    sendTransaction: (wire: string) => (calls.sent.push(wire), reply("5ent8yTheApp")),
+  };
+  return { rpc: rpc as unknown as Rpc<SolanaRpcApi>, calls };
 }
 
 async function verify(signer: string, message: string, signature: string): Promise<boolean> {
@@ -170,6 +188,67 @@ describe("the phone wallet", () => {
     // The wallet was handed the transaction the app built, and its signature is over that message.
     expect(seen.map((t) => t.messageBytes)).toEqual([signed.messageBytes]);
     expect(await verifySignature(await getPublicKeyFromAddress(phone.address), signed.signatures[phone.address]!, signed.messageBytes)).toBe(true);
+  });
+
+  it("hands a mainnet transaction to the wallet to sign and send, then waits for the cluster", async () => {
+    const phone = await key();
+    const { rpc, calls } = sendRpc([null, { confirmationStatus: "processed", err: null }, { confirmationStatus: "confirmed", err: null }]);
+    const asked: [Transaction, bigint][] = [];
+    const wallet: PhoneWallet = {
+      address: phone.address,
+      signAndSend: async (transaction, minContextSlot) => {
+        asked.push([transaction, minContextSlot]);
+        return (await partiallySignTransaction([phone.keyPair], transaction)).signatures[phone.address]!;
+      },
+      signOnly: walletSigner(phone.address, async () => {
+        throw new Error("a wallet with sign-and-send is never asked to sign only");
+      }),
+    };
+    const done = await sendWithWallet(rpc, wallet, [transferInstruction(phone.address, wallet.address, 1)], { pollMs: 1 });
+    // One transaction, paid by the phone, no earlier than the slot its blockhash was read at.
+    expect(asked.map(([transaction, slot]) => [Object.keys(transaction.signatures), slot])).toEqual([[[phone.address], 77n]]);
+    // The wallet sent it: the app waited on the wallet's signature until confirmed and sent nothing itself.
+    const [transaction] = asked[0];
+    const signature = (await partiallySignTransaction([phone.keyPair], transaction)).signatures[phone.address]!;
+    expect(done.signature).toBe(getBase58Decoder().decode(signature));
+    expect([calls.polls, calls.sent.length]).toEqual([3, 0]);
+  });
+
+  it("signs only for a wallet that has no sign-and-send, and for no other refusal", async () => {
+    const phone = await key();
+    const notFound = Object.assign(new Error("Method not found"), { code: METHOD_NOT_FOUND });
+    const declined = Object.assign(new Error("declined"), { code: -3 }); // ERROR_NOT_SIGNED
+    let signedOnly = 0;
+    const signOnly = walletSigner(phone.address, async (transaction) => {
+      signedOnly++;
+      return partiallySignTransaction([phone.keyPair], transaction);
+    });
+    const refusing = (error: Error, only = signOnly): PhoneWallet => ({
+      address: phone.address,
+      signOnly: only,
+      signAndSend: async () => {
+        throw error;
+      },
+    });
+    // Without the method the wallet signs, and the app sends the bytes and waits.
+    const { rpc, calls } = sendRpc([{ confirmationStatus: "confirmed", err: null }]);
+    expect((await sendWithWallet(rpc, refusing(notFound), [], { pollMs: 1 })).signature).toBe("5ent8yTheApp");
+    expect([signedOnly, calls.sent.length]).toEqual([1, 1]);
+    // A member who declines, or a wallet that cannot sign only either: nothing more is asked.
+    await expect(sendWithWallet(sendRpc([]).rpc, refusing(declined), [])).rejects.toBe(declined);
+    await expect(sendWithWallet(sendRpc([]).rpc, { ...refusing(notFound), signOnly: undefined }, [])).rejects.toBe(notFound);
+    expect(signedOnly).toBe(1);
+  });
+
+  it("explains a transaction the wallet sent that the program refused", async () => {
+    const phone = await key();
+    const err = { InstructionError: [0, { Custom: 0x7006 }] };
+    const { rpc } = sendRpc([null, { confirmationStatus: "confirmed", err }]);
+    const wallet: PhoneWallet = { address: phone.address, signAndSend: async (transaction) => (await partiallySignTransaction([phone.keyPair], transaction)).signatures[phone.address]! };
+    const failure = await sendWithWallet(rpc, wallet, [], { explain, pollMs: 1 }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(TxFailure);
+    expect((failure as TxFailure).message).toBe("The circle has already started.");
+    expect((failure as TxFailure).signature).toMatch(/^[1-9A-HJ-NP-Za-km-z]{64,88}$/);
   });
 
   it("takes the signature from what the wallet returns for a message", () => {

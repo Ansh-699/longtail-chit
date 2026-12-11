@@ -12,6 +12,7 @@ import * as chit from "chit-client";
 import { actor, computeUnitLimit, DELEGATION_PROGRAM_ID, execute, fetchAccounts, tryDecode, ZERO_ADDRESS, type Actor, type Executed, type SessionKey, type SigningWallet } from "rollup-kit-web";
 
 import type { PendingBid } from "./session.ts";
+import { sendWithWallet, type PhoneWallet } from "./wallet.ts";
 
 export interface ChainConfig {
   program: Address;
@@ -191,8 +192,8 @@ export async function startSteps(config: ChainConfig, view: CircleView, payer: A
 export const rollupActor = (owner: Address, session: SessionKey | null, now: number): Actor => actor(owner, session, now);
 
 export interface Signers {
-  /** The phone wallet: mainnet. */
-  wallet: SigningWallet;
+  /** The phone wallet: mainnet, signed and sent by the wallet. */
+  wallet: PhoneWallet;
   /** The session key: the rollup. */
   session: SigningWallet;
 }
@@ -203,7 +204,8 @@ export async function run(rpcs: Rpcs, config: ChainConfig, signers: Signers, ste
   for (const [index, step] of steps.entries()) {
     onStep?.(step, index);
     const rollup = step.layer === "rollup" && config.validator !== null && config.validator !== ZERO_ADDRESS;
-    done.push(await execute(rollup ? rpcs.rollup : rpcs.l1, rollup ? signers.session : signers.wallet, step.instructions, { chain: config.cluster, explain: chit.explain }));
+    const options = { chain: config.cluster, explain: chit.explain };
+    done.push(await (rollup ? execute(rpcs.rollup, signers.session, step.instructions, options) : sendWithWallet(rpcs.l1, signers.wallet, step.instructions, options)));
   }
   return done;
 }

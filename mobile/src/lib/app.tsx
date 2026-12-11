@@ -9,7 +9,7 @@
  * wallet signs Privy's sign-in message right after it connects.
  */
 import { useLoginWithSiws, usePrivy } from '@privy-io/expo'
-import type { Address, Instruction } from '@solana/kit'
+import type { Address, Instruction, Transaction } from '@solana/kit'
 import { useQuery } from '@tanstack/react-query'
 import { fromUint8Array, useMobileWallet } from '@wallet-ui/react-native-kit'
 import { keyPairSigner, noSigner, type SessionKey } from 'rollup-kit-web'
@@ -53,7 +53,7 @@ export const useApp = () => {
 }
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const { account, connect, disconnect, signMessages, signTransactions } = useMobileWallet()
+  const { account, connect, disconnect, signAndSendTransactions, signMessages, signTransactions } = useMobileWallet()
   const address = account?.address ?? null
   const wallet = useMemo(() => (address ? { address } : null), [address])
   const [stored, setSession] = useState<SessionKey | null>(null)
@@ -148,12 +148,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setError(null)
       try {
         const signers = {
-          // Mainnet: the phone wallet signs; rollup-kit sends once this app is back in front.
-          wallet: walletSigner(wallet.address, async (transaction) => {
-            const signed = await signTransactions(transaction)
-            await untilActive()
-            return signed
-          }),
+          // Mainnet: the phone wallet signs and sends (Mobile Wallet Adapter
+          // 2.0's required method); the app waits for it once back in front.
+          // Sign-only is there for a wallet that has no sign-and-send.
+          wallet: {
+            address: wallet.address,
+            signAndSend: async (transaction: Transaction, minContextSlot: bigint) => {
+              const signature = await signAndSendTransactions(transaction, minContextSlot)
+              await untilActive()
+              return signature
+            },
+            signOnly: walletSigner(wallet.address, async (transaction) => {
+              const signed = await signTransactions(transaction)
+              await untilActive()
+              return signed
+            }),
+          },
           session: session ? keyPairSigner(session.key) : noSigner,
         }
         await run(await rpcs(), chainConfig, signers, steps, (step) => setBusy(step.label))
@@ -165,7 +175,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setBusy(null)
       }
     },
-    [wallet, session, rpcs, signTransactions],
+    [wallet, session, rpcs, signAndSendTransactions, signTransactions],
   )
 
   const remember = useCallback(

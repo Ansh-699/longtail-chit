@@ -28,7 +28,7 @@ The files were taken from the templates repository at that commit, which is what
 
 ## How it signs
 
-- **The phone wallet** signs mainnet transactions only (creating and joining a circle, deposits, opening a session), through Mobile Wallet Adapter with `useMobileWallet()`. Its `signTransactions` signs; [rollup-kit](../../rollup-kit)'s `execute` sends, sends again while the transaction is unconfirmed, and explains a failure in the program's words. Nothing is sent until the app is back in front.
+- **The phone wallet** signs and sends mainnet transactions only (creating and joining a circle, deposits, opening a session), through Mobile Wallet Adapter with `useMobileWallet()`. Its `signAndSendTransactions`, the method Mobile Wallet Adapter 2.0 requires of every wallet, signs and sends; the app then waits until the cluster confirms the signature and explains a failure in the program's words (`core/wallet.ts`, `sendWithWallet`). Only a wallet that answers that it has no such method (JSON-RPC `-32601`) is asked to sign alone (`signTransactions`), and [rollup-kit](../../rollup-kit)'s `execute` sends. The app waits for the wallet's answer until it is back in front.
 - **The session key** lives in `expo-secure-store`, is authorised once on mainnet in the same transaction as joining, and then signs every rollup transaction (paying, bidding, asking for a withdrawal) and the private rollup's login, with no wallet prompt. A withdrawal only ever pays the owner's own token account.
 - **Privy** is login only.
 
