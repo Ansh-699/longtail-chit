@@ -391,6 +391,19 @@ mod tests {
     }
 
     #[test]
+    fn a_circle_is_topped_up_before_the_crank_waits_for_commit_lamports() {
+        // The crank's tick settles only above the program's reserve; chitd's
+        // top-up comes before a circle gets there.
+        let policy = TopUpPolicy::default();
+        assert!(policy.below > chit::round::COMMIT_RESERVE);
+        let at_reserve = rent_exempt(Circle::LEN) + chit::round::COMMIT_RESERVE;
+        assert_eq!(
+            top_up(at_reserve, Circle::LEN, &policy),
+            Some(policy.amount)
+        );
+    }
+
+    #[test]
     fn a_stalled_circle_is_unwound() {
         let (mut circle, receipts) = (circle(), receipts());
         // Round 1 due at 9,000 and never opened: a day later it is

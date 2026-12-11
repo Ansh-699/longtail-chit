@@ -38,7 +38,7 @@ M = [
  ("custody.rs", "    let uncredited = if circle.status == STATUS_CLOSED {", "    let uncredited = if true {", "owed: uncredited paid while running"),
  ("round.rs", "let discount_bps = if last { 0 } else { discount_bps };", "let discount_bps = discount_bps;", "settle: discount in the last round"),
  ("round.rs", "(false, true) => parts.payout,", "(false, true) => share_of(parts.payout, holdback_bps),", "settle: forced payout not held"),
- ("round.rs", "    if now < closes_at(circle) {\n        return Ok(());\n    }\n    // What the settlement takes", "    // What the settlement takes", "tick: settles early"),
+ ("round.rs", "    if now < closes_at(circle) {\n        return Ok(());\n    }\n    // The crank's form settles only", "    // The crank's form settles only", "tick: settles early"),
  ("round.rs", "PHASE_SETTLED if now < opens_at(circle) => return Ok(()),", "PHASE_SETTLED if false => return Ok(()),", "tick: opens early"),
  ("round.rs", "    if amount > max_amount {\n        return Err(Error::InvalidAmount.into());\n    }\n", "", "pay_due: above the maximum"),
  ("round.rs", "    if seat.paid_round == round {\n        return Err(Error::NothingOwed.into());\n    }\n", "", "pay_due: pays twice"),
@@ -114,6 +114,7 @@ M = [
  ("round.rs", "                    pool += u128::from(core::mem::take(&mut seat.held[k]));\n", "", "unwind: a winner keeps its held payout"),
  ("round.rs", "            add(&mut circle.seat[first].bal[k], pool - share * count)?;\n", "", "unwind: what does not divide is lost"),
  ("record.rs", "    } else if !unwound {", "    } else {", "record: an unwound circle counts as finished"),
+ ("round.rs", "        if circle_view.lamports() < floor {", "        if false {", "tick: the crank settles a circle that cannot pay the commit"),
 ]
 
 def sh(cmd, **kw):

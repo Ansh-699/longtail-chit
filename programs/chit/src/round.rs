@@ -18,9 +18,14 @@
 //! `sum(bal + held) + stakes + guarantees + pot + carry` equals
 //! `sum(credited - withdrawn) + guaranteed` after every instruction.
 
-use pinocchio::{cpi::Signer, error::ProgramError, AccountView, Address, ProgramResult};
+use pinocchio::{
+    cpi::Signer,
+    error::ProgramError,
+    sysvars::{rent::Rent, Sysvar},
+    AccountView, Address, ProgramResult,
+};
 use rollup_kit::{
-    account::now,
+    account::{now, Layout},
     magicblock::{self, Commit},
     per::crank,
     seeds, session, Error as KitError, Reader,
@@ -46,6 +51,14 @@ pub const CRANK_SEED: [u8; 32] = *b"chit-tick-0000000000000000000000";
 /// form ends `Ok`, changing nothing, where `tick` would refuse a round for a
 /// stale reference; the round opens at the first run with a fresh value.
 pub const QUIET: u8 = 1;
+/// Lamports the crank's tick wants the circle to hold above its
+/// rent-exempt minimum before it settles a round, whose commit the circle
+/// pays: MagicBlock documents 0.001 SOL for a commit past an account's free
+/// ones (not measured: every local commit was free), and a delegated payer
+/// holding only its rent cannot commit (rollup-kit's spike 1). Below it the
+/// crank's form waits, as for a stale value, until a top-up comes (chitd
+/// tops a circle up well before, `TOPUP_BELOW_SOL`).
+pub const COMMIT_RESERVE: u64 = 1_000_000;
 
 /// How often the crank calls `tick`: every 60 seconds, and for a short
 /// window four times within it, never under 5 seconds.
@@ -566,7 +579,9 @@ fn circle_seeds<'a>(
 /// Opens the round when it is time, settles it when its window is over,
 /// and commits the circle after a settlement. When nothing is due it
 /// succeeds and changes nothing: a crank whose instruction fails never
-/// advances. Data: none, or [`QUIET`] (the crank's form).
+/// advances. Data: none, or [`QUIET`] (the crank's form), which also waits,
+/// changing nothing, on a stale value and on a circle holding less than
+/// its rent and [`COMMIT_RESERVE`] for the settlement's commit.
 pub fn tick(program_id: &Address, accounts: &[AccountView], data: &mut Reader) -> ProgramResult {
     let [circle_view, book, config, sponsor, reference, live, rest @ ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
@@ -607,6 +622,16 @@ pub fn tick(program_id: &Address, accounts: &[AccountView], data: &mut Reader) -
     }
     if now < closes_at(circle) {
         return Ok(());
+    }
+    // The crank's form settles only when the circle can pay the commit: a
+    // run that fails ten times parks the crank for good.
+    if quiet && config.rollup() {
+        let floor = Rent::get()?
+            .try_minimum_balance(Circle::LEN)?
+            .saturating_add(COMMIT_RESERVE);
+        if circle_view.lamports() < floor {
+            return Ok(());
+        }
     }
     // What the settlement takes in the other token is worth no more than
     // its price now: one deposited after a fall in the window must not pay

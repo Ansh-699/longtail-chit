@@ -1422,6 +1422,59 @@ fn a_stalled_circle_unwinds_and_returns_to_mainnet() {
     assert!(world.circle(&c).unwound());
 }
 
+/// A delegated fee payer holding only its rent cannot commit (rollup-kit's
+/// spike 1 on the local rollup: `InsufficientFundsForRent`), so a settling
+/// tick the circle cannot pay a commit for fails, and Hydra parks a crank
+/// after 10 failed runs in a row, for good: a top-up afterwards does not
+/// bring it back. The crank's tick waits instead, changing nothing, until
+/// the circle holds its rent and `COMMIT_RESERVE` more; anyone's plain
+/// tick still tries.
+#[test]
+fn the_cranks_tick_waits_for_lamports_to_pay_the_settlements_commit() {
+    let (mut world, c, _) = running();
+    let meta = world.schedule(&c).expect("schedule");
+    let create = recorded_calls(&meta, &HYDRA)[0].data.clone();
+    let len = u16::from_le_bytes([create[102], create[103]]) as usize;
+    let at = 136 + 33 * create[101] as usize;
+    let crank_tick = Instruction {
+        data: create[at..at + len].to_vec(),
+        ..world.tick_ix(&c)
+    };
+    world.open(&c);
+    world.env.set_time(closes_at(&world.circle(&c)));
+    // Its rent and one lamport short of the reserve.
+    let floor = rent(&world, size_of::<Circle>()) + COMMIT_RESERVE;
+    let mut account = world.env.svm.get_account(&c).unwrap();
+    account.lamports = floor - 1;
+    world.env.svm.set_account(c, account).unwrap();
+    let before = world.env.data(&c);
+    let meta = world
+        .env
+        .send_payer(crank_tick.clone())
+        .expect("the crank's tick waits");
+    assert!(magic_calls(&meta).is_empty(), "no commit asked for");
+    assert_eq!(world.env.data(&c), before, "nothing changed");
+    assert_eq!(world.circle(&c).phase, PHASE_OPEN);
+
+    // Topped up: the crank settles and commits.
+    let mut account = world.env.svm.get_account(&c).unwrap();
+    account.lamports = floor;
+    world.env.svm.set_account(c, account).unwrap();
+    let meta = world.env.send_payer(crank_tick).expect("the crank settles");
+    assert_eq!(magic_calls(&meta).len(), 1);
+    assert_eq!(world.circle(&c).phase, PHASE_SETTLED);
+
+    // Anyone's tick tries whatever the circle holds: the Magic program
+    // decides (the mock takes it).
+    world.open(&c);
+    world.env.set_time(closes_at(&world.circle(&c)));
+    let mut account = world.env.svm.get_account(&c).unwrap();
+    account.lamports = floor - 1;
+    world.env.svm.set_account(c, account).unwrap();
+    let meta = world.tick(&c).expect("a plain tick settles");
+    assert_eq!(magic_calls(&meta).len(), 1);
+}
+
 #[test]
 fn local_mode_has_no_crank() {
     let mut world = World::local();
