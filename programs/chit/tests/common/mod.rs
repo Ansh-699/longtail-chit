@@ -12,6 +12,7 @@ pub use chit::{
     reference::{MAX_REF_AGE, PRICE_SCALE},
     round::{
         alt_amount, closes_at, late_fee, ledger, opens_at, reveals_at, tick_seconds, CRANK_SEED,
+        QUIET,
     },
     sealed::{commitment, permission_address},
     session::{ACTION_BID, ACTION_PAY, ACTION_WITHDRAW, ALL_ACTIONS, MAX_SESSION_SECONDS},

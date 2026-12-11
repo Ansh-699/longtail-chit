@@ -40,6 +40,11 @@ pub const BPS: u64 = 10_000;
 pub const SLOTS_PER_SECOND: u64 = 20;
 /// Seed of the one crank a circle schedules.
 pub const CRANK_SEED: [u8; 32] = *b"chit-tick-0000000000000000000000";
+/// Second data byte of the `tick` the crank runs. Hydra parks a crank for
+/// good after 10 failed runs in a row (rollup-kit `per::crank`), so that
+/// form ends `Ok`, changing nothing, where `tick` would refuse a round for a
+/// stale reference; the round opens at the first run with a fresh value.
+pub const QUIET: u8 = 1;
 
 /// How often the crank calls `tick`: every 60 seconds, and for a short
 /// window four times within it, never under 5 seconds.
@@ -497,11 +502,12 @@ fn circle_seeds<'a>(
 /// Opens the round when it is time, settles it when its window is over,
 /// and commits the circle after a settlement. When nothing is due it
 /// succeeds and changes nothing: a crank whose instruction fails never
-/// advances.
-pub fn tick(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
+/// advances. Data: none, or [`QUIET`] (the crank's form).
+pub fn tick(program_id: &Address, accounts: &[AccountView], data: &mut Reader) -> ProgramResult {
     let [circle_view, book, config, reference, live, rest @ ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
+    let quiet = data.u8().is_ok_and(|flag| flag == QUIET);
     let config = load_config(config, program_id)?;
     let circle = load_circle_mut(circle_view, program_id)?;
     if circle.status != STATUS_ACTIVE {
@@ -519,9 +525,14 @@ pub fn tick(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
     // rollup lost the `Live` that held its contribution.
     if circle.phase == PHASE_SETTLED || live.round != circle.round {
         let reference = load_ref(reference, program_id)?;
-        let unit_value = reference::unit_value(reference, circle.unit, now)?;
         let alt_px = reference::alt_value(reference, circle.alt_index, now).unwrap_or(0);
-        return Ok(open_round(circle, book, live, unit_value, alt_px, now)?);
+        // `StaleRef` comes before `open_round` changes anything.
+        return match reference::unit_value(reference, circle.unit, now)
+            .and_then(|unit_value| open_round(circle, book, live, unit_value, alt_px, now))
+        {
+            Err(Error::StaleRef) if quiet => Ok(()),
+            opened => Ok(opened?),
+        };
     }
     if now < closes_at(circle) {
         return Ok(());
@@ -705,7 +716,7 @@ pub fn schedule(program_id: &Address, accounts: &[AccountView]) -> ProgramResult
         crank::ScheduledIx {
             program_id: program_id.to_bytes(),
             metas: &metas,
-            data: &[crate::opcode::TICK],
+            data: &[crate::opcode::TICK, QUIET],
         },
         &[Signer::from(&signer_seeds)],
     )

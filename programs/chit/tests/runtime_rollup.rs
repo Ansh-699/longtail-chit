@@ -1089,16 +1089,17 @@ fn schedule_creates_the_crank_that_ticks() {
     }
     expected.extend_from_slice(&0u32.to_le_bytes());
     expected.push(tick.accounts.len() as u8);
-    expected.extend_from_slice(&1u16.to_le_bytes());
+    expected.extend_from_slice(&2u16.to_le_bytes());
     expected.extend_from_slice(ID.as_ref());
-    // The scheduled instruction is the `tick` a client would send.
+    // The scheduled instruction is the `tick` a client would send, in the
+    // quiet form that does not refuse for timing.
     assert_eq!(tick.accounts.len(), 8);
     for account in &tick.accounts {
         assert!(!account.is_signer, "a crank cannot sign");
         expected.push(if account.is_writable { 2 } else { 0 });
         expected.extend_from_slice(account.pubkey.as_ref());
     }
-    expected.push(TICK);
+    expected.extend_from_slice(&[TICK, QUIET]);
     assert_eq!(calls[0].data, expected);
     // The circle pays for its crank and signs.
     assert_eq!(
@@ -1114,6 +1115,45 @@ fn schedule_creates_the_crank_that_ticks() {
     // One crank at a time: while Hydra holds the account, no second one.
     world.env.install(crank_address, vec![1; 64], HYDRA);
     assert_err(world.schedule(&c), KitError::AlreadyInitialized);
+}
+
+/// Hydra retries a failed run and parks the crank for good after 10
+/// failures in a row (rollup-kit `per::crank`), so the `tick` the crank runs
+/// must not refuse for timing. A round due while the reference is older
+/// than `MAX_REF_AGE` waits for a fresh value, and the crank opens it then.
+#[test]
+fn a_stale_reference_does_not_fail_the_cranks_tick() {
+    let (mut world, c, _) = running();
+    let meta = world.schedule(&c).expect("schedule");
+    // The scheduled instruction as Hydra will send it: the data after the
+    // header (101 bytes), account count, data length, program and metas.
+    let call = &recorded_calls(&meta, &HYDRA)[0].data;
+    let len = u16::from_le_bytes([call[102], call[103]]) as usize;
+    let at = 136 + 33 * call[101] as usize;
+    assert_eq!(call.len(), at + len);
+    let crank_tick = Instruction {
+        data: call[at..].to_vec(),
+        ..world.tick_ix(&c)
+    };
+
+    // Round 1 is due and the last post is older than MAX_REF_AGE.
+    let due = opens_at(&world.circle(&c)).max(world.now() + MAX_REF_AGE + 1);
+    world.env.set_time(due);
+    let before = world.env.data(&c);
+    world
+        .env
+        .send_payer(crank_tick.clone())
+        .expect("the crank's tick waits for a fresh value");
+    assert_eq!(world.env.data(&c), before, "nothing changed");
+    // A tick sent by anyone else still says why.
+    assert_err(world.tick(&c), Error::StaleRef);
+
+    world.refresh();
+    world
+        .env
+        .send_payer(crank_tick)
+        .expect("the crank opens the round on a fresh value");
+    assert_eq!(world.circle(&c).phase, PHASE_OPEN);
 }
 
 #[test]

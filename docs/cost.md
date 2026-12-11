@@ -57,7 +57,7 @@ Deploying the program: about 1.17 SOL for 167,312 bytes (the round-4 build) at t
 | `Live`, ephemeral, `(64 + 60) * 32` | 3,968 (measured locally) | the circle |
 | the book of bids, ephemeral, `(1,600 + 60) * 32` (round 4) | 53,120 (measured locally) | the circle |
 | the book's permission, ephemeral, 68 bytes, `(68 + 60) * 32` (Tee circles) | 4,096 (measured locally) | the circle |
-| the Hydra crank, ephemeral, 421 bytes, `(421 + 60) * 32` | 15,392 (measured locally) | the circle |
+| the Hydra crank, ephemeral, 422 bytes since its `tick` carries the quiet flag, `(422 + 60) * 32` | 15,424 (computed; the 421-byte crank before it measured 15,392 locally) | the circle |
 | a commit, locally | 0 | the circle |
 | a commit with a post-commit action (`request_withdrawal`), locally | 6,000, the same when the action fails | the circle |
 | a commit, after an account's free allowance | 1,000,000 (as MagicBlock documents it; not measured: a local circle made 5 commits, all free) | the circle |

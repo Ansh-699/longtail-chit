@@ -119,7 +119,7 @@ pub fn process_instruction(
         PAY_DUE => round::pay_due(program_id, accounts, data),
         PLACE_BID => sealed::place_bid(program_id, accounts, data),
         REVEAL_BID => sealed::reveal_bid(program_id, accounts, data),
-        TICK => round::tick(program_id, accounts),
+        TICK => round::tick(program_id, accounts, data),
         REQUEST_WITHDRAWAL => custody::request_withdrawal(program_id, accounts, data),
         FINISH => round::finish(program_id, accounts),
         PAY => custody::pay(program_id, accounts, data),

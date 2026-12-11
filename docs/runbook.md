@@ -55,7 +55,7 @@ LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base LOCAL_ROLLUP_CRANKER=1 ../rollup-ki
 
 ## When something stops
 
-**Rounds do not open.** `tick` refuses with `StaleRef` when the unit's value is older than 300 s. Look at the slot in `/status`. If CoinGecko is down, nothing is lost: circles wait, and the round opens with the next fresh value.
+**Rounds do not open.** `tick` refuses with `StaleRef` when the unit's value is older than 300 s. Look at the slot in `/status`. If CoinGecko is down, nothing is lost: circles wait, and the round opens with the next fresh value. The crank's own `tick` (its quiet form, a second data byte of 1) does not refuse but does nothing, because Hydra parks a crank whose run fails 10 times in a row: it opens the round at its first run with a fresh value.
 
 **A round does not settle.** `tick` is permissionless: send it yourself (`chit.tick` in the client). If it fails with a commit error (`InsufficientFundsForRent`), the circle is out of lamports in the rollup: chitd tops it up on its next pass when the reporter key has SOL; by hand, send `topUp(payer, circle, lamports)` from rollup-kit-web on mainnet.
 
