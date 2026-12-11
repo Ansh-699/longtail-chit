@@ -55,7 +55,7 @@
 import { writeFileSync } from "node:fs";
 import { address, generateKeyPairSigner, getBase58Decoder, lamports } from "@solana/kit";
 import { computeUnitLimit, createMintInstructions, createSession, Data, DELEGATION_PROGRAM_ID, instruction, MINT_SIZE, r, rs, TOKEN_PROGRAM_ID, topUp, topUpRentPoolPda, transferInstruction, w, ZERO_ADDRESS } from "rollup-kit-web";
-import { CLUSTERS, loadSigner, login as doorLogin, mintTo } from "rollup-kit-web/scripts";
+import { CLUSTERS, fetchTx, loadSigner, login as doorLogin, mintTo } from "rollup-kit-web/scripts";
 
 import { accountBytes, banner, chit, chitOptions, isLocal, rpcFor, send } from "./lib.mjs";
 
@@ -292,7 +292,7 @@ if (hydra) {
   const made = o.send ? await crankOf() : null;
   check("the crank exists in the rollup, owned by Hydra", made?.owner === chit.HYDRA_PROGRAM_ID, `${made?.size} bytes, ${made?.lamports} lamports`);
   // rollup-kit's crank now starts one interval out; it started at slot 0, and Hydra caught up once a slot.
-  scheduledAt = o.send ? Number((await er.getTransaction(scheduled.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }).send())?.slot ?? -1) : null;
+  scheduledAt = o.send ? Number((await fetchTx(er, scheduled.signature))?.slot ?? -1) : null;
   check("its first run is one interval after the slot it was made in", made?.executed === 0 && made.nextExec === scheduledAt + made.interval, `made in slot ${scheduledAt}, first run at ${made?.nextExec}, every ${made?.interval} slots`);
   await snap("after schedule", { circle, crank });
 }
@@ -448,14 +448,10 @@ if (o.send) {
   // The action's transaction names C's receipt: list what mainnet has for it.
   const listed = await l1.getSignaturesForAddress(receiptC, { limit: 5 }).send();
   for (const entry of listed.filter((e) => e.err)) {
-    let tx = null;
-    for (let i = 0; i < 20 && !tx; i++) {
-      // The committor sends version 1 transactions ("Transaction version (1) is not supported" with 0).
-      tx = await l1.getTransaction(entry.signature, { encoding: "json", maxSupportedTransactionVersion: 1, commitment: "confirmed" }).send().catch((error) => ({ error: String(error.message).split("\n")[0] }));
-      if (!tx) await wait(100);
-    }
+    // The committor sends version 1 transactions; the kit's fetchTx reads them.
+    const tx = await fetchTx(l1, entry.signature);
     const logs = (tx?.meta?.logMessages ?? []).filter((line) => /failed|error|frozen/i.test(line));
-    note(`failed on mainnet: ${entry.signature.slice(0, 12)}… ${JSON.stringify(entry.err, (_, v) => (typeof v === "bigint" ? Number(v) : v))}, fee ${tx?.meta?.fee} paid by ${tx?.transaction?.message?.accountKeys?.[0]}${tx?.error ? ` (getTransaction: ${tx.error})` : ""}; ${logs.slice(-3).join(" | ")}`);
+    note(`failed on mainnet: ${entry.signature.slice(0, 12)}… ${JSON.stringify(entry.err, (_, v) => (typeof v === "bigint" ? Number(v) : v))}, fee ${tx?.meta?.fee} paid by ${tx?.transaction?.message?.accountKeys?.[0]}${tx ? "" : " (getTransaction returned nothing)"}; ${logs.slice(-3).join(" | ")}`);
   }
   note(`the validator identity spent ${beforeC.validator - (await validatorOnMainnet())} lamports on mainnet for C's withdrawal: the failed attempt and the commit sent again without its action`);
   note(`mainnet lists ${listed.length} transactions naming C's receipt, ${listed.filter((e) => e.err).length} of them failed`);
@@ -472,7 +468,7 @@ const early = await onMainnet("pay C by hand while its account is frozen", [awai
   () => null,
   (error) => error,
 );
-const earlyFee = early?.signature ? (await l1.getTransaction(early.signature, { encoding: "json", maxSupportedTransactionVersion: 0, commitment: "confirmed" }).send())?.meta?.fee : null;
+const earlyFee = early?.signature ? (await fetchTx(l1, early.signature))?.meta?.fee : null;
 check(
   "a retry while the account is frozen is refused by the token program (AccountFrozen) and changes nothing",
   o.send && early?.code === 17 && (await tokens(ataC)) === beforeC.tokens && (await paidC()) === beforeC.paid,

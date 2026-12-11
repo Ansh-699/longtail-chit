@@ -177,6 +177,7 @@ async fn run(config: Config) -> Result<()> {
         scale: 1e12,
         caps: REF_CAPS,
     };
+    let max_silence_s = max_silence_s(reporter_config.post_when_age_s);
     let mut slots: Vec<u8> = Unit::ALL.iter().map(|unit| unit.slot()).collect();
     slots.extend(config.alt.iter().map(|alt| UNIT_SLOTS as u8 + alt.index));
     let accounts: Vec<(Pubkey, usize)> = slots
@@ -241,9 +242,16 @@ async fn run(config: Config) -> Result<()> {
     let router = feed_kit::status::router(
         move || status::body(mode, &statuses, &budget, &scheduler_status),
         move || status::last_landed(&landed),
+        max_silence_s,
     );
     tracing::info!("chitd: {mode} mode, status on {}", config.status_addr);
     feed_kit::status::serve(config.status_addr, router).await
+}
+
+/// How long `/healthz` waits for a landed post before it fails: a slot whose
+/// price holds still is posted only every `POST_WHEN_AGE_S`, so twice that.
+fn max_silence_s(post_when_age_s: u64) -> u64 {
+    2 * post_when_age_s
 }
 
 #[tokio::main]
@@ -268,5 +276,17 @@ mod tests {
             (16, 80, 912)
         );
         assert_eq!(slot_offset(15) + size_of::<RefSlot>(), size_of::<Ref>());
+    }
+
+    #[test]
+    fn healthz_holds_while_a_still_price_waits_for_its_next_post() {
+        // The default POST_WHEN_AGE_S: a post every 120 s when nothing moves,
+        // and the next one a few seconds late.
+        let (started, landed) = (0, Some(1_000));
+        let healthy = |now, silence| feed_kit::status::healthy(now, started, landed, silence);
+        assert!(healthy(1_000 + 125, max_silence_s(120)));
+        assert!(!healthy(1_000 + 241, max_silence_s(120)));
+        // The kit's old fixed 30 s failed it between two posts.
+        assert!(!healthy(1_000 + 125, 30));
     }
 }

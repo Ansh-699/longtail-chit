@@ -43,7 +43,7 @@ LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base LOCAL_ROLLUP_CRANKER=1 ../rollup-ki
 
 | Signal | Where | Meaning |
 | --- | --- | --- |
-| `/healthz` is 503 | chitd | no reference post has landed for 30 s |
+| `/healthz` is 503 | chitd | no reference post has landed for twice `POST_WHEN_AGE_S` (240 s by default): a price that holds still is posted every `POST_WHEN_AGE_S` |
 | a slot's `stopped` is set | chitd `/status` | its source is stale, degraded or unreachable; the reason is the text |
 | `coingeckoBudget.refused` rises | chitd `/status` | the month's call budget is spent |
 | `scheduler.sent.tick` rises | chitd `/status` | the crank is late and the service is ticking for it |

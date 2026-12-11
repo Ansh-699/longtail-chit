@@ -19,16 +19,19 @@ import {
   type Transaction,
 } from "@solana/kit";
 import { explain } from "chit-client";
-import { transferInstruction, TxFailure } from "rollup-kit-web";
+import { METHOD_NOT_FOUND, sendWithWallet as kitSendWithWallet, transferInstruction, TxFailure, type ExecuteOptions } from "rollup-kit-web";
 import { describe, expect, it } from "vitest";
 
 import * as push from "../push.ts";
 import * as tee from "../tee.ts";
-import { METHOD_NOT_FOUND, sendWithWallet, signatureOf, SIWS, walletSigner, type PhoneWallet } from "../wallet.ts";
+import { sender, signatureOf, SIWS, walletSigner, type PhoneWallet } from "../wallet.ts";
 import { pushMessage, sgtMessage, workerClient, WorkerError } from "../worker.ts";
 import { fixture, memoryStore, sendRpc } from "./helpers.ts";
 
 const wallet = address(fixture.inputs.organiser);
+/** What `chain.run` does with a mainnet step: rollup-kit's sign-and-send, through the phone wallet. */
+const sendWithWallet = (rpc: Parameters<typeof kitSendWithWallet>[0], phone: PhoneWallet, instructions: Parameters<typeof kitSendWithWallet>[2], options: ExecuteOptions = {}) =>
+  kitSendWithWallet(rpc, sender(phone), instructions, { ...options, signOnly: phone.signOnly });
 const key = () => createKeyPairSignerFromPrivateKeyBytes(new Uint8Array(32).fill(9));
 
 interface Call {

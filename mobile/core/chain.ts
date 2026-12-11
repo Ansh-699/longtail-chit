@@ -9,10 +9,10 @@
  */
 import { type Address, type Instruction, type Rpc, type SolanaRpcApi } from "@solana/kit";
 import * as chit from "chit-client";
-import { actor, computeUnitLimit, DELEGATION_PROGRAM_ID, execute, fetchAccounts, tryDecode, ZERO_ADDRESS, type Actor, type Executed, type SessionKey, type SigningWallet } from "rollup-kit-web";
+import { actor, computeUnitLimit, DELEGATION_PROGRAM_ID, execute, fetchAccounts, sendWithWallet, tryDecode, ZERO_ADDRESS, type Actor, type Executed, type SessionKey, type SigningWallet } from "rollup-kit-web";
 
 import type { PendingBid } from "./session.ts";
-import { sendWithWallet, type PhoneWallet } from "./wallet.ts";
+import { sender, type PhoneWallet } from "./wallet.ts";
 
 export interface ChainConfig {
   program: Address;
@@ -205,7 +205,7 @@ export async function run(rpcs: Rpcs, config: ChainConfig, signers: Signers, ste
     onStep?.(step, index);
     const rollup = step.layer === "rollup" && config.validator !== null && config.validator !== ZERO_ADDRESS;
     const options = { chain: config.cluster, explain: chit.explain };
-    done.push(await (rollup ? execute(rpcs.rollup, signers.session, step.instructions, options) : sendWithWallet(rpcs.l1, signers.wallet, step.instructions, options)));
+    done.push(await (rollup ? execute(rpcs.rollup, signers.session, step.instructions, options) : sendWithWallet(rpcs.l1, sender(signers.wallet), step.instructions, { ...options, signOnly: signers.wallet.signOnly })));
   }
   return done;
 }
