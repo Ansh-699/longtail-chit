@@ -17,18 +17,19 @@ All `repr(C)`, padded by hand, with rollup-kit's header (`disc [8], version, bum
 | Account | Seeds | Bytes | Layer |
 | --- | --- | ---: | --- |
 | `Config` | `"config"` | 272 | mainnet |
-| `Sponsor` | `"sponsor"` | 24 | delegated at `init_config`; pays the rent of `Ref` |
+| `Sponsor` | `"sponsor"` | 24 | delegated at `init_config`; pays the rent of `Ref` and keeps its nonce (`ref_nonce`) |
 | `Record` | `"record", wallet` | 96 | mainnet |
 | `Receipt` | `"receipt", circle, wallet` | 112 | mainnet |
 | `Session` (rollup-kit) | `"session", owner, key` | 104 | mainnet |
 | vault | `"vault", circle, mint` | 165 | mainnet, an SPL token account that is its own authority |
 | `Circle` | `"circle", organiser, id u64 LE` | 6,000 | delegated at `activate` |
 | `Book` | `"book", circle` | 1,600 | mainnet, never delegated: the bids in local mode, kept empty after `close_circle` |
-| `Book` (the bids) | `"bids", circle` | 1,600 | ephemeral, made by `seal`: the bids in a rollup |
-| `Ref` | `"ref"` | 1,040 | ephemeral |
-| `Live` | `"live", circle` | 64 | ephemeral |
+| `Book` (the bids) | `"bids", circle, seal_nonce` | 1,600 | ephemeral, made by `seal`: the bids in a rollup |
+| `Ref` | `"ref", ref_nonce` | 1,040 | ephemeral, made by `init_ref` |
+| `Live` | `"live", circle, seal_nonce` | 64 | ephemeral, made by `seal` |
+| the crank (Hydra's) | `"crank", circle, CRANK_SEED` ending with `crank_nonce` | 422 | ephemeral, made by `schedule` |
 
-`Circle` is a 368-byte header and 32 seats of 176 bytes. A seat holds its member, its guarantor, and per token: free balance, deposits credited so far, total withdrawn, held payout and the slice released each round; then stake, unused guarantee, and its counters.
+`Circle` is a 368-byte header and 32 seats of 176 bytes. The header keeps `seal_nonce` and `crank_nonce` (round 5), the last seeds of what the rollup made for it. A seat holds its member, its guarantor, and per token: free balance, deposits credited so far, total withdrawn, held payout and the slice released each round; then stake, unused guarantee, and its counters.
 
 `Ref` has 16 slots of a rollup-kit `Slot` (value, confidence, publish time, sequence) and a flags byte. Slots 0 to 13 price units in USDC per unit; 14 and 15 price the config's two other tokens in atoms of token 0 per atom. All at 12 decimals.
 
@@ -47,22 +48,22 @@ All `repr(C)`, padded by hand, with rollup-kit's header (`disc [8], version, bum
 | 9 | `activate` | mainnet | anyone | round 1 may open; delegates `Circle` |
 | 10 | `deposit` | mainnet | wallet | tokens into the vault, `receipt.deposited` up. Works while delegated |
 | 11, 12 | `open_session`, `close_session` | mainnet | wallet | rollup-kit session with bits pay, bid, withdraw |
-| 13, 14 | `init_ref`, `post_ref` | rollup | reporter | create and write `Ref`, under rollup-kit's move cap |
-| 15 | `seal` | rollup | anyone | creates `Live` and the book of bids (both ephemeral, the circle paying), and in a `Tee` circle the book's private permission with no members. Runs again after a rollup restart dropped them. The permission account is listed writable only in a `Tee` circle: the rollup refuses a transaction whose non-delegated writable account stays unchanged |
+| 13, 14 | `init_ref`, `post_ref` | rollup | reporter | create `Ref` at a nonce the sponsor keeps (a second only once the first is gone), and write it under rollup-kit's move cap |
+| 15 | `seal` | rollup | anyone | creates `Live` and the book of bids at a nonce (both ephemeral, the circle paying), and in a `Tee` circle the book's private permission with no members in the same transaction; writes the nonce into the circle. Runs again only while what it made is not all there (a rollup restart dropped it), then at a fresh nonce. The permission account is listed writable only in a `Tee` circle: the rollup refuses a transaction whose non-delegated writable account stays unchanged |
 | 16 | `credit` | rollup | anyone | `bal += receipt.deposited - seat.credited` |
 | 17 | `pay_due` | rollup | member or session | pays this round by hand, with the late fee after `on_time` |
 | 18 | `place_bid` | rollup | member or session | a discount (`Tee`) or its commitment (`CommitReveal`); writes only `Book` |
 | 19 | `reveal_bid` | rollup | member or session | `CommitReveal`, last quarter of the window |
-| 20 | `tick` | rollup | none | opens the round when due, settles it when its window is over, commits after settling |
+| 20 | `tick` | rollup | none | opens the round when due, settles it when its window is over, commits after settling. The crank's form waits, changing nothing, on a stale value and on a circle that holds less than its rent and `COMMIT_RESERVE` for the commit |
 | 21 | `request_withdrawal` | rollup | member or session | `bal` down, `withdrawn` up; a seat's first request of the round commits with an action that calls `pay`, later ones that round go with the next commit |
-| 22 | `finish` | rollup | anyone | after the last round: everything becomes withdrawn; the book is emptied; commit and undelegate the circle |
+| 22 | `finish` | rollup | anyone | after the last round, or once the circle has stalled (the way out, below): everything becomes withdrawn; the book is emptied; the crank is cancelled; commit and undelegate the circle |
 | 23 | `pay` | mainnet | anyone | pays what the committed circle owes a receipt, into the wallet's own associated token account |
 | 24 | `record` | mainnet | anyone | folds a closed circle's seat into its wallet's `Record`, once |
 | 25, 26 | `close_circle`, `cancel` | mainnet | organiser, anyone | return rent, keeping the book empty so the address never holds another circle; a circle that never filled refunds every receipt |
-| 27 | `schedule` | rollup | anyone | the Hydra crank that calls `tick` |
+| 27 | `schedule` | rollup | anyone | the Hydra crank that calls `tick`, its seed ending with a nonce the circle keeps, the circle its authority; one at a time |
 | 28 | `close_receipt` | mainnet | wallet | returns a receipt's rent once nothing can be owed on it |
 
-Errors are `0x7000..0x7018`; rollup-kit's `0x6B00..0x6B09` pass through. `clients/chit/src/errors.ts` has a sentence for each.
+Errors are `0x7000..0x7018`; rollup-kit's `0x6B00..0x6B0A` pass through (`0x6B0A`, `AddressTaken`: someone funded the address at that nonce; send again with another). `clients/chit/src/errors.ts` has a sentence for each.
 
 ## A round
 
@@ -94,11 +95,35 @@ settle (tick, now >= round_open_at + window)
 
 The pure functions are in `round.rs` (`due_amount`, `split`, `cover`, `open_round`, `best_bid`, `settle_round`, `finish_circle`, `ledger`), unit-tested on the host, then run by `tick` on chain.
 
+## Addresses nobody can block
+
+A stranger who sends lamports on Solana to an address before the rollup makes an account there stops the rollup from ever making it ("invalid account data" from the Magic, Hydra or permission program; rollup-kit's Spike 4). Until round 5 Chit made every such account at a fixed address: `["bids", circle]`, `["live", circle]`, the book's permission (which follows from the book's address), `["ref"]` and the crank at `["crank", circle, "chit-tick-…"]`. On the local rollup (11 Dec 2026), each funded by a stranger: `seal`, `init_ref` and `schedule` were refused for good, and a circle that could not be sealed kept every stake (`finish` 0x7014, `leave` and `cancel` 0x6B01 on Solana, the circle delegated).
+
+Now each creating instruction takes 8 random bytes, makes its accounts at addresses ending with them, and writes them into the account that pays (rollup-kit's pattern):
+
+| What | Made by | Seeds | The nonce kept in |
+| --- | --- | --- | --- |
+| `Live` and the book of bids | `seal` | `"live"` / `"bids"`, circle, nonce | `Circle.seal_nonce` |
+| the book's permission | `seal`, in the same transaction | follows from the book | (the book's) |
+| `Ref` | `init_ref` | `"ref"`, nonce | `Sponsor.ref_nonce` |
+| the crank | `schedule` | Hydra's `"crank"`, circle, `CRANK_SEED` with the nonce as its last 8 bytes | `Circle.crank_nonce` |
+
+Nobody can know an address before the transaction that makes it lands, and once it exists, funding it changes nothing. A nonce someone saw (a failed transaction shows it) and funded is refused with `AddressTaken` before anything is made, and the sender tries a fresh one (`withFreshNonce` in the scripts, the next pass in `chitd`, the next press in the app). After a rollup restart that drops them, they are made again at a fresh nonce, the old one being public: `seal` makes all three again and forgets a crank whose `tick` names the old accounts; `init_ref` makes `Ref` again only once the current one is gone. Every instruction that reads them takes their parent (`post_ref`, `tick`, `pay_due` and `schedule` now take the sponsor); `chitd` reads the sponsor's nonce when it starts, the app with each circle.
+
+## A circle that can never go on
+
+Without a way out, a circle that could not reach its last round kept everything in it: `finish` needed phase Done and `leave`/`cancel` need Forming. Now `finish` also unwinds it (`round::unwind_circle`):
+
+* **Who:** anyone; `chitd` sends it.
+* **When:** once the circle has stalled (`round::stalled_at`): the round that should open has not, or the open round has not settled, a whole period after it was due, and never less than a day (`MIN_STALL`), so an outage of the reporter or the rollup is not taken for a circle that cannot go on. Before that, `TooEarly`.
+* **What each seat gets:** per token, what every winner still holds back of its payout, the pot (an open round's dues) and the carried remainder are shared equally by the active seats that have not won (they paid into pots others took; the held part is what was kept for the winners' remaining dues), the atoms that do not divide going to the first of them in the draw. Then, as at the finish, every seat's balance and stake become withdrawn and `pay` sends them on Solana; an unused guarantee goes back to its guarantor; deposits never credited in the rollup come back too. No round is played, nobody is charged. Example (`runtime_default.rs`): four seats of 500 and a stake of 50; seat 0 won round 1 (400, half held), then no value came: seat 0 gets 600 and its stake, seat 1 466.666668 and its stake, seats 2 and 3 466.666666 and theirs, 2,200 in all.
+* **Then:** the crank is cancelled and the circle is committed and undelegated as at the finish (a rollup circle that was never sealed needs no book); it is marked unwound, and `record` counts its rounds and any default but no finished circle.
+
 ## Sealed bids
 
 Two modes, chosen per circle.
 
-In a rollup the bids go into an ephemeral account, `["bids", circle]`, that `seal` creates (round 4). The Magic program refuses to commit an ephemeral account ("local-only and cannot be committed to base chain", local rollup, 11 Dec 2026), so no bid can reach mainnet whatever the program or the validator commits. Until round 4 the book was delegated with the circle and a commit frequency of 49.7 days; MagicBlock's local validator never committed on that timer (`scripts/spike-autocommit.mjs`: a 1 s frequency, 60 s of writes, nothing on Solana), but the delegation program documents the frequency as when the validator should commit an account its program has not, and a monthly circle runs longer than 49.7 days. If a rollup restart drops ephemeral accounts (not observed either way), an open round's bids are lost, never published: `tick` and bids are refused until `seal` makes the book again, empty, for the round still open.
+In a rollup the bids go into an ephemeral account, `["bids", circle, nonce]`, that `seal` creates (round 4; at a nonce since round 5). The Magic program refuses to commit an ephemeral account ("local-only and cannot be committed to base chain", local rollup, 11 Dec 2026), so no bid can reach mainnet whatever the program or the validator commits. Until round 4 the book was delegated with the circle and a commit frequency of 49.7 days; MagicBlock's local validator never committed on that timer (`scripts/spike-autocommit.mjs`: a 1 s frequency, 60 s of writes, nothing on Solana), but the delegation program documents the frequency as when the validator should commit an account its program has not, and a monthly circle runs longer than 49.7 days. If a rollup restart drops ephemeral accounts (not observed either way), an open round's bids are lost, never published: `tick` and bids are refused until `seal` makes the book again, empty, for the round still open.
 
 * **`Tee`**: `seal` creates a private ephemeral permission on the book with an empty member list, the book signing for itself. The private rollup then serves the account to nobody, and only this program's instructions read or write it. `place_bid` refuses to write a plain bid unless the permission program's account at the book's permission address says the book is private. Settlement empties the book. On MagicBlock's validators run locally (10 Dec 2026) the sealed book read as a missing account through the query filtering service to another member and to the bidder, and a bid's transaction came back without the bid. That run read results from the rollup's own port, which the real private rollup keeps inside a TEE, so that the operator cannot read the book rests on MagicBlock's TEE and is unshown.
 * **`CommitReveal`**: a bid is `sha256(discount_bps u16 LE || salt [32] || seat u8)`, placed in the first three quarters of the window and revealed in the last. A bid that is not revealed does not count. It needs nothing from the private rollup and works in local mode. Its cost: revealed bids are public for the last quarter of the window, and a bidder can decline to reveal after seeing others reveal.
@@ -120,7 +145,7 @@ The alternative was every active seat sending one indistinguishable transaction 
 | Attester | say a wallet holds a Genesis Token | anything else |
 | Organiser | choose terms inside the program's limits, close the circle for its rent once it is empty | take or redirect funds; change terms |
 | Session key | pay a round, bid, ask for a withdrawal, for the bits it was granted, until it expires | send funds anywhere but the owner's own token account; act on mainnet |
-| Anyone | `tick`, `credit`, `pay`, `record`, `start`, `activate`, `seal`, `schedule`, `finish`, `cancel` | change what those do: each reads only on-chain state and the clock |
+| Anyone | `tick`, `credit`, `pay`, `record`, `start`, `activate`, `seal`, `schedule`, `finish` (also the unwind of a stalled circle), `cancel` | change what those do: each reads only on-chain state and the clock; block an account the rollup makes by funding its address first (each is at a nonce nobody knows before it lands) |
 | MagicBlock validator | order rollup transactions; delay commits | pay out of a vault: mainnet pays only what a commit it accepts says, and the delegation program is what accepts it |
 
 The validator is the large trust: while a circle is delegated, its ledger is whatever the rollup's commits say. Stakes and holdbacks do not protect against that. It is the same trust Equinox places.
@@ -155,8 +180,8 @@ A member who wins early and stops paying costs the others what their stake, thei
 | `runtime_default.rs` | cover from stake, held payout and guarantor; forced win; default; records |
 | `runtime_custody.rs` | deposit, credit, withdraw, pay, one circle never pays from another, closing |
 | `runtime_reference.rs` | who creates and posts `Ref`; what a post may do |
-| `runtime_rollup.rs` | every rollup-mode path, against rollup-kit's mocks and the real delegation program |
-| `runtime_property.rs` | seeded random walk; the vault equation after every step |
+| `runtime_rollup.rs` | every rollup-mode path, against rollup-kit's mocks and the real delegation program; the addresses at nonces against a stranger's lamports (`Env::squat`); the crank cancelled at the finish; the unwind |
+| `runtime_property.rs` | seeded random walk; the vault equation after every step; histories that stall and are unwound |
 | `runtime_cu.rs` | compute units at 32 seats |
 | `abi_fixtures.rs` | writes and checks the client fixture |
 | `scripts/local-e2e.mjs` | a whole circle on MagicBlock's validators run locally (`rollup-kit/scripts/local-rollup.sh`): tee, commit and reveal, Hydra's crank |
@@ -184,4 +209,7 @@ That first pass also showed a trap worth knowing: with one shared cargo target d
 * **One VRF queue** (round 3). `start` asks MagicBlock's default queue and refuses any other, so whoever sends it cannot bring an oracle of their own and grind the seed. No local oracle serves that queue, so the `local-vrf` feature, for local rollup builds only, swaps in the queue the local `vrf-oracle` serves (its key ships in the binary: never deploy such a build).
 * **The draw is asked for on Solana only** (round 3). It is Chit's one randomness request, made while the circle is forming and before `activate` delegates it: a wallet cannot pay the VRF fee inside the rollup. Once delegated, `start` is refused on both layers (seen on the local rollup).
 * **The book of bids is ephemeral** (round 4). The design delegated `Book` with the circle; in a rollup the bids now go into an ephemeral account that no commit can carry (see "Sealed bids"), and `["book", circle]` stays on mainnet for local mode and to retire the circle's address.
+* **Nonces in the rollup's addresses** (round 5): see "Addresses nobody can block". `Sponsor` keeps `Ref`'s nonce in its padding; `Circle` keeps two nonces in its reserved bytes.
+* **A way out** (round 5): `finish` unwinds a circle that stalled; see "A circle that can never go on".
+* **The crank's authority is the circle** (round 5), so `finish` cancels it and its rent comes back; it had none, and a crank whose `tick` can only fail after the finish ran until Hydra parked it.
 * **The other token's pool side** (round 2). The design priced it as the pool's base token; it is now priced from whichever side holds it, and refused when the pool does not hold it.

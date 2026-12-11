@@ -1,6 +1,6 @@
 # Cost
 
-Measured on 9 Dec 2026 in LiteSVM against the built `chit.so`, and the compute units again on 10 Dec 2026 against the round-2 build (163,648 bytes): two rows moved with rollup-kit's round-2 changes (its commit encoder and the bounded crank `schedule` now calls). After the review fixes of 10 Dec (165,416 bytes) a settlement costs about 300 units more (it clears each seat's withdrawal flag and reads the other token's price again) and a withdrawal 3 to 5. The table is the round-4 build of 11 Dec (167,312 bytes): `activate` delegates the circle alone and `seal` also creates the book of bids. Nothing here was measured on a cluster. What the rollup charges was measured on 10 Dec 2026 on MagicBlock's own validators run on this machine: see "On a local rollup" at the end. Those are local numbers, not devnet's.
+Measured on 9 Dec 2026 in LiteSVM against the built `chit.so`, and the compute units again on 10 Dec 2026 against the round-2 build (163,648 bytes): two rows moved with rollup-kit's round-2 changes (its commit encoder and the bounded crank `schedule` now calls). After the review fixes of 10 Dec (165,416 bytes) a settlement costs about 300 units more (it clears each seat's withdrawal flag and reads the other token's price again) and a withdrawal 3 to 5. The table is the round-5 build of 11 Dec (178,792 bytes; round 4's was 167,312): the accounts the rollup makes are at nonces (each creating instruction finds its addresses' bumps, and `tick`, `pay_due` and `schedule` load the sponsor to find `Ref`), `finish` cancels the crank or unwinds a stalled circle, and the crank's `tick` checks the circle can pay the settlement's commit. Nothing here was measured on a cluster. What the rollup charges was measured on 10 Dec 2026 on MagicBlock's own validators run on this machine: see "On a local rollup" at the end. Those are local numbers, not devnet's.
 
 ## Compute units
 
@@ -14,19 +14,20 @@ Measured on 9 Dec 2026 in LiteSVM against the built `chit.so`, and the compute u
 | `on_draw` | the same draw, from the callback | 5,406 | 12,000 |
 | `activate` | local mode | 727 | 3,000 |
 | `activate` | delegating the circle, real delegation program binary | 29,268 | 200,000 |
-| `seal` | local mode | 6,836 | 15,000 |
-| `seal` | rollup: `Live`, the book of bids and the permission (mocks) | 16,123 | 30,000 |
-| `schedule` | (mock Hydra) | 12,429 | 30,000 |
-| `tick` | opens, 32 seats pay | 3,401 | 8,000 |
-| `tick` | settles, 32 bids in the book | 6,472 | 15,000 |
-| `tick` | settles, all 32 seats unpaid and covered from stakes | 9,470 | 20,000 |
-| `tick` | settles and commits (mock Magic program) | 8,728 | 25,000 |
-| `place_bid` | | 1,139 | 3,000 |
+| `seal` | local mode, at a nonce | 3,913 | 15,000 |
+| `seal` | rollup: `Live`, the book of bids and the permission at a nonce (mocks) | 16,219 | 30,000 |
+| `schedule` | at a nonce (mock Hydra) | 9,827 | 30,000 |
+| `tick` | opens, 32 seats pay | 3,704 | 8,000 |
+| `tick` | opens, in rollup mode | 3,755 | 8,000 |
+| `tick` | settles, 32 bids in the book | 6,773 | 15,000 |
+| `tick` | settles, all 32 seats unpaid and covered from stakes | 9,771 | 20,000 |
+| `tick` | settles and commits (mock Magic program) | 9,054 | 25,000 |
+| `place_bid` | | 1,162 | 3,000 |
 | `request_withdrawal` | local mode | 1,147 | 3,000 |
 | `request_withdrawal` | with its commit and action (mock Magic program) | 5,386 | 20,000 |
 | `pay` | the post-commit action | 3,988 | 30,000 |
-| `finish` | 32 seats | 2,909 | 8,000 |
-| `record` | | 681 | 3,000 |
+| `finish` | 32 seats | 2,924 | 8,000 |
+| `record` | | 688 | 3,000 |
 
 Two limits cannot be raised by the sender: a crank's instruction runs with the default 200,000 units, and a post-commit action with the 120,000 rollup-kit asks for. `tick` at its worst and `pay` are both more than ten times under. What the real Magic, delegation, permission and Hydra programs spend inside their own calls is not in these numbers, except for the delegation program in `activate`. Clients send `activate` with a 400,000 unit limit all the same.
 
@@ -43,11 +44,11 @@ At 6,960 lamports per byte for two years of rent exemption, 128 bytes of overhea
 | `Session` | 104 | 0.00161 | member | at `close_session` |
 | `Record` | 96 | 0.00156 | attester | never: it is the wallet's history |
 | `Config` | 272 | 0.00278 | admin | never |
-| `Sponsor` | 24 | 0.00106 | admin | never |
+| `Sponsor` | 24 (now keeping `Ref`'s nonce in its padding: no larger) | 0.00106 | admin | never |
 
 Creating a circle costs the organiser about 0.057 SOL of rent, all but 0.00089 of it returned when the circle closes (the book stays behind, empty, so the circle's address can never hold a new circle that would honour the old one's receipts), plus 0.03 SOL the circle takes into the rollup for its own fees (below). Joining costs a member 0.0033 SOL (receipt and session), returned.
 
-Deploying the program: about 1.17 SOL for 167,312 bytes (the round-4 build) at the same rate.
+Deploying the program: about 1.25 SOL for 178,792 bytes (the round-5 build) at the same rate.
 
 ## In the rollup
 
@@ -77,6 +78,25 @@ Whatever the circle does not spend comes back: on the local rollup the circle re
 `chitd` hands this plan to feed-kit's budget at startup and refuses to start when it does not fit the month. A demo key (10,000 calls a month) carries the unit prices at 300 s but not a second token as well: set `POLL_SECONDS=600` or use a paid plan. The program accepts a reference value for 300 seconds, so with a 300 s poll a single failed call leaves the next round waiting; 120 s or less is what a live deployment wants.
 
 The Worker adds at most one `simple/price` call a minute and two calls per token every five minutes, however many phones ask.
+
+## On a local rollup (11 Dec 2026, round 5)
+
+The same runs on the round-5 program (built with `local-vrf`, at `1e0c7e8`), `@magicblock-labs/ephemeral-validator` 2.0.3 with the private rollup's door and the VRF oracle on Solana, rollup-kit at `6885d94`. Local numbers.
+
+| Run | Checks |
+| --- | --- |
+| `--sealing tee` (manual ticks, private rollup door) | 48 of 48 |
+| `--sealing commit-reveal` (manual ticks) | 44 of 44 |
+| `--sealing tee --crank hydra` with `LOCAL_ROLLUP_CRANKER=1` | 54 of 54 |
+| `--sealing commit-reveal --crank hydra` with `LOCAL_ROLLUP_CRANKER=1` | waiting for the shared launcher at this commit |
+
+**A stranger's lamports, before and after.** Before the fix (`target/e2e/r5-before/probe.mjs`, the program at `6097a43` built against rollup-kit `6885d94`, two deployments on one local rollup), a stranger sent 1,000,000 lamports on Solana to each address the rollup was about to make; the rollup then showed a system account holding them at each, and every creating instruction was refused with `0x6b0a` (rollup-kit's `AddressTaken`; round 4's reviewer saw the Magic program's "invalid account data" before the kit checked): `init_ref` at `["ref"]`, `seal` at `["bids", circle]`, at `["live", circle]` and at the book's permission (a Tee circle), and `schedule` at the crank's fixed seed. The circle whose book could not be made was stuck: `tick` 0x6b01, `finish` 0x7014, `leave` and `cancel` on Solana 0x6b01, the circle still delegated. In every run above the stranger funds those old addresses (the permission in Tee circles, the crank in Hydra runs) and, for each create, the address at a nonce it saw; that create is refused with `AddressTaken` and makes nothing, the next nonce goes through, and the old addresses still hold the stranger's lamports and nothing else at the end.
+
+**What the nonces cost.** Nothing in lamports: `seal` took 61,184 from a Tee circle and 57,088 from a commit and reveal one, and `init_ref` 35,200 from the sponsor, as in round 4. In compute units, the bump searches over the new seeds (see the table above).
+
+**The crank comes back.** Its `tick` now names the sponsor too (9 accounts), so the crank is 455 bytes and `schedule` took 16,480 lamports, `(455 + 60) * 32`, from the circle. It ran once an interval (16 runs by slot 3,848, 16 due; made in slot 455, first run at 655, every 200). `finish` cancelled it: the crank was gone at once and still gone 3 s later, and the circle went back to Solana holding 92,577,696 lamports, its 92,561,216 in the rollup and the crank's 16,480 refunded, all the organiser's at `close_circle` (round 4's crank kept its 15,392 for good). Over the whole Tee run with the crank the circle spent 73,184 lamports: `seal`'s 61,184 and 6,000 for each of two withdrawals' commits; the crank cost nothing in the end.
+
+**How long each hop took** (Tee, manual ticks; commit and reveal, manual ticks; Tee with the crank): a top-up to the sponsor 203, 304 and 204 ms, to the circle 204, 104 and 108 ms; the VRF callback 407, 407 and 409 ms after `start`; the settlement on Solana 106, 309 and 206 ms after this client saw the settling tick (or the crank's settlement) confirmed; the `pay` action's tokens 204, 203 and 102 ms after `request_withdrawal`; a commit whose action failed 612, 712 and 612 ms; the circle back with the program 304, 305 and 204 ms after `finish`. Round 1 opened 5, 4 and 15 s after it was due (the crank's first run one interval after `schedule`), later rounds within 5 s.
 
 ## On a local rollup (11 Dec 2026, round 4)
 

@@ -336,8 +336,8 @@ impl Entry {
 /// On mainnet `["book", circle]` is made with the circle and never
 /// delegated: bids go there in local mode, and after `close_circle` it
 /// stays, empty, so the circle's address can never hold another circle.
-/// In a rollup the bids go into `["bids", circle]`, an ephemeral account of
-/// this layout that `seal` creates. The Magic program refuses to commit an
+/// In a rollup the bids go into `["bids", circle, seal_nonce]`, an
+/// ephemeral account of this layout that `seal` creates. The Magic program refuses to commit an
 /// ephemeral account ("local-only and cannot be committed to base chain",
 /// local rollup, 11 Dec 2026), so no bid can reach mainnet, whatever the
 /// rollup or this program commits. In a Tee circle it carries a permission
