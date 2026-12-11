@@ -54,12 +54,14 @@
 // unable to read the book.
 import { writeFileSync } from "node:fs";
 import { address, generateKeyPairSigner, getBase58Decoder, lamports } from "@solana/kit";
-import { computeUnitLimit, createSession, Data, DELEGATION_PROGRAM_ID, topUp, topUpRentPoolPda, transferInstruction, ZERO_ADDRESS } from "rollup-kit-web";
-import { CLUSTERS, createMint, loadSigner, login as doorLogin, mintTo } from "rollup-kit-web/scripts";
+import { computeUnitLimit, createMintInstructions, createSession, Data, DELEGATION_PROGRAM_ID, instruction, MINT_SIZE, r, rs, TOKEN_PROGRAM_ID, topUp, topUpRentPoolPda, transferInstruction, w, ZERO_ADDRESS } from "rollup-kit-web";
+import { CLUSTERS, loadSigner, login as doorLogin, mintTo } from "rollup-kit-web/scripts";
 
 import { accountBytes, banner, chit, chitOptions, isLocal, rpcFor, send } from "./lib.mjs";
 
 const LOCAL_VALIDATOR = "mAGicPQYBMvcYveUZA5F5UNNwyHvfYh5xkLS2Fr1mev";
+/** The local vrf-oracle's identity (rollup-kit's local-rollup.sh). */
+const VRF_ORACLE = address("paywJiVATrVDLYLmowJqzG6MsaCt77L8WyTnBb2754t");
 const CLOCK = address("SysvarC1ock11111111111111111111111111111111");
 const USDC = 1_000_000n;
 const { STATUS, PHASE, SEALING } = chit;
@@ -167,7 +169,13 @@ if (o.send && (await accountBytes(l1, await chit.configPda(program)))) throw new
 const admin = await wallet(50, o.send ? await loadSigner(o.authority) : null);
 const members = [await wallet(5), await wallet(5), await wallet(5)];
 const [A, B, C] = members;
-const usdc = await createMint(o, l1, admin, 6);
+// Real USDC has a freeze authority; so has this run's, which lets section 5 make a pay action fail.
+const usdcMint = await generateKeyPairSigner();
+const mintRent = o.send ? await l1.getMinimumBalanceForRentExemption(BigInt(MINT_SIZE)).send() : 1_461_600n;
+await onMainnet("create a USDC (6 decimals, a freeze authority like the real one)", createMintInstructions({ payer: admin.address, mint: usdcMint.address, decimals: 6, authority: admin.address, freezeAuthority: admin.address, lamports: mintRent }), admin, [usdcMint]);
+const usdc = usdcMint.address;
+/** SPL Token FreezeAccount (10) or ThawAccount (11) of `owner`'s USDC account, by the freeze authority. */
+const freezing = async (owner, thaw = false) => instruction(TOKEN_PROGRAM_ID, new Data(thaw ? 11 : 10), [w(await chit.ataPda(owner, usdc)), r(usdc), rs(admin.address)]);
 const start = 100n * USDC;
 for (const member of members) await mintTo(o, l1, admin, usdc, member.address, start);
 const atas = await Promise.all(members.map((m) => chit.ataPda(m.address, usdc)));
@@ -223,10 +231,22 @@ check("three seats taken, stakes and deposits in the vault", o.send && (await ci
 
 // The draw is Chit's only randomness, asked for on Solana while the circle is still the program's.
 const startIx = (seed) => chit.start(program, { payer: admin.address, circle, seed, queue: chit.VRF_TEST_QUEUE_ID }, validator);
-const startPayer = o.send ? await lamportsOn(l1, admin.address) : 0n;
+// Where the VRF fee goes: the payer (who sends nothing else until the callback), the queue and the oracle, on Solana.
+const vrfAccounts = { payer: admin.address, queue: chit.VRF_TEST_QUEUE_ID, oracle: VRF_ORACLE };
+async function vrfSnap(at) {
+  if (!o.send) return null;
+  const row = { at };
+  for (const [name, account] of Object.entries(vrfAccounts)) row[name] = await lamportsOn(l1, account);
+  ledger.push(Object.fromEntries(Object.entries(row).map(([k, v]) => [k, String(v)])));
+  return row;
+}
+const vrf0 = await vrfSnap("vrf: before start");
 await onMainnet("start (asks the VRF program for the draw, on Solana)", [await startIx(crypto.getRandomValues(new Uint8Array(32)))], admin);
-note(`the request cost its payer ${startPayer - (o.send ? await lamportsOn(l1, admin.address) : 0n)} lamports on Solana, the 5,000 fee included`);
+const vrf1 = await vrfSnap("vrf: start confirmed");
+note(`the request cost its payer ${vrf0 && vrf0.payer - vrf1.payer} lamports on Solana, the 5,000 fee included; the queue gained ${vrf1 && vrf1.queue - vrf0.queue}`);
 const drawn = await timed("vrfCallback", "the VRF drew the order (needs the base vrf-oracle)", () => circleOn(l1), (c) => c.state.status === STATUS.drawn, 90);
+const vrf2 = await vrfSnap("vrf: callback seen");
+note(`with the callback: the payer ${vrf2 && vrf2.payer - vrf1.payer}, the queue ${vrf2 && vrf2.queue - vrf1.queue}, the oracle ${vrf2 && vrf2.oracle - vrf1.oracle} lamports`);
 if (o.send && !check("the local oracle answered on Solana and the callback drew the order", drawn?.owner === program, drawn ? `order ${drawn.state.order.slice(0, 3).join(",")}, ${latency.vrfCallback} ms after start was confirmed` : "is LOCAL_ROLLUP_VRF=base set, and the program built with local-vrf?")) finish(1);
 
 await onMainnet("activate (delegates the circle)", [computeUnitLimit(400_000), await chit.activate(program, { payer: admin.address, circle }, validator)], admin);
@@ -396,7 +416,46 @@ check("round 2 went to B", after2?.seat[seatOf(after2, B)]?.won === 2);
 const after3 = await round(3, []);
 check("round 3 went to C and the circle is done", after3?.seat[seatOf(after3, C)]?.won === 3 && after3.phase === PHASE.done);
 
-// ---- 5. Back to mainnet ---------------------------------------------------
+// ---- 5. A pay action that fails, and the retry ------------------------------
+// C's token account is frozen, so the pay action its withdrawal carries
+// cannot pay it. What reaches mainnet, what is left owed, and whether the
+// retry anyone may send pays it once.
+const seatC = seatOf(after3, C);
+const [ataC, receiptC] = [atas[2], await chit.receiptPda(program, circle, C.address)];
+const paidC = async () => chit.decodeReceipt((await accountBytes(l1, receiptC)).data).paid[0];
+const withdrawnC = async () => (await circleOn(l1))?.state.seat[seatC].withdrawn[0] ?? null;
+await onMainnet("freeze C's token account (the mint's freeze authority)", [await freezing(C.address)], admin);
+const beforeC = o.send ? { tokens: await tokens(ataC), vault: await tokens(vault), paid: await paidC(), withdrawn: await withdrawnC() } : null;
+await snap("before C's withdrawal", { circle });
+await inRollup("request_withdrawal 1 USDC by C (its pay action meets a frozen account)", [await chit.requestWithdrawal(program, { actor: actorOf(C), circle, mint: usdc, k: 0, amount: USDC }, validator)], C);
+const landed = await timed("failedActionCommit", "C's withdrawal committed to mainnet", withdrawnC, (x) => x === beforeC.withdrawn + USDC, 20);
+if (o.send) await wait(3_000); // the action's turn, and a retry if the rollup made one
+if (o.send) {
+  // The action's transaction names C's receipt: list what mainnet has for it.
+  const listed = await l1.getSignaturesForAddress(receiptC, { limit: 5 }).send();
+  for (const entry of listed.filter((e) => e.err)) {
+    const tx = await l1.getTransaction(entry.signature, { encoding: "json", maxSupportedTransactionVersion: 0, commitment: "confirmed" }).send().catch(() => null);
+    const logs = (tx?.meta?.logMessages ?? []).filter((line) => /failed|error|frozen/i.test(line));
+    note(`failed on mainnet: ${entry.signature.slice(0, 12)}… ${JSON.stringify(entry.err, (_, v) => (typeof v === "bigint" ? Number(v) : v))}, fee ${tx?.meta?.fee} paid by ${tx?.transaction?.message?.accountKeys?.[0]}; ${logs.slice(-3).join(" | ")}`);
+  }
+  note(`mainnet lists ${listed.length} transactions naming C's receipt, ${listed.filter((e) => e.err).length} of them failed`);
+}
+check(
+  "a failed pay action pays nothing, marks nothing paid and leaves the vault as it was",
+  o.send && (await tokens(ataC)) === beforeC.tokens && (await paidC()) === beforeC.paid && (await tokens(vault)) === beforeC.vault,
+  landed ? `the withdrawal itself reached mainnet ${latency.failedActionCommit} ms after the request` : "the withdrawal did not reach mainnet within 20 s",
+);
+check("the commit carrying the failed action still reached mainnet", landed, landed ? `C's withdrawn on mainnet ${beforeC.withdrawn} -> ${await withdrawnC()}` : `still ${await withdrawnC()}`);
+await snap("after C's withdrawal (its action failed)", { circle });
+await onMainnet("thaw C's token account", [await freezing(C.address, true)], admin);
+if (o.send) await wait(3_000);
+check("nothing retried the action on its own once the account could take it", o.send && (await tokens(ataC)) === beforeC.tokens, `${o.send ? await tokens(ataC) : ""}`);
+await onMainnet("pay C by hand (the retry; anyone may send it)", [await chit.pay(program, { circle, wallet: C.address, mint: usdc, k: 0 })], admin);
+check("the retry paid C its 1 USDC", o.send && (await tokens(ataC)) === beforeC.tokens + USDC, `${o.send ? (await tokens(ataC)) - beforeC.tokens : ""} atoms`);
+await onMainnet("pay C by hand again", [await chit.pay(program, { circle, wallet: C.address, mint: usdc, k: 0 })], admin);
+check("a second retry pays nothing more", o.send && (await tokens(ataC)) === beforeC.tokens + USDC && (await paidC()) === beforeC.paid + USDC);
+
+// ---- 6. Back to mainnet ---------------------------------------------------
 await snap("before finish", hydra ? { circle, crank } : { circle });
 await inRollup("finish (commit and undelegate the circle)", [await chit.finish(program, { circle }, validator)], admin);
 const back = await timed("undelegate", "the circle back on mainnet, closed", () => circleOn(l1), (c) => c.owner === program && c.state.status === STATUS.closed, 60);
