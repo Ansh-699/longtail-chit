@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@solana/kit": "5.5.1",
+    "@solana/kit": "8.6.0",
     "chit-client": "workspace:*",
     "rollup-kit-web": "file:../../rollup-kit"
   },

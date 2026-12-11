@@ -43,13 +43,13 @@ core/               the logic: chain, model, session, tee, push, wallet, worker;
 demo/               the web demo's stand-ins (CHIT_DEMO=1)
 ```
 
-`core/` is also a package of the repository's own pnpm workspace (`chit-mobile-core`), so its tests run without Expo. That install gives it a `node_modules` with `@solana/kit` 5.5.1; the app's `tsconfig.json` maps the kit and the two clients to this app's packages, and Metro, which watches only this folder, resolves them here anyway, so the app has one kit.
+`core/` is also a package of the repository's own pnpm workspace (`chit-mobile-core`), so its tests run without Expo. That install gives it a `node_modules` of its own; the app's `tsconfig.json` maps the kit and the two clients to this app's packages, and Metro, which watches only this folder, resolves them here anyway, so the app has one kit.
 
 ## Versions
 
 Every dependency of the template is at the template's version: `expo` ~58.0.20 (58.0.26 installed), `react-native` 0.88.0, `react` 19.3.0, `@solana/kit` ^8.4.0 (8.6.0), `@wallet-ui/react-native-kit` ^4.4.1 (4.4.2), `typescript` ~6.0.3. None is bumped. The Privy set is the sample's (`@privy-io/expo` ^0.65.5). Chit's own packages are at the versions Expo SDK 58.0 bundles where it lists them, and otherwise at the versions Chit used before.
 
-`chit-client` and `rollup-kit-web` are written against `@solana/kit` 5.5.1. Here an override (`pnpm-workspace.yaml`, and `overrides` and `resolutions` in `package.json`, kept in step as the template asks) resolves them against the template's kit 8. The APIs kit 8 removed are not used by either, the app type-checks with no change to them, and `pnpm test:mobile:app` at the repository root runs `core/`'s tests on this install's kit 8.
+`chit-client` asks for `@solana/kit` ^8.6.0 and `rollup-kit-web` for ^5.5.1 or ^8.6.0, so both resolve against the template's kit (8.6.0) with no override: the app has one kit, and the overrides are the template's own. `pnpm test:mobile:app` at the repository root runs `core/`'s tests on this install.
 
 ## Commands
 
@@ -63,7 +63,7 @@ pnpm android            # a development build on a device (needs the Android SDK
 pnpm build:preview      # an APK through EAS (needs an Expo account)
 ```
 
-From the repository root: `pnpm test:mobile` (the logic, on the workspace's kit 5.5.1), `pnpm test:mobile:app` (the same tests on this install's kit 8) and `bash scripts/bundle-scan.sh mobile/dist/android`.
+From the repository root: `pnpm test:mobile` (the logic, on the workspace's install), `pnpm test:mobile:app` (the same tests on this install) and `bash scripts/bundle-scan.sh mobile/dist/android`.
 
 A build reads its cluster, program, validator, endpoints, mints and Privy ids from `extra` in `app.json`, set per EAS profile; `google-services.json` comes from an EAS file secret.
 

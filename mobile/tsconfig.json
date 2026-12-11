@@ -5,7 +5,7 @@
     "allowImportingTsExtensions": true,
     "noEmit": true,
     // core/ is also a package of the repository's own workspace, whose install gives it a node_modules
-    // of its own (@solana/kit 5.5.1, for its tests). Here its imports resolve to this app's packages,
+    // of its own (for its tests). Here its imports resolve to this app's packages,
     // as they do in metro.config.js.
     "paths": {
       "@solana/kit": ["./node_modules/@solana/kit"],

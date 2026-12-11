@@ -24,7 +24,7 @@ Fixture data, not a cluster: these are the app's real screens (`mobile/src/app`)
 | TypeScript client | `clients/chit` | Reproduces the program's fixtures byte for byte |
 | Service `chitd` (Rust, on feed-kit) | `services/chitd` | Decisions unit-tested; its CoinGecko calls checked live; the RPC loops compiled only |
 | Worker (Cloudflare) | `worker` | Handlers tested; every route answered on a local workerd; never deployed |
-| App logic | `mobile/core` | Type-checked and tested without Expo, on the workspace's `@solana/kit` 5.5.1 and on the app's 8.6.0 |
+| App logic | `mobile/core` | Type-checked and tested without Expo, on the workspace's install and on the app's, both `@solana/kit` 8.6.0 |
 | App (Expo Router, Android) | `mobile/` | Started from Solana Mobile's official `expo-kit-pinocchio` template; installed, type-checked, linted, its Android JavaScript bundle built and scanned for keys; screens rendered on the web for the screenshots; no APK, never on a device |
 | End-to-end script | `scripts/local-e2e.mjs` | Run on MagicBlock's own validators on this machine: a whole circle passes with sealed bids (33 of 33 checks), with commit and reveal (29 of 29) and on Hydra's crank (34 of 34) |
 

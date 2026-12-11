@@ -16,8 +16,8 @@ const uniwindConfig = withUniwindConfig(config, {
 // Chit, on top of the template:
 //
 // * core/ is the app's logic and also a package of the repository's own
-//   workspace, whose install gives it a node_modules of its own (with
-//   @solana/kit 5.5.1, for its tests). Those links point into the
+//   workspace, whose install gives it a node_modules of its own (for its
+//   tests). Those links point into the
 //   repository's store, outside this project, which is all Metro watches,
 //   so core/'s imports fall through to this app's node_modules: the bundle
 //   holds the template's kit 8 and nothing else (checked on the source map).
