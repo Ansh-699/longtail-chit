@@ -1422,6 +1422,26 @@ fn a_stalled_circle_unwinds_and_returns_to_mainnet() {
     assert!(world.circle(&c).unwound());
 }
 
+/// A stalled circle whose rollup lost `Live` and the book of bids (a restart
+/// that drops ephemeral accounts, which `seal` is written for): `finish`
+/// needs the book at the circle's nonce and is refused until `seal` makes it
+/// again, then it unwinds. So `chitd` seals such a circle before it sends
+/// `finish` (`scheduler::decide`).
+#[test]
+fn a_stalled_circle_that_lost_its_book_is_sealed_again_before_it_unwinds() {
+    let (mut world, c, _) = running();
+    world.round(&c, &[]);
+    for lost in [world.book_of(&c), world.live_of(&c)] {
+        let len = world.env.data(&lost).len();
+        world.env.install(lost, vec![0; len], MAGIC_PROGRAM);
+    }
+    world.env.set_time(stalled_at(&world.circle(&c)));
+    assert_err(world.finish(&c), KitError::InvalidAccount);
+    world.seal(&c).expect("seal makes the book again");
+    world.finish(&c).expect("finish unwinds it");
+    assert!(world.circle(&c).unwound());
+}
+
 /// A delegated fee payer holding only its rent cannot commit (rollup-kit's
 /// spike 1 on the local rollup: `InsufficientFundsForRent`), so a settling
 /// tick the circle cannot pay a commit for fails, and Hydra parks a crank

@@ -191,8 +191,13 @@ pub fn decide(view: &View) -> Vec<Action> {
         return actions;
     };
     // It can never go on (`round::stalled_at`): `finish` unwinds it, so
-    // nothing stays locked in it.
-    if circle.phase != PHASE_DONE && view.now >= stalled_at(circle) {
+    // nothing stays locked in it. A sealed circle's `finish` needs its book:
+    // when the rollup lost it (and `Live` with it), seal first, below.
+    let unsealed = circle.seal_nonce == [0; 8];
+    if circle.phase != PHASE_DONE
+        && view.now >= stalled_at(circle)
+        && (view.live.is_some() || unsealed)
+    {
         actions.push(Action::Finish);
         return actions;
     }
@@ -418,6 +423,18 @@ mod tests {
             [Action::Finish]
         );
         assert_eq!(rollup(&circle, None, &receipts, stall), [Action::Finish]);
+        // Sealed, and the rollup lost `Live` and the book with it: `finish`
+        // is refused without the book at the circle's nonce, so seal first,
+        // then unwind.
+        circle.seal_nonce = [7; 8];
+        assert_eq!(
+            rollup(&circle, None, &receipts, stall),
+            [Action::Seal { tee: true }]
+        );
+        assert_eq!(
+            rollup(&circle, Some(&live(0)), &receipts, stall),
+            [Action::Finish]
+        );
         // An open round that never settled: a day after its window.
         circle.phase = PHASE_OPEN;
         circle.round_open_at = 9_010;
