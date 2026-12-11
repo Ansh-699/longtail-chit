@@ -187,18 +187,39 @@ export async function payStep(config: ChainConfig, circle: Address, wallet: Addr
   return { layer: "l1", label: "Collect the payout", instructions: [await chit.pay(config.program, { circle, wallet, mint, k })] };
 }
 
-/** What a circle needs before its first round; anyone may send these. */
-export async function startSteps(config: ChainConfig, view: CircleView, payer: Address, seed: Uint8Array): Promise<Step[]> {
+/** True when rollup steps go to a rollup, signed by the session key; in local mode they are mainnet steps for the wallet. */
+const inRollup = (config: ChainConfig) => config.validator !== null && config.validator !== ZERO_ADDRESS;
+
+/**
+ * What a circle needs before its first round; anyone may send these.
+ * `payer` is the wallet, which signs the mainnet steps; `rollupSigner` the
+ * key that signs rollup steps (`run` signs them with the session key
+ * alone), which pays nothing there.
+ */
+export async function startSteps(config: ChainConfig, view: CircleView, payer: Address, seed: Uint8Array, rollupSigner: Address = payer): Promise<Step[]> {
   const { status } = view.committed;
   if (status === chit.STATUS.forming) return [{ layer: "l1", label: "Draw the order", instructions: [await chit.start(config.program, { payer, circle: view.address, seed }, config.validator)] }];
   if (status === chit.STATUS.drawn) return [{ layer: "l1", label: "Start the circle", instructions: [computeUnitLimit(400_000), await chit.activate(config.program, { payer, circle: view.address }, config.validator)] }];
   // At a fresh nonce each time: one someone funded is refused (AddressTaken), and pressing again sends another.
-  if (status === chit.STATUS.active && !view.live) return [{ layer: "rollup", label: "Open the circle's accounts", instructions: [await chit.seal(config.program, { payer, circle: view.address, sealing: view.committed.sealing, nonce: newNonce(), sealed: view.circle.sealNonce }, config.validator)] }];
+  const sealer = inRollup(config) ? rollupSigner : payer;
+  if (status === chit.STATUS.active && !view.live) return [{ layer: "rollup", label: "Open the circle's accounts", instructions: [await chit.seal(config.program, { payer: sealer, circle: view.address, sealing: view.committed.sealing, nonce: newNonce(), sealed: view.circle.sealNonce }, config.validator)] }];
   return [];
 }
 
 /** Who signs in the rollup for `owner`: the session key while it is usable, else the owner (which then needs the wallet). */
 export const rollupActor = (owner: Address, session: SessionKey | null, now: number): Actor => actor(owner, session, now);
+
+/**
+ * Rollup steps for `owner`, with the session `ensureSession` gave: `run`
+ * signs rollup steps with the session key alone, so an actor that fell back
+ * to the owner (the stored key ran out) could never land. When `ensured`
+ * carries a new key, a mainnet step that opens it goes first, for the
+ * wallet to approve; send the steps with that session (`app.act`).
+ */
+export async function withSession(owner: Address, ensured: { session: SessionKey; open: Instruction | null }, now: number, build: (who: Actor) => Promise<Step[]>): Promise<Step[]> {
+  const renew: Step[] = ensured.open ? [{ layer: "l1", label: "Renew the session key", instructions: [ensured.open] }] : [];
+  return [...renew, ...(await build(rollupActor(owner, ensured.session, now)))];
+}
 
 export interface Signers {
   /** The phone wallet: mainnet, signed and sent by the wallet. */
@@ -212,7 +233,7 @@ export async function run(rpcs: Rpcs, config: ChainConfig, signers: Signers, ste
   const done: Executed[] = [];
   for (const [index, step] of steps.entries()) {
     onStep?.(step, index);
-    const rollup = step.layer === "rollup" && config.validator !== null && config.validator !== ZERO_ADDRESS;
+    const rollup = step.layer === "rollup" && inRollup(config);
     const options = { chain: config.cluster, explain: chit.explain };
     done.push(await (rollup ? execute(rpcs.rollup, signers.session, step.instructions, options) : sendWithWallet(rpcs.l1, sender(signers.wallet), step.instructions, { ...options, signOnly: signers.wallet.signOnly })));
   }

@@ -37,7 +37,8 @@ interface App {
   /** The session to sign rollup steps with, and the instruction to add to the next mainnet transaction when it is new. */
   sessionFor(): Promise<{ session: SessionKey; open: Instruction | null }>
   rpcs(): Promise<Rpcs>
-  act(steps: Step[]): Promise<boolean>
+  /** Sends `steps`; rollup steps are signed by `session`, the stored one unless given (a new one from `sessionFor`). */
+  act(steps: Step[], session?: SessionKey): Promise<boolean>
   remember(circle: Address): Promise<void>
   signText(text: string): Promise<Uint8Array>
   turnOnPush(): Promise<boolean>
@@ -140,7 +141,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [session])
 
   const act = useCallback(
-    async (steps: Step[]) => {
+    async (steps: Step[], using?: SessionKey) => {
       if (!wallet) {
         setError('Connect your wallet first.')
         return false
@@ -164,7 +165,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               return signed
             }),
           },
-          session: session ? keyPairSigner(session.key) : noSigner,
+          session: (using ?? session) ? keyPairSigner((using ?? session)!.key) : noSigner,
         }
         await run(await rpcs(), chainConfig, signers, steps, (step) => setBusy(step.label))
         return true

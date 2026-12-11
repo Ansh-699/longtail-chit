@@ -5,11 +5,12 @@
 import Slider from '@react-native-community/slider'
 import type { Address } from '@solana/kit'
 import { CONSTANTS, seatOf } from 'chit-client'
+import type { Actor } from 'rollup-kit-web'
 import { useLocalSearchParams } from 'expo-router'
 import React, { useEffect, useState } from 'react'
 import { ScrollView, Text, TextInput, View } from 'react-native'
 
-import { rollupActor, useApp, useCircle, useNow } from '../../lib/app.tsx'
+import { useApp, useCircle, useNow } from '../../lib/app.tsx'
 import { Attribution, Bar, Button, short, Status } from '../../lib/parts.tsx'
 import { chainConfig, sha256, store } from '../../lib/platform.ts'
 import { color, ui } from '../../lib/theme.ts'
@@ -21,6 +22,8 @@ import {
   startSteps,
   topUpSteps,
   withdrawSteps,
+  withSession,
+  type Step,
 } from '../../../core/chain.ts'
 import { balanceOf, BID_PRIVACY, bidPanel, circleCard, dueNow, history, money, seatChips } from '../../../core/model.ts'
 import { loadBid, saveBid, type PendingBid } from '../../../core/session.ts'
@@ -80,7 +83,6 @@ export default function CircleScreen() {
   const balance = seat ? balanceOf(circle, seat, receipt, due) : null
   const panel = seat ? bidPanel(circle, live, index, discount, now) : null
   const atoms = BigInt(Math.round((Number(amount) || 0) * 1_000_000))
-  const actor = me ? rollupActor(me, app.session, now) : null
   const commitReveal = circle.sealing === CONSTANTS.sealing.commitReveal
   const after = async (ok: boolean) => ok && refresh()
 
@@ -94,30 +96,49 @@ export default function CircleScreen() {
     )
     setAmount('')
   }
+  // Rollup steps are signed by the session key alone: one that ran out is
+  // renewed first, in a step the wallet approves.
+  const rollupAct = async (build: (who: Actor) => Promise<Step[]>) => {
+    if (!me) return false
+    const ensured = await app.sessionFor()
+    return app.act(await withSession(me, ensured, now, build), ensured.session)
+  }
   const withdraw = async () => {
-    if (!actor || atoms <= 0n) return
-    await after(await app.act(await withdrawSteps(chainConfig, view, actor, circle.mint, 0, atoms)))
+    if (!me || atoms <= 0n) return
+    await after(await rollupAct((who) => withdrawSteps(chainConfig, view, who, circle.mint, 0, atoms)))
     setAmount('')
   }
   const collect = async () => me && after(await app.act([await payStep(chainConfig, address, me, circle.mint, 0)]))
   const payNow = async () =>
-    actor && due && after(await app.act(await payDueSteps(chainConfig, view, actor, 0, due + due / 5n)))
+    due && after(await rollupAct((who) => payDueSteps(chainConfig, view, who, 0, due + due / 5n)))
   const bid = async () => {
-    if (!actor || index < 0) return
+    if (index < 0) return
     const salt = crypto.getRandomValues(new Uint8Array(32))
-    const made = await bidSteps(chainConfig, view, actor, index, Math.round(discount), salt, sha256)
-    // Stored before it is sent: nobody can read a bid back from the chain,
-    // and a committed one can never be revealed without its salt.
-    await saveBid(store, address, made.pending)
-    if (await app.act(made.steps)) {
-      setPending(made.pending)
+    const kept: { bid?: PendingBid } = {}
+    const sent = await rollupAct(async (who) => {
+      const made = await bidSteps(chainConfig, view, who, index, Math.round(discount), salt, sha256)
+      // Stored before it is sent: nobody can read a bid back from the chain,
+      // and a committed one can never be revealed without its salt.
+      await saveBid(store, address, made.pending)
+      kept.bid = made.pending
+      return made.steps
+    })
+    if (sent && kept.bid) {
+      setPending(kept.bid)
       refresh()
     }
   }
-  const reveal = async () =>
-    actor && pending && after(await app.act(await revealSteps(chainConfig, view, actor, pending)))
-  const advance = async () =>
-    me && after(await app.act(await startSteps(chainConfig, view, me, crypto.getRandomValues(new Uint8Array(32)))))
+  const reveal = async () => pending && after(await rollupAct((who) => revealSteps(chainConfig, view, who, pending)))
+  const advance = async () => {
+    if (!me) return
+    const seed = crypto.getRandomValues(new Uint8Array(32))
+    // Only opening the circle's accounts is a rollup step, for the session key.
+    const ok =
+      view.committed.status === CONSTANTS.status.active
+        ? await rollupAct((who) => startSteps(chainConfig, view, me, seed, who.signer))
+        : await app.act(await startSteps(chainConfig, view, me, seed))
+    await after(ok)
+  }
 
   return (
     <ScrollView style={ui.screen} contentContainerStyle={{ paddingBottom: 40 }}>

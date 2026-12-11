@@ -1,11 +1,12 @@
-import { address, createKeyPairSignerFromPrivateKeyBytes, partiallySignTransaction, type Instruction, type Transaction } from "@solana/kit";
+import { address, createKeyPairSignerFromPrivateKeyBytes, getBase64Encoder, getTransactionDecoder, partiallySignTransaction, type Instruction, type Transaction } from "@solana/kit";
 import * as chit from "chit-client";
 import { DELEGATION_PROGRAM_ID, keyPairSigner, transferInstruction, type Actor } from "rollup-kit-web";
 import { describe, expect, it } from "vitest";
 
 import * as chain from "../chain.ts";
 import { circleCard } from "../model.ts";
-import { fakeRpc, fixture, PROGRAM, sample, sendRpc, type FakeAccount } from "./helpers.ts";
+import { ensureSession, newSession, SESSION_SECONDS } from "../session.ts";
+import { fakeRpc, fixture, memoryStore, PROGRAM, sample, sendRpc, type FakeAccount } from "./helpers.ts";
 
 const { inputs, pdas } = fixture;
 const config: chain.ChainConfig = { program: PROGRAM, validator: address(inputs.validator), usdcMint: address(inputs.usdcMint), practiceMint: address(inputs.practiceMint), cluster: "solana:devnet" };
@@ -179,6 +180,50 @@ describe("sending the steps", () => {
     // Local mode has no rollup: both steps are mainnet transactions for the wallet.
     await chain.run({ l1: l1.rpc, rollup: rollup.rpc }, local, signers, steps);
     expect([asked.length, l1.calls.sent.length, rollup.calls.sent.length]).toEqual([3, 0, 1]);
+  });
+});
+
+describe("a rollup step and its signer", () => {
+  /** Who must sign the one transaction `rpc` was sent, and whether each did. */
+  const signedBy = (wire: string) => Object.entries(getTransactionDecoder().decode(getBase64Encoder().encode(wire)).signatures).map(([who, signature]) => [who, signature !== null]);
+
+  it("opens a circle's rollup accounts with the session key's signature alone", async () => {
+    const [phone, key] = await Promise.all([1, 2].map((n) => createKeyPairSignerFromPrivateKeyBytes(new Uint8Array(32).fill(n))));
+    const view = (await chain.readCircle((await world()).rpcs, config, circle, organiser))!;
+    const unsealed = { ...view, live: null, committed: { ...view.committed, status: chit.STATUS.active } };
+    const steps = await chain.startSteps(config, unsealed, phone.address, new Uint8Array(32), key.address);
+    expect(steps.map((step) => [step.layer, step.instructions[0].data?.[0]])).toEqual([["rollup", chit.OPCODES.seal]]);
+    const rollup = sendRpc([{ confirmationStatus: "confirmed", err: null }]);
+    const wallet = { address: phone.address, signAndSend: async () => Promise.reject(new Error("the wallet signs nothing in the rollup")) };
+    await chain.run({ l1: sendRpc([]).rpc, rollup: rollup.rpc }, config, { wallet, session: keyPairSigner(key) }, steps);
+    // The rollup has every signature the transaction needs: the session key's, which pays nothing there.
+    expect(signedBy(rollup.calls.sent[0])).toEqual([[key.address, true]]);
+  });
+
+  it("renews a session that ran out before a rollup step, so the step has its signature", async () => {
+    const phone = await createKeyPairSignerFromPrivateKeyBytes(new Uint8Array(32).fill(1));
+    const view = (await chain.readCircle((await world()).rpcs, config, circle, organiser))!;
+    const store = memoryStore();
+    const now = 1_800_000_000;
+    const old = await newSession(store, PROGRAM, phone.address, now - SESSION_SECONDS - 1);
+    // Expired: the actor falls back to the wallet, whose signature `run` never adds to a rollup step.
+    const stale = await chain.withdrawSteps(config, view, chain.rollupActor(phone.address, old.session, now), config.usdcMint, 0, 1n);
+    expect(stale[0].instructions[0].accounts?.[0]).toMatchObject({ address: phone.address });
+    // So the step is built with a session that works, opened in a mainnet step first.
+    const ensured = await ensureSession(store, PROGRAM, phone.address, now);
+    expect(ensured.open).not.toBeNull();
+    const steps = await chain.withSession(phone.address, ensured, now, (who) => chain.withdrawSteps(config, view, who, config.usdcMint, 0, 1n));
+    expect(steps.map((step) => step.label)).toEqual(["Renew the session key", "Withdraw"]);
+    const [l1, rollup] = [sendRpc([{ confirmationStatus: "confirmed", err: null }]), sendRpc([{ confirmationStatus: "confirmed", err: null }])];
+    const asked: Transaction[] = [];
+    const wallet = { address: phone.address, signAndSend: async (transaction: Transaction) => (asked.push(transaction), (await partiallySignTransaction([phone.keyPair], transaction)).signatures[phone.address]!) };
+    await chain.run({ l1: l1.rpc, rollup: rollup.rpc }, config, { wallet, session: keyPairSigner(ensured.session.key) }, steps);
+    expect(asked.length).toBe(1);
+    expect(signedBy(rollup.calls.sent[0])).toEqual([[ensured.session.key.address, true]]);
+    // A session still good for days is used as it is.
+    const kept = await ensureSession(store, PROGRAM, phone.address, now);
+    expect(kept.open).toBeNull();
+    expect((await chain.withSession(phone.address, kept, now, (who) => chain.withdrawSteps(config, view, who, config.usdcMint, 0, 1n))).length).toBe(1);
   });
 });
 
