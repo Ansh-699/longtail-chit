@@ -450,7 +450,8 @@ if (o.send) {
   for (const entry of listed.filter((e) => e.err)) {
     let tx = null;
     for (let i = 0; i < 20 && !tx; i++) {
-      tx = await l1.getTransaction(entry.signature, { encoding: "json", maxSupportedTransactionVersion: 0, commitment: "confirmed" }).send().catch((error) => ({ error: String(error.message).split("\n")[0] }));
+      // The committor sends version 1 transactions ("Transaction version (1) is not supported" with 0).
+      tx = await l1.getTransaction(entry.signature, { encoding: "json", maxSupportedTransactionVersion: 1, commitment: "confirmed" }).send().catch((error) => ({ error: String(error.message).split("\n")[0] }));
       if (!tx) await wait(100);
     }
     const logs = (tx?.meta?.logMessages ?? []).filter((line) => /failed|error|frozen/i.test(line));
