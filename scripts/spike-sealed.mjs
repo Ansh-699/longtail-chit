@@ -16,7 +16,9 @@ if (o.send && !o.circle) throw new Error("--send needs --circle <an active Tee c
 const circle = o.circle ?? (await chit.circlePda(o.program, (await generateKeyPairSigner()).address, 1n));
 const [l1, tee] = [rpcFor(o.l1), rpcFor(o.tee ?? o.er)];
 const member = await signerFor(o);
-const book = await chit.bookPda(o.program, circle);
+// The bids are in the rollup's book, an ephemeral account; ["book", circle] stays on mainnet, unused.
+const book = await chit.bidsPda(o.program, circle);
+const mainnetBook = await chit.bookPda(o.program, circle);
 const permission = await chit.permissionPda(book);
 console.log(`circle ${circle}\nbook   ${book}\npermission ${permission}\n`);
 
@@ -35,9 +37,9 @@ check(o, "getAccountInfo(book) through this endpoint returns nothing or is refus
 console.log("4. A transaction from a non-member still drives the program over the sealed book.");
 await send(o, tee, "tick (no signer of the circle; settles when the window is over)", [await chit.tick(o.program, { circle }, o.validatorAddress ?? member.address)], member);
 
-console.log("5. Nothing of the book reaches mainnet: its mainnet copy is as it was delegated.");
-const mainnet = o.send ? await accountBytes(l1, book) : null;
-check(o, "the mainnet book holds no entry (count byte 11 = 0)", !!mainnet && mainnet.data[11] === 0);
+console.log("5. Nothing of the book reaches mainnet: the rollup's book is not there at all, and the mainnet one holds no entry.");
+const [onMainnet, mainnet] = o.send ? [await accountBytes(l1, book), await accountBytes(l1, mainnetBook)] : [null, null];
+check(o, "no account at the rollup book's address on mainnet, and the mainnet book's count (byte 11) is 0", onMainnet === null && !!mainnet && mainnet.data[11] === 0);
 
 console.log(`
 Also to watch on this run, by hand:

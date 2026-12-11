@@ -293,7 +293,7 @@ impl Runner {
         if self.bots.is_empty() || !circle.practice() {
             return Ok(());
         }
-        let book: Option<Book> = match self.rollup.account(&self.chit.book(address)).await {
+        let book: Option<Book> = match self.rollup.account(&self.chit.bids(address)).await {
             Ok(Some(data)) => read(&data),
             _ => None,
         };

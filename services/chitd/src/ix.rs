@@ -100,10 +100,6 @@ impl Chit {
     pub fn circle(&self, organiser: &Pubkey, id: u64) -> Pubkey {
         self.pda(&[CIRCLE_SEED, organiser, &id.to_le_bytes()])
     }
-    /// The mainnet book: never delegated, it holds the bids in local mode.
-    pub fn book(&self, circle: &Pubkey) -> Pubkey {
-        self.pda(&[BOOK_SEED, circle])
-    }
     /// Where the open round's bids are: the rollup's ephemeral book, which
     /// no commit can take to mainnet, or the mainnet book in local mode.
     pub fn bids(&self, circle: &Pubkey) -> Pubkey {
@@ -512,7 +508,6 @@ pub(crate) mod tests {
         assert_eq!(chit.reference(), key(&p["ref"]));
         assert_eq!(chit.record(&organiser), key(&p["record"]));
         assert_eq!(chit.circle(&organiser, 1), circle);
-        assert_eq!(chit.book(&circle), key(&p["book"]));
         assert_eq!(chit.live(&circle), key(&p["live"]));
         assert_eq!(chit.receipt(&circle, &organiser), key(&p["receipt"]));
         assert_eq!(chit.vault(&circle, &usdc), key(&p["vault"]));
