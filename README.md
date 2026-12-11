@@ -87,7 +87,7 @@ cargo test -p chitd                                             # 39, and 2 live
 # 4. TypeScript: the client, the Worker, the app's logic
 pnpm install
 pnpm -r typecheck
-pnpm -r test                                                    # client 59, Worker 44 (+2 live, skipped), app logic 52
+pnpm -r test                                                    # client 59, Worker 44 (+2 live, skipped), app logic 53
 
 # 5. The Worker on a local workerd (no key needed: the keyless API answers /v1/units)
 pnpm --filter chit-worker dev                                   # http://127.0.0.1:8787/v1/units
@@ -97,7 +97,7 @@ pnpm --filter chit-worker dev                                   # http://127.0.0
 #    app's own @solana/kit 8
 (cd mobile && pnpm install && pnpm typecheck && pnpm lint:check && pnpm format:check && pnpm export:android)
 bash scripts/bundle-scan.sh mobile/dist/android
-pnpm test:mobile:app                                            # 52, on mobile/node_modules
+pnpm test:mobile:app                                            # 53, on mobile/node_modules
 
 # 7. The web demo the screenshots come from
 (cd mobile && pnpm demo:web)                                    # http://127.0.0.1:8799/ and /circle/<address>?bidding
@@ -194,7 +194,7 @@ Verified means a command ran here and passed on 11 Dec 2026, unless it says 9 or
 | `chitd`'s decisions, its top-up rule and its status | `cargo test -p chitd`: 39, on invented-value samples in the API's shape and on the program's own account bytes (round 5: `/healthz` holds while a still price waits for its next post, a stalled circle is unwound, sealed again first when the rollup lost its book, a circle is topped up before the crank waits for commit lamports) |
 | Every CoinGecko shape `chitd` and the Worker read | the live tests above: 4 of 4 passed with a key |
 | The Worker's handlers | `pnpm --filter chit-worker test`: 44 with a fake fetch, clock, KV and chain; and `pnpm --filter chit-worker dev` (wrangler 4.172.1, local workerd), where `curl` got the expected status from every route |
-| The app's logic, including what a bid keeps private, the phone's copy of every bid, attribution on every price screen, mainnet transactions through the wallet's sign-and-send (rollup-kit's `sendWithWallet`; sign-only only for a wallet without it), and rollup steps that carry the session key's signature alone, the key renewed first when it ran out | `pnpm --filter chit-mobile-core test`: 52 on the workspace's install; `pnpm test:mobile:app`: the same 52 on the app's install (`chit-client` and `rollup-kit-web` resolved as the app bundles them), both `@solana/kit` 8.6.0, instructions still byte for byte the program's fixtures |
+| The app's logic, including what a bid keeps private, the phone's copy of every bid, attribution on every price screen, mainnet transactions through the wallet's sign-and-send (rollup-kit's `sendWithWallet`; sign-only only for a wallet without it), and rollup steps that carry the session key's signature alone, the key renewed first when it ran out and the private rollup logged in as that key (the app's provider rendered once with its wallet, Privy and platform faked, as a screen holds it; it needs the app's install) | `pnpm --filter chit-mobile-core test`: 53 on the workspace's install; `pnpm test:mobile:app`: the same 53 on the app's install (`chit-client` and `rollup-kit-web` resolved as the app bundles them), both `@solana/kit` 8.6.0, instructions still byte for byte the program's fixtures |
 | The app compiles and bundles | In `mobile/`: `pnpm install`, `pnpm typecheck` (0 errors), the template's `pnpm lint:check` (0 problems) and `pnpm format:check` (clean), `pnpm export:android` (3,976 modules, a 6 MB bundle; the app's install holds one `@solana/kit`, 8.6.0, with no override) and, on 10 Dec, the web demo's export (1,207 modules) |
 | No key in a client bundle | `bash scripts/bundle-scan.sh mobile/dist/android` (and `mobile/dist/web`): none of the 41 names in `.env.example`, no CoinGecko key, keypair array, base58 secret key, PEM key or service account key. The scan flags planted fakes of each shape |
 | No private material in the tree | `bash scripts/secret-scan.sh` |

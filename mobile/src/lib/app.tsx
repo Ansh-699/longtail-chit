@@ -36,7 +36,7 @@ interface App {
   logout(): Promise<void>
   /** The session to sign rollup steps with, and the instruction to add to the next mainnet transaction when it is new. */
   sessionFor(): Promise<{ session: SessionKey; open: Instruction | null }>
-  rpcs(): Promise<Rpcs>
+  rpcs(using?: SessionKey): Promise<Rpcs>
   /** Sends `steps`; rollup steps are signed by `session`, the stored one unless given (a new one from `sessionFor`). */
   act(steps: Step[], session?: SessionKey): Promise<boolean>
   remember(circle: Address): Promise<void>
@@ -65,6 +65,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null)
   const signInPending = useRef(false)
   const token = useRef<TeeToken | null>(null)
+  const tokenKey = useRef<string | null>(null)
   const privy = usePrivy()
   const { generateMessage, login: loginWithSiws } = useLoginWithSiws()
   const worker = useMemo(() => workerClient(extra.workerUrl, fetcher), [])
@@ -130,15 +131,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return result
   }, [wallet])
 
-  const rpcs = useCallback(async (): Promise<Rpcs> => {
-    if (!chainConfig.validator) return { l1, rollup: l1 }
-    if (!extra.rollupLogin) return { l1, rollup: rollupRpc(extra.rollupRpcUrl) }
-    // The private rollup wants a token; the session key signs for it. Reading
-    // without a session falls back to mainnet's committed copy.
-    if (!session) return { l1, rollup: l1 }
-    if (!tokenFresh(token.current, now())) token.current = await teeLogin(fetcher, extra.rollupRpcUrl, session.key)
-    return { l1, rollup: rollupRpc(teeRpcUrl(extra.rollupRpcUrl, token.current.token)) }
-  }, [session])
+  // `using`: the key `act` signs with, which may be newer than this render's
+  // `session` (a screen renews it and sends in one go), so the token is that
+  // key's.
+  const rpcs = useCallback(
+    async (using?: SessionKey): Promise<Rpcs> => {
+      if (!chainConfig.validator) return { l1, rollup: l1 }
+      if (!extra.rollupLogin) return { l1, rollup: rollupRpc(extra.rollupRpcUrl) }
+      // The private rollup wants a token; the session key signs for it. Reading
+      // without a session falls back to mainnet's committed copy.
+      const key = using ?? session
+      if (!key) return { l1, rollup: l1 }
+      if (!tokenFresh(token.current, now()) || tokenKey.current !== key.key.address) {
+        token.current = await teeLogin(fetcher, extra.rollupRpcUrl, key.key)
+        tokenKey.current = key.key.address
+      }
+      return { l1, rollup: rollupRpc(teeRpcUrl(extra.rollupRpcUrl, token.current.token)) }
+    },
+    [session],
+  )
 
   const act = useCallback(
     async (steps: Step[], using?: SessionKey) => {
@@ -167,7 +178,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           },
           session: (using ?? session) ? keyPairSigner((using ?? session)!.key) : noSigner,
         }
-        await run(await rpcs(), chainConfig, signers, steps, (step) => setBusy(step.label))
+        await run(await rpcs(using), chainConfig, signers, steps, (step) => setBusy(step.label))
         return true
       } catch (e) {
         setError(e instanceof Error ? e.message : 'That did not go through.')
