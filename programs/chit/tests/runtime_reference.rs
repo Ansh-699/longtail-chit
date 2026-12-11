@@ -26,7 +26,7 @@ fn the_reporter_creates_the_reference_once() {
         ws(reporter.pubkey()),
         r(config()),
         w(sponsor()),
-        w(live(&SYSTEM)),
+        w(live_at(&SYSTEM, &[1; 8])),
         r(SYSTEM),
         w(MAGIC_VAULT),
         r(MAGIC_PROGRAM),

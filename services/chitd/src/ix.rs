@@ -7,7 +7,7 @@ use chit::{opcode, state::*};
 use feed_kit::solana::{find_program_address, AccountMeta, Instruction, Pubkey};
 use rollup_kit::{
     magicblock::{
-        fee_vault_address, DELEGATION_PROGRAM_ID, EPHEMERAL_VAULT_ID, MAGIC_CONTEXT_ID,
+        fee_vault_address, Nonce, DELEGATION_PROGRAM_ID, EPHEMERAL_VAULT_ID, MAGIC_CONTEXT_ID,
         MAGIC_PROGRAM_ID,
     },
     per::{acl, crank, vrf},
@@ -100,13 +100,19 @@ impl Chit {
     pub fn circle(&self, organiser: &Pubkey, id: u64) -> Pubkey {
         self.pda(&[CIRCLE_SEED, organiser, &id.to_le_bytes()])
     }
-    /// Where the open round's bids are: the rollup's ephemeral book, which
-    /// no commit can take to mainnet, or the mainnet book in local mode.
-    pub fn bids(&self, circle: &Pubkey) -> Pubkey {
-        self.pda(&[chit::state::bids_seed(self.rollup()), circle])
+    /// Where the open round's bids are: the rollup's ephemeral book at the
+    /// circle's seal nonce, which no commit can take to mainnet, or the
+    /// mainnet book in local mode.
+    pub fn bids(&self, circle: &Pubkey, nonce: &Nonce) -> Pubkey {
+        if self.rollup() {
+            self.pda(&[BIDS_SEED, circle, nonce])
+        } else {
+            self.pda(&[BOOK_SEED, circle])
+        }
     }
-    pub fn live(&self, circle: &Pubkey) -> Pubkey {
-        self.pda(&[LIVE_SEED, circle])
+    /// `Live`, at the circle's seal nonce.
+    pub fn live(&self, circle: &Pubkey, nonce: &Nonce) -> Pubkey {
+        self.pda(&[LIVE_SEED, circle, nonce])
     }
     pub fn receipt(&self, circle: &Pubkey, wallet: &Pubkey) -> Pubkey {
         self.pda(&[RECEIPT_SEED, circle, wallet])
@@ -275,29 +281,46 @@ impl Chit {
         )
     }
 
-    /// 15.
+    /// 15, at `nonce` (fresh for every send). `sealed` is the circle's
+    /// `seal_nonce` (zeros before the first seal): once it has one, the
+    /// accounts made at it go along, and `seal` runs only if they are gone.
     ///
     /// The book's permission is writable only in a Tee circle (`tee`),
     /// which creates it: the rollup refuses a transaction that lists a
     /// non-delegated account writable and leaves it as it was.
-    pub fn seal(&self, payer: &Pubkey, circle: &Pubkey, tee: bool) -> Instruction {
-        let book = self.bids(circle);
+    pub fn seal(
+        &self,
+        payer: &Pubkey,
+        circle: &Pubkey,
+        tee: bool,
+        nonce: &Nonce,
+        sealed: &Nonce,
+    ) -> Instruction {
+        let book = self.bids(circle, nonce);
         let permission = self.permission(&book);
-        self.ix(
-            vec![opcode::SEAL],
-            vec![
-                ws(*payer),
-                r(self.config()),
-                w(*circle),
-                w(book),
-                w(self.live(circle)),
-                r(SYSTEM),
-                w(EPHEMERAL_VAULT_ID.to_bytes()),
-                r(MAGIC_PROGRAM_ID.to_bytes()),
-                if tee { w(permission) } else { r(permission) },
-                r(acl::PERMISSION_PROGRAM_ID.to_bytes()),
-            ],
-        )
+        let mut accounts = vec![
+            ws(*payer),
+            r(self.config()),
+            w(*circle),
+            w(book),
+            w(self.live(circle, nonce)),
+            r(SYSTEM),
+            w(EPHEMERAL_VAULT_ID.to_bytes()),
+            r(MAGIC_PROGRAM_ID.to_bytes()),
+            if tee { w(permission) } else { r(permission) },
+            r(acl::PERMISSION_PROGRAM_ID.to_bytes()),
+        ];
+        if self.rollup() && *sealed != [0; 8] {
+            let old = self.bids(circle, sealed);
+            accounts.extend([
+                r(old),
+                r(self.live(circle, sealed)),
+                r(self.permission(&old)),
+            ]);
+        }
+        let mut data = vec![opcode::SEAL];
+        data.extend_from_slice(nonce);
+        self.ix(data, accounts)
     }
 
     /// 16.
@@ -314,11 +337,12 @@ impl Chit {
         signer: &Pubkey,
         session: Option<Pubkey>,
         circle: &Pubkey,
+        nonce: &Nonce,
     ) -> Vec<AccountMeta> {
         vec![
             rs(*signer),
             r(*circle),
-            w(self.bids(circle)),
+            w(self.bids(circle, nonce)),
             r(session.unwrap_or(SYSTEM)),
             r(self.config()),
         ]
@@ -329,13 +353,13 @@ impl Chit {
         &self,
         signer: &Pubkey,
         session: Option<Pubkey>,
-        circle: &Pubkey,
+        (circle, nonce): (&Pubkey, &Nonce),
         seat: u8,
         commit: &[u8; 32],
     ) -> Instruction {
         let mut data = vec![opcode::PLACE_BID, seat];
         data.extend_from_slice(commit);
-        self.ix(data, self.bid_accounts(signer, session, circle))
+        self.ix(data, self.bid_accounts(signer, session, circle, nonce))
     }
 
     /// 18, Tee circles.
@@ -343,15 +367,15 @@ impl Chit {
         &self,
         signer: &Pubkey,
         session: Option<Pubkey>,
-        circle: &Pubkey,
+        (circle, nonce): (&Pubkey, &Nonce),
         seat: u8,
         discount_bps: u16,
     ) -> Instruction {
         let mut data = vec![opcode::PLACE_BID, seat];
         data.extend_from_slice(&discount_bps.to_le_bytes());
-        let mut accounts = self.bid_accounts(signer, session, circle);
+        let mut accounts = self.bid_accounts(signer, session, circle, nonce);
         if self.rollup() {
-            accounts.push(r(self.permission(&self.bids(circle))));
+            accounts.push(r(self.permission(&self.bids(circle, nonce))));
         }
         self.ix(data, accounts)
     }
@@ -361,7 +385,7 @@ impl Chit {
         &self,
         signer: &Pubkey,
         session: Option<Pubkey>,
-        circle: &Pubkey,
+        (circle, nonce): (&Pubkey, &Nonce),
         seat: u8,
         discount_bps: u16,
         salt: &[u8; 32],
@@ -369,39 +393,39 @@ impl Chit {
         let mut data = vec![opcode::REVEAL_BID, seat];
         data.extend_from_slice(&discount_bps.to_le_bytes());
         data.extend_from_slice(salt);
-        self.ix(data, self.bid_accounts(signer, session, circle))
+        self.ix(data, self.bid_accounts(signer, session, circle, nonce))
     }
 
     /// 20. No signer.
-    pub fn tick(&self, circle: &Pubkey) -> Instruction {
+    pub fn tick(&self, circle: &Pubkey, nonce: &Nonce) -> Instruction {
         let mut accounts = vec![
             w(*circle),
-            w(self.bids(circle)),
+            w(self.bids(circle, nonce)),
             r(self.config()),
             r(self.reference()),
-            w(self.live(circle)),
+            w(self.live(circle, nonce)),
         ];
         accounts.extend(self.commit_tail());
         self.ix(vec![opcode::TICK], accounts)
     }
 
     /// 22.
-    pub fn finish(&self, circle: &Pubkey) -> Instruction {
-        let mut accounts = vec![w(*circle), w(self.bids(circle)), r(self.config())];
+    pub fn finish(&self, circle: &Pubkey, nonce: &Nonce) -> Instruction {
+        let mut accounts = vec![w(*circle), w(self.bids(circle, nonce)), r(self.config())];
         accounts.extend(self.commit_tail());
         self.ix(vec![opcode::FINISH], accounts)
     }
 
     /// 27. Rollup mode only.
-    pub fn schedule(&self, circle: &Pubkey) -> Instruction {
+    pub fn schedule(&self, circle: &Pubkey, nonce: &Nonce) -> Instruction {
         self.ix(
             vec![opcode::SCHEDULE],
             vec![
                 w(*circle),
-                r(self.bids(circle)),
+                r(self.bids(circle, nonce)),
                 r(self.config()),
                 r(self.reference()),
-                r(self.live(circle)),
+                r(self.live(circle, nonce)),
                 w(self.crank(circle)),
                 w(EPHEMERAL_VAULT_ID.to_bytes()),
                 r(MAGIC_PROGRAM_ID.to_bytes()),
@@ -508,13 +532,17 @@ pub(crate) mod tests {
         assert_eq!(chit.reference(), key(&p["ref"]));
         assert_eq!(chit.record(&organiser), key(&p["record"]));
         assert_eq!(chit.circle(&organiser, 1), circle);
-        assert_eq!(chit.live(&circle), key(&p["live"]));
+        let nonce: Nonce = unhex(i["sealNonce"].as_str().unwrap()).try_into().unwrap();
+        assert_eq!(chit.live(&circle, &nonce), key(&p["live"]));
         assert_eq!(chit.receipt(&circle, &organiser), key(&p["receipt"]));
         assert_eq!(chit.vault(&circle, &usdc), key(&p["vault"]));
         assert_eq!(chit.crank(&circle), key(&p["crank"]));
-        assert_eq!(chit.bids(&circle), key(&p["bids"]));
-        assert_eq!(chit.permission(&chit.bids(&circle)), key(&p["permission"]));
-        assert_eq!(Chit::new([0; 32]).bids(&circle), key(&p["book"]));
+        assert_eq!(chit.bids(&circle, &nonce), key(&p["bids"]));
+        assert_eq!(
+            chit.permission(&chit.bids(&circle, &nonce)),
+            key(&p["permission"])
+        );
+        assert_eq!(Chit::new([0; 32]).bids(&circle, &nonce), key(&p["book"]));
     }
 
     #[test]
@@ -530,6 +558,13 @@ pub(crate) mod tests {
         let seed = array(&i["startSeed"]);
         let l = &i["local"];
         let local_circle = key(&l["circle"]);
+        let nonce_of =
+            |value: &Value| -> Nonce { unhex(value.as_str().unwrap()).try_into().unwrap() };
+        let (nonce, tee_nonce, local_nonce) = (
+            nonce_of(&i["sealNonce"]),
+            nonce_of(&i["tee"]["sealNonce"]),
+            nonce_of(&l["sealNonce"]),
+        );
 
         same(&f, "start", chit.start(&admin, &circle, &seed));
         same(&f, "startLocal", local.start(&admin, &local_circle, &seed));
@@ -563,7 +598,11 @@ pub(crate) mod tests {
                 number(&post["flags"]) as u8,
             ),
         );
-        same(&f, "seal", chit.seal(&admin, &circle, false));
+        same(
+            &f,
+            "seal",
+            chit.seal(&admin, &circle, false, &nonce, &[0; 8]),
+        );
         same(&f, "credit", chit.credit(&circle, &member1));
         let bid = &i["bid"];
         let (seat, bps) = (
@@ -575,27 +614,35 @@ pub(crate) mod tests {
         same(
             &f,
             "placeBid",
-            chit.place_bid(&session_key, session, &circle, seat, &commit),
+            chit.place_bid(&session_key, session, (&circle, &nonce), seat, &commit),
         );
         same(
             &f,
             "revealBid",
-            chit.reveal_bid(&session_key, session, &circle, seat, bps, &salt),
+            chit.reveal_bid(&session_key, session, (&circle, &nonce), seat, bps, &salt),
         );
         let tee = &i["tee"];
-        same(&f, "sealTee", chit.seal(&admin, &key(&tee["circle"]), true));
+        same(
+            &f,
+            "sealTee",
+            chit.seal(&admin, &key(&tee["circle"]), true, &tee_nonce, &[0; 8]),
+        );
         same(
             &f,
             "placeBidPlain",
             chit.place_bid_plain(
                 &key(&tee["member"]),
                 None,
-                &key(&tee["circle"]),
+                (&key(&tee["circle"]), &tee_nonce),
                 number(&tee["seat"]) as u8,
                 number(&tee["discountBps"]) as u16,
             ),
         );
-        same(&f, "sealLocal", local.seal(&admin, &local_circle, false));
+        same(
+            &f,
+            "sealLocal",
+            local.seal(&admin, &local_circle, false, &local_nonce, &[0; 8]),
+        );
         let local_bid = &l["bid"];
         let (local_seat, local_bps) = (
             number(&local_bid["seat"]) as u8,
@@ -608,7 +655,7 @@ pub(crate) mod tests {
             local.place_bid(
                 &bidder,
                 None,
-                &local_circle,
+                (&local_circle, &local_nonce),
                 local_seat,
                 &array(&local_bid["commit"]),
             ),
@@ -619,16 +666,16 @@ pub(crate) mod tests {
             local.reveal_bid(
                 &bidder,
                 None,
-                &local_circle,
+                (&local_circle, &local_nonce),
                 local_seat,
                 local_bps,
                 &array(&local_bid["salt"]),
             ),
         );
-        same(&f, "tick", chit.tick(&circle));
-        same(&f, "tickLocal", local.tick(&local_circle));
-        same(&f, "finish", chit.finish(&circle));
-        same(&f, "finishLocal", local.finish(&local_circle));
-        same(&f, "schedule", chit.schedule(&circle));
+        same(&f, "tick", chit.tick(&circle, &nonce));
+        same(&f, "tickLocal", local.tick(&local_circle, &local_nonce));
+        same(&f, "finish", chit.finish(&circle, &nonce));
+        same(&f, "finishLocal", local.finish(&local_circle, &local_nonce));
+        same(&f, "schedule", chit.schedule(&circle, &nonce));
     }
 }

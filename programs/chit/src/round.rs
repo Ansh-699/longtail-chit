@@ -496,8 +496,8 @@ fn circle_seeds<'a>(
 
 /// 20 `tick` (rollup; no signer, so a crank can call it): `[circle (w),
 /// book (w), config, ref, live (w)]`, then in rollup mode `[magic_context
-/// (w), fee_vault (w), magic_program]`. `book` is where the bids go
-/// (`state::bids_seed`).
+/// (w), fee_vault (w), magic_program]`. `book` and `live` are at the
+/// circle's `seal_nonce` (`state::load_bids_mut`).
 ///
 /// Opens the round when it is time, settles it when its window is over,
 /// and commits the circle after a settlement. When nothing is due it
@@ -519,8 +519,15 @@ pub fn tick(program_id: &Address, accounts: &[AccountView], data: &mut Reader) -
         PHASE_SETTLED | PHASE_OPEN => {}
         _ => return Ok(()),
     }
-    let book = load_bids_mut(book, circle_view.address(), program_id, config.rollup())?;
-    let live = load_live_mut(live, circle_view.address(), program_id)?;
+    let nonce = circle.seal_nonce;
+    let book = load_bids_mut(
+        book,
+        circle_view.address(),
+        &nonce,
+        program_id,
+        config.rollup(),
+    )?;
+    let live = load_live_mut(live, circle_view.address(), &nonce, program_id)?;
     // A round is opened when its time comes, and opened again when the
     // rollup lost the `Live` that held its contribution.
     if circle.phase == PHASE_SETTLED || live.round != circle.round {
@@ -580,7 +587,7 @@ pub fn pay_due(program_id: &Address, accounts: &[AccountView], data: &mut Reader
         Some(session_view),
         ACTION_PAY,
     )?;
-    let live = load_live(live, circle_view.address(), program_id)?;
+    let live = load_live(live, circle_view.address(), &circle.seal_nonce, program_id)?;
     if circle.status != STATUS_ACTIVE || circle.phase != PHASE_OPEN || live.round != circle.round {
         return Err(Error::RoundNotOpen.into());
     }
@@ -642,6 +649,7 @@ pub fn finish(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
     let book = load_bids_mut(
         book_view,
         circle_view.address(),
+        &circle.seal_nonce,
         program_id,
         config.rollup(),
     )?;
@@ -676,8 +684,14 @@ pub fn schedule(program_id: &Address, accounts: &[AccountView]) -> ProgramResult
     }
     // The scheduled instruction is stored as given, so every account in it
     // is checked here: a wrong one would make each tick fail.
-    load_bids(book, circle_view.address(), program_id, true)?;
-    load_live(live, circle_view.address(), program_id)?;
+    load_bids(
+        book,
+        circle_view.address(),
+        &circle.seal_nonce,
+        program_id,
+        true,
+    )?;
+    load_live(live, circle_view.address(), &circle.seal_nonce, program_id)?;
     load_ref(reference, program_id)?;
     // One crank at a time. Once Hydra has closed an exhausted one the
     // address is free again and anyone can schedule the next.

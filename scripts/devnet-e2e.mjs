@@ -6,6 +6,7 @@
 //
 // Not run yet: there is no deployment.
 import { generateKeyPairSigner } from "@solana/kit";
+import { withFreshNonce } from "rollup-kit-web";
 
 import { banner, check, chit, chitOptions, circleOn, mintOr, rpcFor, send, signerFor, until } from "./lib.mjs";
 
@@ -35,34 +36,37 @@ await until(o, "the VRF callback drew the order", () => circleOn(l1, circle), (c
 await send(o, l1, "activate (delegates the circle)", [await chit.activate(o.program, { payer: payer.address, circle }, v)], payer);
 
 // The rollup: seal, schedule the crank, credit, and let rounds run.
-await send(o, er, "seal", [await chit.seal(o.program, { payer: payer.address, circle, sealing: terms.sealing }, v)], payer);
-if (v) await send(o, er, "schedule (the crank that ticks)", [await chit.schedule(o.program, { circle })], payer);
+// At a fresh nonce (another while one is refused as AddressTaken); every later address is derived from the one the circle keeps.
+let sealNonce = null;
+await withFreshNonce(async (nonce) => send(o, er, "seal", [await chit.seal(o.program, { payer: payer.address, circle, sealing: terms.sealing, nonce: (sealNonce = nonce) }, v)], payer));
+if (o.send) sealNonce = (await circleOn(er, circle)).state.sealNonce;
+if (v) await send(o, er, "schedule (the crank that ticks)", [await chit.schedule(o.program, { circle, sealNonce })], payer);
 for (const member of members) await send(o, er, "credit", [await chit.credit(o.program, { circle, wallet: member.address })], payer);
 for (let round = 1; round <= members.length; round++) {
   await until(o, `round ${round} is open (crank or chitd ticked)`, () => circleOn(er, circle), (c) => c?.state.round === round && c.state.phase === chit.PHASE.open);
   const bidder = members[round % members.length];
   const seat = round % members.length;
   if (tee) {
-    await send(o, er, `round ${round}: sealed bid by seat ${seat}`, [await chit.placeBidPlain(o.program, { actor: owner(bidder), circle, seat, discountBps: 500 }, v)], payer, [bidder]);
+    await send(o, er, `round ${round}: sealed bid by seat ${seat}`, [await chit.placeBidPlain(o.program, { actor: owner(bidder), circle, sealNonce, seat, discountBps: 500 }, v)], payer, [bidder]);
   } else {
     const salt = crypto.getRandomValues(new Uint8Array(32));
-    await send(o, er, `round ${round}: commit by seat ${seat}`, [await chit.placeBid(o.program, { actor: owner(bidder), circle, seat, commit: await chit.commitment(500, salt, seat) }, v)], payer, [bidder]);
+    await send(o, er, `round ${round}: commit by seat ${seat}`, [await chit.placeBid(o.program, { actor: owner(bidder), circle, sealNonce, seat, commit: await chit.commitment(500, salt, seat) }, v)], payer, [bidder]);
     // Reveals are taken in the last quarter of the window.
     const opened = o.send ? (await circleOn(er, circle)).state : null;
     const revealsAt = opened ? Number(opened.roundOpenAt) + Number(opened.window) - Math.floor(Number(opened.window) / 4) : 0;
     await until(o, "the reveal window", async () => Math.floor(Date.now() / 1000), (t) => t >= revealsAt + 1, 90);
-    await send(o, er, `round ${round}: reveal`, [await chit.revealBid(o.program, { actor: owner(bidder), circle, seat, discountBps: 500, salt }, v)], payer, [bidder]);
+    await send(o, er, `round ${round}: reveal`, [await chit.revealBid(o.program, { actor: owner(bidder), circle, sealNonce, seat, discountBps: 500, salt }, v)], payer, [bidder]);
   }
   await until(o, `round ${round} settled`, () => circleOn(er, circle), (c) => c?.state.round > round || c?.state.phase === chit.PHASE.done);
 }
 
 // A withdrawal with its post-commit action, then the end.
 await send(o, er, "request_withdrawal (commit with the pay action)", [await chit.requestWithdrawal(o.program, { actor: owner(payer), circle, mint, k: 0, amount: 1_000_000n }, v)], payer);
-await send(o, er, "finish (commit and undelegate)", [await chit.finish(o.program, { circle }, v)], payer);
+await send(o, er, "finish (commit and undelegate)", [await chit.finish(o.program, { circle, sealNonce }, v)], payer);
 await until(o, "the circle is back on mainnet, closed", () => circleOn(l1, circle), (c) => c?.owner === o.program && c.state.status === chit.STATUS.closed, 300);
 for (const member of members) await send(o, l1, "pay (anyone; safe to repeat)", [await chit.pay(o.program, { circle, wallet: member.address, mint, k: 0 })], payer);
 const vault = await chit.vaultPda(o.program, circle, mint);
 const left = o.send ? (await l1.getTokenAccountBalance(vault).send()).value.amount : null;
 check(o, "the vault is empty: everyone was paid what the closed circle owed", left === "0");
-await send(o, l1, "close_circle", [await chit.closeCircle(o.program, { organiser: payer.address, circle, mint })], payer);
+await send(o, l1, "close_circle", [await chit.closeCircle(o.program, { organiser: payer.address, circle, mint, sealNonce })], payer);
 console.log(o.send ? "done" : "\nDry run complete: nothing was sent.");

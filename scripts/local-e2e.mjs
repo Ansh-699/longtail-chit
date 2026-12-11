@@ -54,7 +54,7 @@
 // unable to read the book.
 import { writeFileSync } from "node:fs";
 import { address, generateKeyPairSigner, getBase58Decoder, lamports } from "@solana/kit";
-import { computeUnitLimit, createMintInstructions, createSession, Data, DELEGATION_PROGRAM_ID, instruction, MINT_SIZE, r, rs, TOKEN_PROGRAM_ID, topUp, topUpRentPoolPda, transferInstruction, w, ZERO_ADDRESS } from "rollup-kit-web";
+import { ADDRESS_TAKEN, addressBytes, computeUnitLimit, createMintInstructions, createSession, Data, DELEGATION_PROGRAM_ID, instruction, MINT_SIZE, newNonce, pda, r, rs, TOKEN_PROGRAM_ID, topUp, topUpRentPoolPda, transferInstruction, w, withFreshNonce, ZERO_ADDRESS } from "rollup-kit-web";
 import { CLUSTERS, fetchTx, loadSigner, login as doorLogin, mintTo } from "rollup-kit-web/scripts";
 
 import { accountBytes, banner, chit, chitOptions, isLocal, rpcFor, send } from "./lib.mjs";
@@ -212,9 +212,8 @@ for (const member of members) {
 const now = await clock(l1);
 const terms = { id: BigInt(now), unit: 0, seatsMax: 3, mode: chit.MODE.auction, sealing: tee ? SEALING.tee : SEALING.commitReveal, altIndex: chit.CONSTANTS.noAlt, contributionUnits: 10_000_000n, stake: 5n * USDC, period: 60, window: 40, onTime: 20, fillDeadline: now + 900, maxDiscountBps: 3_000, lateBps: 500, holdbackBps: 2_000, holdbackNewBps: 5_000 };
 const circle = await chit.circlePda(program, admin.address, terms.id);
-// The mainnet book is never delegated; the round's bids go into the rollup's ephemeral book.
+// The mainnet book is never delegated; the round's bids go into the rollup's ephemeral book, which `seal` makes at a nonce.
 const book = await chit.bookPda(program, circle);
-const bids = await chit.bidsPda(program, circle);
 const vault = await chit.vaultPda(program, circle, usdc);
 await onMainnet("create_circle (3 seats, 10 USD a round, 0.03 SOL prefund)", [await chit.createCircle(program, { organiser: admin.address, terms, mint: usdc })], admin);
 const created = o.send ? await circleOn(l1) : null;
@@ -268,8 +267,30 @@ const circleAfter = await timed("circleTopUp", "the circle's top-up in the rollu
 check("a top-up reaches the delegated circle in the rollup", circleAfter !== null, `${circleBefore} -> ${circleAfter} lamports, ${latency.circleTopUp} ms after the mainnet transaction`);
 
 // ---- 3. The rollup: seal, crank, credit ------------------------------------
-await inRollup(`seal (Live, the book of bids${tee ? ", and the book's private permission with no members" : ""})`, [await chit.seal(program, { payer: admin.address, circle, sealing: terms.sealing }, validator)], admin);
-const live = await chit.livePda(program, circle);
+// Before round 5 `seal` made the book and Live at ["bids", circle] and
+// ["live", circle], which anyone could work out once the circle existed: a
+// stranger who funded them on Solana stopped the rollup from ever making
+// them (local rollup, 11 Dec 2026). The stranger funds them here, and the
+// book's permission there, and `seal` still goes through: it makes them at a
+// nonce nobody can know before it lands.
+const stranger = await wallet(2);
+const fixedBids = await pda(program, ["bids", addressBytes(circle)]);
+const fixedAddresses = { bids: fixedBids, live: await pda(program, ["live", addressBytes(circle)]), ...(tee ? { permission: await chit.permissionPda(fixedBids) } : {}) };
+for (const [name, at] of Object.entries(fixedAddresses)) await onMainnet(`a stranger funds the old ${name} address on Solana`, [transferInstruction(stranger.address, at, 1_000_000)], stranger);
+const sealIx = async (nonce) => chit.seal(program, { payer: admin.address, circle, sealing: terms.sealing, nonce }, validator);
+// A nonce someone saw (a failed transaction shows it) and funded is refused before anything is made.
+const seenNonce = newNonce();
+await onMainnet("a stranger funds the book's address at a nonce it saw", [transferInstruction(stranger.address, await chit.bidsPda(program, circle, seenNonce), 1_000_000)], stranger);
+const taken = await refusal(inRollup("seal at that nonce", [await sealIx(seenNonce)], admin));
+check("seal at an address someone funded is refused (AddressTaken) and makes nothing", taken === ADDRESS_TAKEN && o.send && (await circleOn(er)).state.sealNonce.every((byte) => byte === 0), `refused with ${taken}`);
+let sealNonce = null;
+await withFreshNonce(async (nonce) => inRollup(`seal at a fresh nonce (Live, the book of bids${tee ? ", and the book's private permission with no members" : ""})`, [await sealIx((sealNonce = nonce))], admin));
+// Every reader derives the addresses from the nonce the circle keeps.
+const sentNonce = sealNonce;
+if (o.send) sealNonce = (await circleOn(er)).state.sealNonce;
+check("the circle keeps the nonce seal was sent with", o.send && chit.toHex(sealNonce) === chit.toHex(sentNonce), chit.toHex(sealNonce ?? []));
+const live = await chit.livePda(program, circle, sealNonce);
+const bids = await chit.bidsPda(program, circle, sealNonce);
 check("Live exists in the rollup only", o.send && (await accountBytes(er, live))?.owner === program && (await accountBytes(l1, live)) === null);
 // The Magic program refuses to commit an ephemeral account (spike-autocommit.mjs), so no bid can reach Solana.
 const rollupBook = o.send ? await accountBytes(er, bids) : null;
@@ -278,6 +299,8 @@ if (tee) {
   const permission = o.send ? await accountBytes(er, await chit.permissionPda(bids)) : null;
   check("the book's permission exists in the rollup and is private", permission?.owner === chit.PERMISSION_PROGRAM_ID && permission.data[34] === 1, `${permission?.data.length} bytes`);
 }
+const stillFunded = o.send ? await Promise.all(Object.values(fixedAddresses).map((at) => accountBytes(er, at))) : [];
+check("the old addresses the stranger funded hold its lamports and nothing else", stillFunded.length === Object.keys(fixedAddresses).length && stillFunded.every((a) => a?.owner === "11111111111111111111111111111111" && a.data.length === 0), stillFunded.map((a) => a?.lamports).join(", "));
 await snap("after seal", { circle });
 const crank = await chit.crankPda(circle);
 /** A Hydra crank's header (hydra-api 0.2.2 `state::Crank`): the slot of its next run, its interval and its runs so far. */
@@ -288,7 +311,7 @@ const crankOf = async () => {
 };
 let scheduledAt = null;
 if (hydra) {
-  const scheduled = await inRollup("schedule (the Hydra crank that ticks)", [await chit.schedule(program, { circle })], admin);
+  const scheduled = await inRollup("schedule (the Hydra crank that ticks)", [await chit.schedule(program, { circle, sealNonce })], admin);
   const made = o.send ? await crankOf() : null;
   check("the crank exists in the rollup, owned by Hydra", made?.owner === chit.HYDRA_PROGRAM_ID, `${made?.size} bytes, ${made?.lamports} lamports`);
   // rollup-kit's crank now starts one interval out; it started at slot 0, and Hydra caught up once a slot.
@@ -301,24 +324,24 @@ const credited = o.send ? await circleOn(er) : null;
 check("every seat holds its 35 USDC in the rollup", credited?.state.seat.every((seat) => seat.bal[0] === 35n * USDC));
 
 // ---- 4. Rounds ------------------------------------------------------------
-const tick = async () => inRollup("tick", [await chit.tick(program, { circle }, validator)], admin);
+const tick = async () => inRollup("tick", [await chit.tick(program, { circle, sealNonce }, validator)], admin);
 /** Waits for the crank, or ticks by hand, until `done`. */
 const advance = (label, done, seconds) => until(label, () => circleOn(er), done, hydra ? seconds + 60 : seconds, hydra ? null : tick);
 const actorOf = (member) => ({ signer: member.address, owner: member.address });
 const salts = new Map();
 /** A bid in the circle's own way: a plain discount into the sealed book, or a commitment now and its reveal later. */
 async function bid(member, seat, discountBps, as = actorOf(member), signer = member) {
-  if (tee) return inRollup(`place_bid ${discountBps} bps, seat ${seat}`, [await chit.placeBidPlain(program, { actor: as, circle, seat, discountBps }, validator)], signer);
+  if (tee) return inRollup(`place_bid ${discountBps} bps, seat ${seat}`, [await chit.placeBidPlain(program, { actor: as, circle, sealNonce, seat, discountBps }, validator)], signer);
   const salt = crypto.getRandomValues(new Uint8Array(32));
   salts.set(seat, { salt, discountBps, as, signer });
-  return inRollup(`place_bid (commitment), seat ${seat}`, [await chit.placeBid(program, { actor: as, circle, seat, commit: await chit.commitment(discountBps, salt, seat) }, validator)], signer);
+  return inRollup(`place_bid (commitment), seat ${seat}`, [await chit.placeBid(program, { actor: as, circle, sealNonce, seat, commit: await chit.commitment(discountBps, salt, seat) }, validator)], signer);
 }
 async function revealAll(state) {
   if (tee) return;
   const revealsAt = o.send ? Number(state.roundOpenAt) + Number(state.window) - Math.floor(Number(state.window) / 4) : 0;
   await until("the reveal window (last quarter)", () => clock(er), (t) => t >= revealsAt, 60);
   for (const [seat, { salt, discountBps, as, signer }] of salts) {
-    const ix = await chit.revealBid(program, { actor: as, circle, seat, discountBps, salt }, validator);
+    const ix = await chit.revealBid(program, { actor: as, circle, sealNonce, seat, discountBps, salt }, validator);
     const refused = await refusal(inRollup(`reveal_bid seat ${seat}`, [ix], signer));
     if (discountBps > terms.maxDiscountBps) check("a reveal above the maximum discount is refused (BidTooHigh)", refused === 0x700d, `refused with ${refused}`);
     else if (refused) check(`seat ${seat}'s reveal`, false, refused);
@@ -490,7 +513,7 @@ if (hydra && o.send) {
   check("the crank ran once an interval, not once a slot", ran.executed >= 1 && ran.executed <= due, `${ran.executed} runs by slot ${at}, ${due} due`);
 }
 await snap("before finish", hydra ? { circle, crank } : { circle });
-await inRollup("finish (commit and undelegate the circle)", [await chit.finish(program, { circle }, validator)], admin);
+await inRollup("finish (commit and undelegate the circle)", [await chit.finish(program, { circle, sealNonce }, validator)], admin);
 const back = await timed("undelegate", "the circle back on mainnet, closed", () => circleOn(l1), (c) => c.owner === program && c.state.status === STATUS.closed, 60);
 check("the circle is the program's again on mainnet", back, `${latency.undelegate} ms after finish was confirmed in the rollup`);
 await snap("after finish (a commit and undelegation)", { circle });
@@ -505,7 +528,7 @@ for (const [i, member] of members.entries()) await onMainnet(`record seat ${i}`,
 const records = o.send ? await Promise.all(members.map(async (m) => chit.decodeRecord((await accountBytes(l1, await chit.recordPda(program, m.address))).data))) : [];
 check("each wallet's record shows one finished circle and no default", records.length === 3 && records.every((r) => r.circlesDone === 1 && r.defaults === 0), records.map((r) => `${r.circlesDone}/${r.roundsOnTime}/${r.defaults}`).join(" "));
 
-await onMainnet("close_circle (the organiser takes the rent back)", [await chit.closeCircle(program, { organiser: admin.address, circle, mint: usdc })], admin);
+await onMainnet("close_circle (the organiser takes the rent back)", [await chit.closeCircle(program, { organiser: admin.address, circle, mint: usdc, sealNonce })], admin);
 check("the circle and its vault are gone", o.send && (await accountBytes(l1, circle)) === null && (await accountBytes(l1, vault)) === null);
 const retired = o.send ? await accountBytes(l1, book) : null;
 check("the book stays, empty, so the address never holds a circle again", retired?.owner === program && retired.data.length === 0);

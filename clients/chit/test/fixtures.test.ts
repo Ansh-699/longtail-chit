@@ -17,6 +17,8 @@ const validator = address(inputs.validator);
 const [usdc, alt] = [address(inputs.usdcMint), address(inputs.altMint)];
 const [organiser, member1, member2] = [address(inputs.organiser), address(inputs.member1), address(inputs.member2)];
 const circle = pdas.circle;
+/** The nonce the program sealed the circle at, which every address of its bids and `Live` ends with. */
+const sealNonce = chit.fromHex(inputs.sealNonce);
 
 /** Bigints as decimal strings and bytes as hex, the way the fixture holds them. */
 function plainValues(value: unknown): unknown {
@@ -67,7 +69,7 @@ describe("constants and layouts", () => {
 describe("addresses", () => {
   it("derives every PDA the program derives", async () => {
     const book = await chit.bookPda(program, circle);
-    const bids = await chit.bidsPda(program, circle);
+    const bids = await chit.bidsPda(program, circle, sealNonce);
     const ours = {
       config: await chit.configPda(program),
       sponsor: await chit.sponsorPda(program),
@@ -76,7 +78,7 @@ describe("addresses", () => {
       circle: await chit.circlePda(program, organiser, inputs.terms.id),
       book,
       bids,
-      live: await chit.livePda(program, circle),
+      live: await chit.livePda(program, circle, sealNonce),
       receipt: await chit.receiptPda(program, circle, organiser),
       vault: await chit.vaultPda(program, circle, usdc),
       altVault: await chit.vaultPda(program, circle, alt),
@@ -196,6 +198,7 @@ describe("instructions, byte for byte", () => {
   const localMember: Actor = { signer: address(local.member), owner: address(local.member) };
   const localBidder: Actor = { signer: address(local.bidder), owner: address(local.bidder) };
   const tee = inputs.tee;
+  const [teeNonce, localNonce] = [bytes(tee.sealNonce), bytes(local.sealNonce)];
 
   const built: Record<string, () => Promise<Instruction>> = {
     initConfig: () => chit.initConfig(program, { admin, validator, ...roles }),
@@ -215,27 +218,27 @@ describe("instructions, byte for byte", () => {
     closeSession: () => chit.closeSession(program, { owner: organiser, key: session.signer }),
     initRef: () => chit.initRef(program, { reporter: roles.reporter }),
     postRef: () => chit.postRef(program, { reporter: roles.reporter, ...inputs.postRef }),
-    seal: () => chit.seal(program, { payer: admin, circle, sealing: chit.SEALING.commitReveal }, validator),
-    sealTee: () => chit.seal(program, { payer: admin, circle: address(tee.circle), sealing: chit.SEALING.tee }, validator),
-    sealLocal: () => chit.seal(program, { payer: address(local.admin), circle: address(local.circle), sealing: chit.SEALING.commitReveal }),
-    schedule: () => chit.schedule(program, { circle }),
+    seal: () => chit.seal(program, { payer: admin, circle, sealing: chit.SEALING.commitReveal, nonce: sealNonce }, validator),
+    sealTee: () => chit.seal(program, { payer: admin, circle: address(tee.circle), sealing: chit.SEALING.tee, nonce: teeNonce }, validator),
+    sealLocal: () => chit.seal(program, { payer: address(local.admin), circle: address(local.circle), sealing: chit.SEALING.commitReveal, nonce: localNonce }),
+    schedule: () => chit.schedule(program, { circle, sealNonce }),
     credit: () => chit.credit(program, { circle, wallet: member1 }),
-    tick: () => chit.tick(program, { circle }, validator),
-    tickLocal: () => chit.tick(program, { circle: address(local.circle) }),
-    payDue: () => chit.payDue(program, { actor: session, circle, ...inputs.payDue }),
-    placeBid: () => chit.placeBid(program, { actor: session, circle, seat: inputs.bid.seat, commit: bytes(inputs.bid.commit) }, validator),
-    placeBidLocal: () => chit.placeBid(program, { actor: localBidder, circle: address(local.circle), seat: local.bid.seat, commit: bytes(local.bid.commit) }),
-    placeBidPlain: () => chit.placeBidPlain(program, { actor: { signer: address(tee.member), owner: address(tee.member) }, circle: address(tee.circle), seat: tee.seat, discountBps: tee.discountBps }, validator),
-    revealBid: () => chit.revealBid(program, { actor: session, circle, seat: inputs.bid.seat, discountBps: inputs.bid.discountBps, salt: bytes(inputs.bid.salt) }, validator),
-    revealBidLocal: () => chit.revealBid(program, { actor: localBidder, circle: address(local.circle), seat: local.bid.seat, discountBps: local.bid.discountBps, salt: bytes(local.bid.salt) }),
+    tick: () => chit.tick(program, { circle, sealNonce }, validator),
+    tickLocal: () => chit.tick(program, { circle: address(local.circle), sealNonce: localNonce }),
+    payDue: () => chit.payDue(program, { actor: session, circle, sealNonce, ...inputs.payDue }),
+    placeBid: () => chit.placeBid(program, { actor: session, circle, sealNonce, seat: inputs.bid.seat, commit: bytes(inputs.bid.commit) }, validator),
+    placeBidLocal: () => chit.placeBid(program, { actor: localBidder, circle: address(local.circle), sealNonce: localNonce, seat: local.bid.seat, commit: bytes(local.bid.commit) }),
+    placeBidPlain: () => chit.placeBidPlain(program, { actor: { signer: address(tee.member), owner: address(tee.member) }, circle: address(tee.circle), sealNonce: teeNonce, seat: tee.seat, discountBps: tee.discountBps }, validator),
+    revealBid: () => chit.revealBid(program, { actor: session, circle, sealNonce, seat: inputs.bid.seat, discountBps: inputs.bid.discountBps, salt: bytes(inputs.bid.salt) }, validator),
+    revealBidLocal: () => chit.revealBid(program, { actor: localBidder, circle: address(local.circle), sealNonce: localNonce, seat: local.bid.seat, discountBps: local.bid.discountBps, salt: bytes(local.bid.salt) }),
     requestWithdrawal: () => chit.requestWithdrawal(program, { actor: session, circle, mint: usdc, ...inputs.withdrawal }, validator),
     requestWithdrawalLocal: () => chit.requestWithdrawal(program, { actor: localMember, circle: address(local.circle), mint: usdc, ...local.withdrawal }),
-    finish: () => chit.finish(program, { circle }, validator),
-    finishLocal: () => chit.finish(program, { circle: address(local.circle) }, null),
+    finish: () => chit.finish(program, { circle, sealNonce }, validator),
+    finishLocal: () => chit.finish(program, { circle: address(local.circle), sealNonce: localNonce }, null),
     pay: () => chit.pay(program, { circle, wallet: organiser, mint: usdc, k: 0 }),
     record: () => chit.record(program, { circle, seat: 0, member: organiser }),
     closeReceipt: () => chit.closeReceipt(program, { wallet: member1, circle }),
-    closeCircle: () => chit.closeCircle(program, { organiser, circle, mint: usdc, altMint: alt }),
+    closeCircle: () => chit.closeCircle(program, { organiser, circle, mint: usdc, altMint: alt, sealNonce }),
     cancel: () => chit.cancel(program, { circle: address(inputs.cancelled) }),
   };
 
@@ -261,8 +264,9 @@ describe("instructions, byte for byte", () => {
 
   it("refuses inputs of the wrong length", async () => {
     await expect(chit.start(program, { payer: admin, circle, seed: new Uint8Array(31) })).rejects.toThrow("32 bytes");
-    await expect(chit.placeBid(program, { actor: session, circle, seat: 0, commit: new Uint8Array(33) })).rejects.toThrow("32 bytes");
-    await expect(chit.revealBid(program, { actor: session, circle, seat: 0, discountBps: 1, salt: new Uint8Array(1) })).rejects.toThrow("32 bytes");
+    await expect(chit.placeBid(program, { actor: session, circle, sealNonce, seat: 0, commit: new Uint8Array(33) })).rejects.toThrow("32 bytes");
+    await expect(chit.revealBid(program, { actor: session, circle, sealNonce, seat: 0, discountBps: 1, salt: new Uint8Array(1) })).rejects.toThrow("32 bytes");
+    await expect(chit.seal(program, { payer: admin, circle, sealing: chit.SEALING.tee, nonce: new Uint8Array(7) }, validator)).rejects.toThrow("8 bytes");
   });
 
   it("uses no other token accounts for a circle without one", async () => {

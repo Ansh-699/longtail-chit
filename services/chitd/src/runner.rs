@@ -18,7 +18,10 @@ use feed_kit::{
     solana::{b58, pubkey, set_compute_unit_limit, sign_transaction, Instruction, Keypair, Pubkey},
     topup::delegated_lamports_transfer,
 };
-use rollup_kit::{account::Layout, magicblock::DELEGATION_PROGRAM_ID};
+use rollup_kit::{
+    account::Layout,
+    magicblock::{Nonce, DELEGATION_PROGRAM_ID},
+};
 use serde_json::{json, Value};
 
 use crate::{
@@ -68,6 +71,17 @@ pub struct Runner {
     paid: HashMap<(Pubkey, Pubkey, u8), Instant>,
     /// Bot commitments waiting for their reveal, by circle and bot.
     pending: HashMap<(Pubkey, Pubkey), Pending>,
+}
+
+/// A creator's nonce for `seal` or `schedule`: random, never all zeros.
+/// A pass whose create is refused (`AddressTaken`) sends another next pass.
+fn fresh_nonce() -> Nonce {
+    loop {
+        let nonce: Nonce = rand::random();
+        if nonce != [0; 8] {
+            return nonce;
+        }
+    }
 }
 
 fn account_data(value: &Value) -> Option<Vec<u8>> {
@@ -237,7 +251,14 @@ impl Runner {
         }
     }
 
-    async fn act(&mut self, circle: &Pubkey, mint: [Pubkey; TOKENS], action: Action) -> Result<()> {
+    /// `sealed` is the running circle's `seal_nonce`.
+    async fn act(
+        &mut self,
+        circle: &Pubkey,
+        mint: [Pubkey; TOKENS],
+        sealed: Nonce,
+        action: Action,
+    ) -> Result<()> {
         let (chit, me) = (self.chit, self.key.pubkey());
         let (name, instructions) = match action {
             Action::TopUp { amount } => return self.send_top_up(circle, amount).await,
@@ -286,11 +307,14 @@ impl Runner {
             Action::Record { seat, member } => {
                 ("record", vec![chit.record_seat(circle, seat, &member)])
             }
-            Action::Seal { tee } => ("seal", vec![chit.seal(&me, circle, tee)]),
-            Action::Schedule => ("schedule", vec![chit.schedule(circle)]),
+            Action::Seal { tee } => (
+                "seal",
+                vec![chit.seal(&me, circle, tee, &fresh_nonce(), &sealed)],
+            ),
+            Action::Schedule => ("schedule", vec![chit.schedule(circle, &sealed)]),
             Action::Credit { wallet } => ("credit", vec![chit.credit(circle, &wallet)]),
-            Action::Tick => ("tick", vec![chit.tick(circle)]),
-            Action::Finish => ("finish", vec![chit.finish(circle)]),
+            Action::Tick => ("tick", vec![chit.tick(circle, &sealed)]),
+            Action::Finish => ("finish", vec![chit.finish(circle, &sealed)]),
         };
         let rpc = if action.in_rollup() {
             &self.rollup
@@ -313,7 +337,8 @@ impl Runner {
         if self.bots.is_empty() || !circle.practice() {
             return Ok(());
         }
-        let book: Option<Book> = match self.rollup.account(&self.chit.bids(address)).await {
+        let nonce = circle.seal_nonce;
+        let book: Option<Book> = match self.rollup.account(&self.chit.bids(address, &nonce)).await {
             Ok(Some(data)) => read(&data),
             _ => None,
         };
@@ -348,7 +373,7 @@ impl Runner {
                 ),
                 BotMove::Bid { seat, discount_bps } => (
                     &self.rollup,
-                    chit.place_bid_plain(&wallet, None, address, seat, discount_bps),
+                    chit.place_bid_plain(&wallet, None, (address, &nonce), seat, discount_bps),
                 ),
                 BotMove::Commit {
                     seat,
@@ -358,7 +383,7 @@ impl Runner {
                     let commit = chit::sealed::commitment(discount_bps, &salt, seat);
                     (
                         &self.rollup,
-                        chit.place_bid(&wallet, None, address, seat, &commit),
+                        chit.place_bid(&wallet, None, (address, &nonce), seat, &commit),
                     )
                 }
                 BotMove::Reveal {
@@ -367,7 +392,7 @@ impl Runner {
                     salt,
                 } => (
                     &self.rollup,
-                    chit.reveal_bid(&wallet, None, address, seat, discount_bps, &salt),
+                    chit.reveal_bid(&wallet, None, (address, &nonce), seat, discount_bps, &salt),
                 ),
             };
             self.send(rpc, &self.bots[index], &[instruction]).await?;
@@ -425,7 +450,13 @@ impl Runner {
         } else {
             Some(&l1)
         };
-        let live: Option<Live> = match self.rollup.account(&self.chit.live(&address)).await? {
+        // `Live` and the book are at the nonce the running circle keeps.
+        let sealed = running.map_or([0; 8], |circle| circle.seal_nonce);
+        let live: Option<Live> = match self
+            .rollup
+            .account(&self.chit.live(&address, &sealed))
+            .await?
+        {
             Some(data) => read(&data),
             None => None,
         };
@@ -465,7 +496,7 @@ impl Runner {
         actions.extend(decide(&view));
         let mint = [l1.mint, l1.alt_mint];
         for action in actions {
-            self.act(&address, mint, action).await?;
+            self.act(&address, mint, sealed, action).await?;
         }
         if let Some(now) = running {
             if let (Some(before), Some((url, token))) = (self.seen.get(&address), &self.worker) {

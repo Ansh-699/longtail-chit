@@ -229,7 +229,8 @@ impl Walk {
         self.world.env.set_data(c, self.l1.clone());
         let mut state = self.world.live(&c);
         (state.round, state.due, state.alt_px) = (0, 0, 0);
-        self.world.env.set_data(live(&c), bytes_of(&state));
+        let live = self.world.live_of(&c);
+        self.world.env.set_data(live, bytes_of(&state));
         let mut state = self.world.book(&c);
         state.round = 0;
         state.count = 0;

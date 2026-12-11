@@ -29,44 +29,71 @@ fn seal_creates_the_live_account_once() {
     // Without it no round can open.
     assert_err(world.tick(&c), KitError::InvalidAccount);
 
-    let accounts = vec![
-        ws(world.admin()),
-        r(config()),
-        w(c),
-        r(book(&c)),
-        w(live(&c)),
-        r(SYSTEM),
-        w(MAGIC_VAULT),
-        r(MAGIC_PROGRAM),
-        w(permission_address(&book(&c))),
-        r(acl::PERMISSION_PROGRAM_ID),
-    ];
+    let nonce = [7; 8];
+    let good = world.seal_ix(&c, nonce);
+    let send = |world: &mut World, accounts: Vec<AccountMeta>, data: Vec<u8>| {
+        world.env.send_payer(Instruction {
+            accounts,
+            data,
+            ..good.clone()
+        })
+    };
     // Some other address as the live account, or another circle's book.
-    for (index, wrong) in [(4, w(live(&book(&c)))), (3, r(book(&live(&c))))] {
-        let mut bad = accounts.clone();
+    for (index, wrong) in [
+        (4, w(live_at(&book(&c), &nonce))),
+        (3, r(book(&live_at(&c, &nonce)))),
+    ] {
+        let mut bad = good.accounts.clone();
         bad[index] = wrong;
         assert_err(
-            world.env.send_payer(world.env.ix(vec![SEAL], bad)),
+            send(&mut world, bad, good.data.clone()),
             KitError::InvalidAccount,
         );
     }
+    // `Live` at another nonce than the one in the data.
+    let mut data = good.data.clone();
+    data[1] = 8;
+    assert_err(
+        send(&mut world, good.accounts.clone(), data),
+        KitError::InvalidAccount,
+    );
+    // A nonce of all zeros, or none.
+    let mut zeros = vec![SEAL];
+    zeros.extend_from_slice(&[0; 8]);
+    let mut bad = good.accounts.clone();
+    bad[4] = w(live_at(&c, &[0; 8]));
+    assert_err(send(&mut world, bad, zeros), KitError::InvalidValue);
+    assert_err(
+        send(&mut world, good.accounts.clone(), vec![SEAL]),
+        KitError::InvalidInstruction,
+    );
     let stranger = world.env.funded(Keypair::new());
-    let mut unsigned = accounts.clone();
+    let mut unsigned = good.accounts.clone();
     unsigned[0] = w(world.admin());
     assert_err(
-        world
-            .env
-            .send(world.env.ix(vec![SEAL], unsigned), &[&stranger]),
+        world.env.send(
+            Instruction {
+                accounts: unsigned,
+                ..good.clone()
+            },
+            &[&stranger],
+        ),
         ProgramError::MissingRequiredSignature,
     );
 
-    world.seal(&c).unwrap();
+    world.seal_with(&c, nonce).unwrap();
+    assert_eq!(
+        world.circle(&c).seal_nonce,
+        nonce,
+        "the circle keeps the nonce"
+    );
     let state = world.live(&c);
     assert_eq!(
         (state.circle, state.round, state.due, state.alt_px),
         (c.to_bytes(), 0, 0, 0)
     );
-    assert_eq!(world.env.owner(&live(&c)), Some(ID));
+    assert_eq!(world.env.owner(&live_at(&c, &nonce)), Some(ID));
+    // Once in local mode, whatever the nonce.
     assert_err(world.seal(&c), KitError::AlreadyInitialized);
 }
 
@@ -237,7 +264,7 @@ fn members_pay_during_the_window() {
         rs(e),
         w(c),
         r(receipt(&c, &e)),
-        r(live(&c)),
+        r(world.live_of(&c)),
         r(reference()),
         r(SYSTEM),
     ];
@@ -864,7 +891,7 @@ fn a_round_reopens_when_the_rollup_lost_its_live_account() {
     // has funded itself meanwhile.
     let mut state = world.live(&c);
     (state.round, state.due, state.alt_px) = (0, 0, 0);
-    world.env.set_data(live(&c), bytes_of(&state));
+    world.env.set_data(world.live_of(&c), bytes_of(&state));
     world.deposit(&members[3], &c, 0, 300 * ONE).unwrap();
     world.credit(&c, &members[3].pubkey()).unwrap();
     // With no contribution on record nobody can pay by hand.

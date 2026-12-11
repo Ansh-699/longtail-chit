@@ -323,7 +323,7 @@ fn a_finished_circle_pays_everyone_and_closes_empty() {
     assert_err(world.close_circle_as(&members[1], &c), Error::Unauthorized);
     let o = organiser.pubkey();
     let before = world.env.lamports(&o);
-    let accounts = [c, vault(&c, &USDC), live(&c)];
+    let accounts = [c, vault(&c, &USDC), world.live_of(&c)];
     let rent: u64 = accounts.iter().map(|a| world.env.lamports(a)).sum();
     let book_rent = world.env.lamports(&book(&c));
     world.close_circle_as(organiser, &c).unwrap();
@@ -378,7 +378,7 @@ fn the_other_vault_closes_with_the_circle() {
         w(book(&c)),
         w(vault(&c, &USDC)),
         w(vault(&c, &USDC)),
-        w(live(&c)),
+        w(world.live_of(&c)),
         r(TOKEN_PROGRAM),
     ];
     assert_err(

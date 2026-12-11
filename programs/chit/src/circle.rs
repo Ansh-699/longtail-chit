@@ -767,7 +767,7 @@ pub fn close_circle(program_id: &Address, accounts: &[AccountView]) -> ProgramRe
             .invoke_signed(&[Signer::from(&vault_seeds)])?;
     }
     if live.owned_by(program_id) {
-        load_live_mut(live, circle_view.address(), program_id)?;
+        load_live_mut(live, circle_view.address(), &circle.seal_nonce, program_id)?;
         close_account(live, organiser)?;
     }
     retire(book_view, organiser)?;

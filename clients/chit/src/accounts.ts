@@ -51,6 +51,7 @@ export const LAYOUTS = {
       pot: 248,
       carry: 264,
       discounts: 280,
+      seal_nonce: 344,
       seat: 368,
     },
   },
@@ -188,6 +189,8 @@ export function decodeCircle(bytes: Uint8Array) {
     carry: pair(v, f.carry),
     /** The winning discount of each settled round. */
     discounts: Array.from({ length: CONSTANTS.maxSeats }, (_, i) => v.u16(f.discounts + 2 * i)),
+    /** The nonce `seal` made `Live` and the book of bids at; zeros before. Every address of those two is derived from it. */
+    sealNonce: v.slice(f.seal_nonce, 8),
     seat: Array.from({ length: seatsMax }, (_, i) => decodeSeat(v, f.seat + i * LAYOUTS.Seat.size)),
   };
 }

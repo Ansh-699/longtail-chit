@@ -70,12 +70,13 @@ pub fn circle_pda(organiser: &Address, id: u64) -> Address {
 pub fn book(circle: &Address) -> Address {
     pda(&[BOOK_SEED, circle.as_ref()])
 }
-/// The rollup's book of bids, an ephemeral account `seal` makes.
-pub fn bids(circle: &Address) -> Address {
-    pda(&[BIDS_SEED, circle.as_ref()])
+/// The rollup's book of bids, an ephemeral account `seal` makes at a nonce.
+pub fn bids_at(circle: &Address, nonce: &[u8; 8]) -> Address {
+    pda(&[BIDS_SEED, circle.as_ref(), nonce])
 }
-pub fn live(circle: &Address) -> Address {
-    pda(&[LIVE_SEED, circle.as_ref()])
+/// `Live`, which `seal` makes at a nonce.
+pub fn live_at(circle: &Address, nonce: &[u8; 8]) -> Address {
+    pda(&[LIVE_SEED, circle.as_ref(), nonce])
 }
 pub fn receipt(circle: &Address, wallet: &Address) -> Address {
     pda(&[RECEIPT_SEED, circle.as_ref(), wallet.as_ref()])
@@ -166,6 +167,8 @@ pub struct World {
     pub attester: Keypair,
     pub validator: [u8; 32],
     next_wallet: u8,
+    /// The last nonce `nonce` handed out.
+    next_nonce: u64,
     /// When `refresh` last posted.
     last_post: i64,
 }
@@ -189,6 +192,7 @@ impl World {
             attester,
             validator: LOCAL,
             next_wallet: 10,
+            next_nonce: 0,
             last_post: i64::MIN,
         }
     }
@@ -204,6 +208,13 @@ impl World {
 
     pub fn rollup(&self) -> bool {
         self.validator != LOCAL
+    }
+    /// A fresh creator's nonce, as a client picks one (never all zeros).
+    pub fn nonce(&mut self) -> [u8; 8] {
+        self.next_nonce += 1;
+        let mut nonce = self.next_nonce.to_le_bytes();
+        nonce[7] = 0xC5;
+        nonce
     }
     pub fn admin(&self) -> Address {
         self.env.payer.pubkey()
@@ -416,21 +427,29 @@ impl World {
     pub fn circle(&self, c: &Address) -> Box<Circle> {
         Box::new(self.env.get::<Circle>(c))
     }
-    /// Where the circle's bids go: the rollup's ephemeral book in rollup
-    /// mode, the mainnet book in local mode.
+    /// The nonce the circle was sealed at (zeros before `seal`).
+    pub fn seal_nonce(&self, c: &Address) -> [u8; 8] {
+        self.circle(c).seal_nonce
+    }
+    /// Where the circle's bids go: the rollup's ephemeral book at the
+    /// circle's nonce in rollup mode, the mainnet book in local mode.
     pub fn book_of(&self, c: &Address) -> Address {
         if self.rollup() {
-            bids(c)
+            bids_at(c, &self.seal_nonce(c))
         } else {
             book(c)
         }
+    }
+    /// The circle's `Live`, at its nonce.
+    pub fn live_of(&self, c: &Address) -> Address {
+        live_at(c, &self.seal_nonce(c))
     }
     /// The book the bids are in.
     pub fn book(&self, c: &Address) -> Book {
         self.env.get::<Book>(&self.book_of(c))
     }
     pub fn live(&self, c: &Address) -> Live {
-        self.env.get::<Live>(&live(c))
+        self.env.get::<Live>(&self.live_of(c))
     }
     pub fn receipt(&self, c: &Address, wallet: &Address) -> Receipt {
         self.env.get::<Receipt>(&receipt(c, wallet))
@@ -584,7 +603,7 @@ impl World {
             w(book(c)),
             w(vault(c, &mint)),
             alt_vault,
-            w(live(c)),
+            w(self.live_of(c)),
             r(TOKEN_PROGRAM),
         ];
         self.env
@@ -703,23 +722,30 @@ impl World {
 
     // ---- rounds ----
 
-    /// The book's permission is writable only in a Tee circle, which
-    /// creates it: a real rollup refuses a transaction that lists a
-    /// non-delegated account writable and leaves it as it was.
+    /// `seal` at a fresh nonce.
     pub fn seal(&mut self, c: &Address) -> Sent {
-        if self.rollup() && !self.env.exists(&live(c)) {
-            self.env.stage_ephemeral(live(c), size_of::<Live>());
-        }
-        if self.rollup() && !self.env.exists(&bids(c)) {
-            self.env.stage_ephemeral(bids(c), size_of::<Book>());
-        }
-        let permission = permission_address(&self.book_of(c));
-        let accounts = vec![
+        let nonce = self.nonce();
+        self.seal_with(c, nonce)
+    }
+
+    /// `seal`'s instruction at `nonce`: the accounts there, and once the
+    /// circle has been sealed, those at its current nonce. The book's
+    /// permission is writable only in a Tee circle, which creates it: a real
+    /// rollup refuses a transaction that lists a non-delegated account
+    /// writable and leaves it as it was.
+    pub fn seal_ix(&self, c: &Address, nonce: [u8; 8]) -> Instruction {
+        let book = if self.rollup() {
+            bids_at(c, &nonce)
+        } else {
+            book(c)
+        };
+        let permission = permission_address(&book);
+        let mut accounts = vec![
             ws(self.admin()),
             r(config()),
             w(*c),
-            w(self.book_of(c)),
-            w(live(c)),
+            w(book),
+            w(live_at(c, &nonce)),
             r(SYSTEM),
             w(MAGIC_VAULT),
             r(MAGIC_PROGRAM),
@@ -730,7 +756,29 @@ impl World {
             },
             r(acl::PERMISSION_PROGRAM_ID),
         ];
-        self.env.send_payer(self.env.ix(vec![SEAL], accounts))
+        let sealed = self.seal_nonce(c);
+        if self.rollup() && sealed != [0; 8] {
+            let old = bids_at(c, &sealed);
+            accounts.extend([r(old), r(live_at(c, &sealed)), r(permission_address(&old))]);
+        }
+        let mut data = vec![SEAL];
+        data.extend_from_slice(&nonce);
+        self.env.ix(data, accounts)
+    }
+
+    /// `seal` at `nonce`, with the ephemeral accounts staged for the mock.
+    pub fn seal_with(&mut self, c: &Address, nonce: [u8; 8]) -> Sent {
+        if self.rollup() {
+            for (account, len) in [
+                (live_at(c, &nonce), size_of::<Live>()),
+                (bids_at(c, &nonce), size_of::<Book>()),
+            ] {
+                if !self.env.exists(&account) {
+                    self.env.stage_ephemeral(account, len);
+                }
+            }
+        }
+        self.env.send_payer(self.seal_ix(c, nonce))
     }
 
     pub fn tick_ix(&self, c: &Address) -> Instruction {
@@ -739,7 +787,7 @@ impl World {
             w(self.book_of(c)),
             r(config()),
             r(reference()),
-            w(live(c)),
+            w(self.live_of(c)),
         ];
         accounts.extend(self.commit_tail());
         self.env.ix(vec![TICK], accounts)
@@ -761,7 +809,7 @@ impl World {
             r(self.book_of(c)),
             r(config()),
             r(reference()),
-            r(live(c)),
+            r(self.live_of(c)),
             w(crank_of(c)),
             w(MAGIC_VAULT),
             r(MAGIC_PROGRAM),
@@ -786,7 +834,7 @@ impl World {
             rs(signer.pubkey()),
             w(*c),
             r(receipt(c, owner)),
-            r(live(c)),
+            r(self.live_of(c)),
             r(reference()),
             r(session.unwrap_or(SYSTEM)),
         ];

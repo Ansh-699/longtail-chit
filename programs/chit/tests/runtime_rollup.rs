@@ -232,7 +232,7 @@ fn the_reference_is_an_ephemeral_account_paid_by_the_sponsor() {
         w(MAGIC_VAULT),
         r(MAGIC_PROGRAM),
     ];
-    for (index, wrong) in [(5, w(live(&SYSTEM))), (6, r(SYSTEM))] {
+    for (index, wrong) in [(5, w(live_at(&SYSTEM, &[1; 8]))), (6, r(SYSTEM))] {
         let mut bad = good.clone();
         bad[index] = wrong;
         assert_err(
@@ -489,54 +489,57 @@ fn seal_creates_live_the_book_and_a_private_permission_with_no_members() {
         ..terms(1, world.now())
     };
     let (c, members) = delegated(&mut world, &t, 1_000 * ONE);
-    let permission = permission_address(&bids(&c));
+    let nonce = world.nonce();
+    let (book_at, live_here) = (bids_at(&c, &nonce), live_at(&c, &nonce));
+    let permission = permission_address(&book_at);
     assert_eq!(
         permission,
         Address::find_program_address(
-            &[b"permission:", bids(&c).as_ref()],
+            &[b"permission:", book_at.as_ref()],
             &acl::PERMISSION_PROGRAM_ID
         )
         .0
     );
 
-    // The mainnet book instead of the rollup's, or some other account as
-    // the vault, the Magic program, the permission or the permission
-    // program.
-    world.env.stage_ephemeral(live(&c), size_of::<Live>());
-    world.env.stage_ephemeral(bids(&c), size_of::<Book>());
-    let good = vec![
-        ws(world.admin()),
-        r(config()),
-        w(c),
-        w(bids(&c)),
-        w(live(&c)),
-        r(SYSTEM),
-        w(MAGIC_VAULT),
-        r(MAGIC_PROGRAM),
-        w(permission),
-        r(acl::PERMISSION_PROGRAM_ID),
-    ];
+    // The mainnet book instead of the rollup's, the book or `Live` at
+    // another nonce, or some other account as the vault, the Magic
+    // program, the permission or the permission program.
+    world.env.stage_ephemeral(live_here, size_of::<Live>());
+    world.env.stage_ephemeral(book_at, size_of::<Book>());
+    let good = world.seal_ix(&c, nonce);
     for (index, wrong, error) in [
         (3, w(book(&c)), KitError::InvalidAccount),
-        (6, w(live(&SYSTEM)), KitError::MagicBlockInvalidAccount),
+        (3, w(bids_at(&c, &[9; 8])), KitError::InvalidAccount),
+        (4, w(live_at(&c, &[9; 8])), KitError::InvalidAccount),
+        (
+            6,
+            w(live_at(&SYSTEM, &nonce)),
+            KitError::MagicBlockInvalidAccount,
+        ),
         (7, r(SYSTEM), KitError::MagicBlockInvalidAccount),
         (8, w(permission_address(&c)), KitError::InvalidAccount),
         (9, r(SYSTEM), KitError::MagicBlockInvalidAccount),
     ] {
         let mut bad = good.clone();
-        bad[index] = wrong;
-        assert_err(world.env.send_payer(world.env.ix(vec![SEAL], bad)), error);
+        bad.accounts[index] = wrong;
+        assert_err(world.env.send_payer(bad), error);
     }
-    assert_ne!(world.env.owner(&live(&c)), Some(ID), "nothing was created");
+    assert_ne!(world.env.owner(&live_here), Some(ID), "nothing was created");
+    assert_eq!(world.circle(&c).seal_nonce, [0; 8]);
 
-    let meta = world.seal(&c).expect("seal in rollup mode");
+    let meta = world.seal_with(&c, nonce).expect("seal in rollup mode");
+    assert_eq!(
+        world.circle(&c).seal_nonce,
+        nonce,
+        "the circle keeps the nonce"
+    );
     // `Live` and the book are ephemeral accounts the circle pays for: no
     // commit can take an ephemeral account to mainnet, so no bid can go.
     let calls = magic_calls(&meta);
     assert_eq!(calls.len(), 2);
     for (call, account, len) in [
-        (&calls[0], live(&c), size_of::<Live>()),
-        (&calls[1], bids(&c), size_of::<Book>()),
+        (&calls[0], live_here, size_of::<Live>()),
+        (&calls[1], book_at, size_of::<Book>()),
     ] {
         assert_eq!(
             call.instruction(),
@@ -560,8 +563,9 @@ fn seal_creates_live_the_book_and_a_private_permission_with_no_members() {
         (book_state.circle, book_state.round, book_state.count),
         (c.to_bytes(), 1, 0)
     );
-    // The book's permission: CreateEphemeralPermission (6), private, and
-    // not one member. The circle pays, the book signs for itself.
+    // The book's permission, in the same transaction: CreateEphemeralPermission
+    // (6), private, and not one member. The circle pays, the book signs for
+    // itself.
     let calls = recorded_calls(&meta, &acl::PERMISSION_PROGRAM_ID);
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].data, [6, 0, 0, 0, 0, 0, 0, 0, 1]);
@@ -569,34 +573,58 @@ fn seal_creates_live_the_book_and_a_private_permission_with_no_members() {
         seen(&calls[0]),
         [
             (c, true, true),
-            (bids(&c), true, false),
+            (book_at, true, false),
             (permission, false, true),
             (MAGIC_VAULT, false, true),
             (MAGIC_PROGRAM, false, false),
         ]
     );
 
-    // The recorder created nothing, which is what a rollup restart leaves
-    // behind too: the round opens, but a plain bid is refused until the
-    // book is sealed, and `seal` asks for the permission again.
+    // The recorder created no permission, which is what a rollup restart
+    // that drops it leaves behind too: the round opens, but a plain bid is
+    // refused until the book is sealed.
     world.fund(&c, &members, 500 * ONE);
     world.open(&c);
     assert_err(world.plain_bid(&members[1], &c, 900), Error::NotSealed);
-    let meta = world.seal(&c).expect("seal again");
-    assert!(
-        magic_calls(&meta).is_empty(),
-        "Live and the book are already there"
+    // What was sealed is checked, so a wrong account cannot pass for a
+    // missing one and have the book thrown away while it is all there.
+    let again = world.nonce();
+    for index in [10, 11, 12] {
+        let mut bad = world.seal_ix(&c, again);
+        bad.accounts[index] = r(permission_address(&c));
+        assert_err(world.env.send_payer(bad), KitError::InvalidAccount);
+    }
+    let mut short = world.seal_ix(&c, again);
+    short.accounts.truncate(10);
+    assert_err(
+        world.env.send_payer(short),
+        ProgramError::NotEnoughAccountKeys,
     );
+    // `seal` makes everything again at a fresh nonce, the old one being
+    // public, and seals the new book in the same transaction.
+    let meta = world.seal_with(&c, again).expect("seal again");
+    assert_eq!(world.circle(&c).seal_nonce, again);
+    assert_eq!(magic_calls(&meta).len(), 2, "Live and the book, made again");
     assert_eq!(recorded_calls(&meta, &acl::PERMISSION_PROGRAM_ID).len(), 1);
+    let book_at = bids_at(&c, &again);
+    let permission = permission_address(&book_at);
+    assert_eq!(
+        recorded_calls(&meta, &acl::PERMISSION_PROGRAM_ID)[0].accounts[2].address,
+        permission
+    );
+    // The new `Live` makes the next tick open the round again; whoever
+    // paid stays paid.
+    world.tick(&c).expect("tick opens the round again");
+    assert_eq!(world.live(&c).round, world.circle(&c).round);
 
     // A public permission, or the private permission of another account
     // at the same address, does not seal the book.
-    install_permission(&mut world, &bids(&c), &bids(&c), false);
+    install_permission(&mut world, &book_at, &book_at, false);
     assert_err(world.plain_bid(&members[1], &c, 900), Error::NotSealed);
-    install_permission(&mut world, &bids(&c), &c, true);
+    install_permission(&mut world, &book_at, &c, true);
     assert_err(world.plain_bid(&members[1], &c, 900), Error::NotSealed);
     // Nor does an account at that address the permission program does not own.
-    install_permission(&mut world, &bids(&c), &bids(&c), true);
+    install_permission(&mut world, &book_at, &book_at, true);
     world.env.set_owner(permission, SYSTEM);
     assert_err(world.plain_bid(&members[1], &c, 900), Error::NotSealed);
     world.env.set_owner(permission, acl::PERMISSION_PROGRAM_ID);
@@ -612,7 +640,7 @@ fn seal_creates_live_the_book_and_a_private_permission_with_no_members() {
     let accounts = vec![
         rs(members[1].pubkey()),
         r(c),
-        w(bids(&c)),
+        w(book_at),
         r(SYSTEM),
         r(config()),
         r(elsewhere),
@@ -622,21 +650,23 @@ fn seal_creates_live_the_book_and_a_private_permission_with_no_members() {
         Error::NotSealed,
     );
 
-    // The mainnet book takes no bid in a rollup, sealed or not.
-    let mut data = vec![PLACE_BID, 1];
-    data.extend_from_slice(&900u16.to_le_bytes());
-    let accounts = vec![
-        rs(members[1].pubkey()),
-        r(c),
-        w(book(&c)),
-        r(SYSTEM),
-        r(config()),
-        r(permission),
-    ];
-    assert_err(
-        world.env.send(world.env.ix(data, accounts), &[&members[1]]),
-        KitError::InvalidAccount,
-    );
+    // Neither the mainnet book nor the book at the old nonce takes a bid.
+    for wrong in [book(&c), bids_at(&c, &nonce)] {
+        let mut data = vec![PLACE_BID, 1];
+        data.extend_from_slice(&900u16.to_le_bytes());
+        let accounts = vec![
+            rs(members[1].pubkey()),
+            r(c),
+            w(wrong),
+            r(SYSTEM),
+            r(config()),
+            r(permission),
+        ];
+        assert_err(
+            world.env.send(world.env.ix(data, accounts), &[&members[1]]),
+            KitError::InvalidAccount,
+        );
+    }
 
     // Sealed: bids are written, and there is nothing left for `seal` to do.
     world.plain_bid(&members[1], &c, 900).expect("a sealed bid");
@@ -650,7 +680,7 @@ fn seal_creates_live_the_book_and_a_private_permission_with_no_members() {
     let accounts = vec![
         rs(members[2].pubkey()),
         r(c),
-        w(bids(&c)),
+        w(book_at),
         r(SYSTEM),
         r(config()),
     ];
@@ -675,24 +705,14 @@ fn a_commit_and_reveal_circle_asks_for_no_permission() {
     let t = terms(1, world.now());
     let (c, _) = delegated(&mut world, &t, 1_000 * ONE);
     // The mainnet book cannot stand in for the rollup's.
-    world.env.stage_ephemeral(live(&c), size_of::<Live>());
-    let accounts = vec![
-        ws(world.admin()),
-        r(config()),
-        w(c),
-        w(book(&c)),
-        w(live(&c)),
-        r(SYSTEM),
-        w(MAGIC_VAULT),
-        r(MAGIC_PROGRAM),
-        r(permission_address(&book(&c))),
-        r(acl::PERMISSION_PROGRAM_ID),
-    ];
-    assert_err(
-        world.env.send_payer(world.env.ix(vec![SEAL], accounts)),
-        KitError::InvalidAccount,
-    );
-    let meta = world.seal(&c).expect("seal");
+    let nonce = world.nonce();
+    world
+        .env
+        .stage_ephemeral(live_at(&c, &nonce), size_of::<Live>());
+    let mut bad = world.seal_ix(&c, nonce);
+    bad.accounts[3] = w(book(&c));
+    assert_err(world.env.send_payer(bad), KitError::InvalidAccount);
+    let meta = world.seal_with(&c, nonce).expect("seal");
     assert_eq!(magic_calls(&meta).len(), 2, "Live and the book");
     assert!(recorded_calls(&meta, &acl::PERMISSION_PROGRAM_ID).is_empty());
     assert_err(world.seal(&c), KitError::AlreadyInitialized);
@@ -708,16 +728,20 @@ fn a_rollup_that_lost_the_book_takes_the_open_rounds_bids_again() {
     // bid in it are gone, and were never anywhere else. Nothing takes a bid
     // and no tick runs until `seal` makes the book again (the real Magic
     // program creates it; the mock hands over this account).
+    let lost = world.book_of(&c);
     world
         .env
-        .install(bids(&c), vec![0; size_of::<Book>()], MAGIC_PROGRAM);
+        .install(lost, vec![0; size_of::<Book>()], MAGIC_PROGRAM);
     assert_err(
         world.commit_bid(&members[2], &c, 500),
         KitError::InvalidAccount,
     );
     assert_err(world.tick(&c), KitError::InvalidAccount);
     let meta = world.seal(&c).expect("seal makes the book again");
-    assert_eq!(magic_calls(&meta).len(), 1, "the book alone: Live is there");
+    // At a fresh nonce: the old one is public, so a stranger could fund
+    // the old addresses before the book is made again there.
+    assert_eq!(magic_calls(&meta).len(), 2, "Live and the book, made again");
+    assert_ne!(world.book_of(&c), lost);
     let book = world.book(&c);
     assert_eq!(
         (book.round, book.count),
@@ -725,11 +749,62 @@ fn a_rollup_that_lost_the_book_takes_the_open_rounds_bids_again() {
         "the open round's book, empty"
     );
 
-    // The same round takes bids again and settles on them alone.
+    // The new `Live` has the round opened again; it takes bids again and
+    // settles on them alone.
+    world.tick(&c).expect("tick opens the round again");
     world.bid_and_settle(&c, &[(&members[2], 500)]);
     let circle = world.circle(&c);
     assert_eq!((circle.last_winner, circle.last_discount_bps), (2, 500));
     world.assert_solvent(&c, &keys(&members));
+}
+
+/// Anyone could fund `["bids", circle]` and `["live", circle]` (and so the
+/// book's permission) on Solana as soon as the circle existed, and the
+/// rollup then refused to make them: `seal` failed for good, no round ever
+/// opened, and the stakes stayed in the circle (local rollup, 11 Dec 2026,
+/// `0x6b0a` with rollup-kit's round-5 check, "invalid account data" before).
+/// At a nonce nobody can know before `seal` lands, a funded address is
+/// refused before anything is made, and the next nonce goes through.
+#[test]
+fn a_stranger_cannot_stop_seal_by_funding_its_addresses() {
+    let mut world = world(Dlp::Mock).unwrap();
+    let t = Terms {
+        sealing: SEALING_TEE,
+        ..terms(1, world.now())
+    };
+    let (c, members) = delegated(&mut world, &t, 1_000 * ONE);
+    // The addresses `seal` used before round 5, which anyone could work out.
+    let fixed = pda(&[BIDS_SEED, c.as_ref()]);
+    for address in [
+        fixed,
+        pda(&[LIVE_SEED, c.as_ref()]),
+        permission_address(&fixed),
+    ] {
+        world.env.squat(address);
+    }
+    // Funding an address at a nonce someone saw (in a transaction that
+    // failed, say), the book's, `Live`'s or the permission's: refused
+    // before anything is made, and nothing changes.
+    let mut seen = vec![];
+    for which in 0..3 {
+        let nonce = world.nonce();
+        let at = [
+            bids_at(&c, &nonce),
+            live_at(&c, &nonce),
+            permission_address(&bids_at(&c, &nonce)),
+        ];
+        world.env.squat(at[which]);
+        let before = world.env.data(&c);
+        assert_err(world.seal_with(&c, nonce), KitError::AddressTaken);
+        assert_eq!(world.env.data(&c), before, "nothing changed");
+        seen.push(nonce);
+    }
+    // A fresh nonce goes through, whoever funded what before.
+    world.seal(&c).expect("seal at a fresh nonce");
+    assert!(!seen.contains(&world.seal_nonce(&c)));
+    world.fund(&c, &members, 500 * ONE);
+    world.open(&c);
+    assert_eq!(world.circle(&c).phase, PHASE_OPEN);
 }
 
 // ---- commits ----
@@ -1028,10 +1103,10 @@ fn schedule_creates_the_crank_that_ticks() {
     let crank_address = crank_of(&c);
     let good = vec![
         w(c),
-        r(bids(&c)),
+        r(world.book_of(&c)),
         r(config()),
         r(reference()),
-        r(live(&c)),
+        r(world.live_of(&c)),
         w(crank_address),
         w(MAGIC_VAULT),
         r(MAGIC_PROGRAM),
@@ -1040,8 +1115,8 @@ fn schedule_creates_the_crank_that_ticks() {
     // The crank of another sponsor, or some other vault, Magic program or
     // Hydra program.
     for (index, wrong) in [
-        (5, w(crank_of(&bids(&c)))),
-        (6, w(live(&SYSTEM))),
+        (5, w(crank_of(&world.book_of(&c)))),
+        (6, w(live_at(&SYSTEM, &[1; 8]))),
         (7, r(SYSTEM)),
         (8, r(SYSTEM)),
     ] {
@@ -1055,9 +1130,9 @@ fn schedule_creates_the_crank_that_ticks() {
     // Every account the crank will pass to `tick` is checked now.
     for (index, wrong) in [
         (1, r(book(&c))),
-        (1, r(bids(&live(&c)))),
+        (1, r(bids_at(&c, &[9; 8]))),
         (3, r(config())),
-        (4, r(live(&SYSTEM))),
+        (4, r(live_at(&c, &[9; 8]))),
     ] {
         let mut bad = good.clone();
         bad[index] = wrong;

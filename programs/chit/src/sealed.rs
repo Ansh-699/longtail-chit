@@ -10,7 +10,7 @@
 //!   Works on any rollup and in local mode. Revealed bids are public.
 //!
 //! Settlement empties the book either way. In a rollup the book is an
-//! ephemeral account (`["bids", circle]`, made by `seal`), which the Magic
+//! ephemeral account (`["bids", circle, nonce]`, made by `seal`), which the Magic
 //! program refuses to commit, so a bid never reaches mainnet; in local mode
 //! it is the mainnet book (`state::Book`).
 
@@ -90,91 +90,106 @@ fn is_sealed(permission: &AccountView, book: &Address) -> bool {
 
 /// 15 `seal` (rollup; anyone): `[payer (s,w), config, circle (w), book
 /// (w), live (w), system_program, magic_vault (w), magic_program,
-/// permission, permission_program]`, `book` being where the bids go
-/// ([`bids_seed`]). `permission` is writable in a Tee circle only:
-/// MagicBlock's rollup refuses a transaction that lists a non-delegated
-/// account writable and leaves it unchanged (`InvalidWritableAccount`,
-/// local rollup, 10 Dec 2026), which a commit and reveal circle would.
+/// permission, permission_program]`, then, once the circle has been
+/// sealed, `[book, live, permission]` at its current nonce (read-only).
+/// Data `nonce [8]`: random, not all zeros. `permission` is writable in a
+/// Tee circle only: MagicBlock's rollup refuses a transaction that lists a
+/// non-delegated account writable and leaves it unchanged
+/// (`InvalidWritableAccount`, local rollup, 10 Dec 2026), which a commit
+/// and reveal circle would.
 ///
-/// Creates what the circle needs in the rollup and does not have: `Live`
-/// and the book, both ephemeral and paid by the circle, and in a Tee circle
-/// the book's private permission with no members, the book signing for
-/// itself. In local mode `Live` is an ordinary account paid by `payer`, the
-/// book is the mainnet one and there is no permission. Refuses when there
-/// is nothing left to create, so it can run again after a rollup restart
-/// dropped the ephemeral accounts.
-pub fn seal(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
-    let [payer, config, circle_view, book_view, live, _system, magic_vault, magic_program, permission, permission_program, ..] =
+/// Makes, in this one transaction, `Live` at `["live", circle, nonce]` and
+/// the book of bids at `["bids", circle, nonce]`, both ephemeral and paid
+/// by the circle, and in a Tee circle the book's private permission with
+/// no members, the book signing for itself; then writes the nonce into the
+/// circle. Nobody can know those addresses before this lands, so nobody
+/// can fund them first and stop the rollup from creating there (they could
+/// at the fixed `["bids", circle]` and `["live", circle]`: local rollup, 11
+/// Dec 2026). An address someone did fund is refused (`AddressTaken`):
+/// send again with a fresh nonce.
+///
+/// It runs again only while the accounts at the circle's nonce are not all
+/// there (a rollup restart dropped them, or the permission was never
+/// made): everything is then made again at the fresh nonce, the open round
+/// takes new bids, and its `Live` makes `tick` open it again. In local mode
+/// `Live` is an ordinary account at the same address paid by `payer`, the
+/// book is the mainnet one, there is no permission, and it runs once.
+pub fn seal(program_id: &Address, accounts: &[AccountView], data: &mut Reader) -> ProgramResult {
+    let [payer, config, circle_view, book_view, live, _system, magic_vault, magic_program, permission, permission_program, sealed @ ..] =
         accounts
     else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
+    let nonce = magicblock::read_nonce(data)?;
+    data.end()?;
     let config = load_config(config, program_id)?;
     let circle = load_circle_mut(circle_view, program_id)?;
     if circle.status != STATUS_ACTIVE {
         return Err(Error::NotActive.into());
     }
+    let address = circle_view.address();
     let (live_address, live_bump) =
-        Address::find_program_address(&[LIVE_SEED, circle_view.address().as_ref()], program_id);
+        Address::find_program_address(&[LIVE_SEED, address.as_ref(), &nonce], program_id);
     if *live.address() != live_address {
         return Err(KitError::InvalidAccount.into());
     }
     let lb = [live_bump];
-    let live_seeds = seeds!(LIVE_SEED, circle_view.address().as_ref(), &lb);
+    let live_seeds = seeds!(LIVE_SEED, address.as_ref(), &nonce, &lb);
     let live_signer = Signer::from(&live_seeds);
 
     if !config.rollup() {
-        load_bids(book_view, circle_view.address(), program_id, false)?;
+        if circle.seal_nonce != [0; 8] {
+            return Err(KitError::AlreadyInitialized.into());
+        }
+        load_bids(book_view, address, &nonce, program_id, false)?;
         if !payer.is_signer() {
             return Err(ProgramError::MissingRequiredSignature);
         }
         create_pda(payer, live, Live::LEN, program_id, &[live_signer])?;
-        init_header::<Live>(bytes_mut(live), live_bump)?.circle = circle_view.address().to_bytes();
+        init_header::<Live>(bytes_mut(live), live_bump)?.circle = address.to_bytes();
+        circle.seal_nonce = nonce;
         return Ok(());
     }
 
+    if circle.seal_nonce != [0; 8] && all_there(program_id, circle, address, sealed)? {
+        return Err(KitError::AlreadyInitialized.into());
+    }
     let (book_address, book_bump) =
-        Address::find_program_address(&[BIDS_SEED, circle_view.address().as_ref()], program_id);
+        Address::find_program_address(&[BIDS_SEED, address.as_ref(), &nonce], program_id);
     if *book_view.address() != book_address {
         return Err(KitError::InvalidAccount.into());
     }
     let bb = [book_bump];
-    let book_seeds = seeds!(BIDS_SEED, circle_view.address().as_ref(), &bb);
+    let book_seeds = seeds!(BIDS_SEED, address.as_ref(), &nonce, &bb);
     let (id, cb) = (circle.id.to_le_bytes(), [circle.bump]);
     let circle_seeds = seeds!(CIRCLE_SEED, &circle.organiser, &id, &cb);
-    let mut created = false;
-    if !live.owned_by(program_id) {
-        magicblock::create_ephemeral(
-            circle_view,
-            live,
-            magic_vault,
-            magic_program,
-            Live::LEN as u32,
-            &[Signer::from(&circle_seeds), live_signer],
-        )?;
-        init_header::<Live>(bytes_mut(live), live_bump)?.circle = circle_view.address().to_bytes();
-        created = true;
-    }
-    if !book_view.owned_by(program_id) {
-        magicblock::create_ephemeral(
-            circle_view,
-            book_view,
-            magic_vault,
-            magic_program,
-            Book::LEN as u32,
-            &[Signer::from(&circle_seeds), Signer::from(&book_seeds)],
-        )?;
-        let book = init_header::<Book>(bytes_mut(book_view), book_bump)?;
-        book.circle = circle_view.address().to_bytes();
-        // Made again in an open round (a rollup restart lost it): that
-        // round takes new bids.
-        book.round = circle.round;
-        created = true;
-    }
-    if circle.sealing == SEALING_TEE && !is_sealed(permission, book_view.address()) {
+    magicblock::create_ephemeral(
+        circle_view,
+        live,
+        magic_vault,
+        magic_program,
+        Live::LEN as u32,
+        &[Signer::from(&circle_seeds), live_signer],
+    )?;
+    init_header::<Live>(bytes_mut(live), live_bump)?.circle = address.to_bytes();
+    magicblock::create_ephemeral(
+        circle_view,
+        book_view,
+        magic_vault,
+        magic_program,
+        Book::LEN as u32,
+        &[Signer::from(&circle_seeds), Signer::from(&book_seeds)],
+    )?;
+    let book = init_header::<Book>(bytes_mut(book_view), book_bump)?;
+    book.circle = address.to_bytes();
+    // Made again in an open round: that round takes new bids.
+    book.round = circle.round;
+    if circle.sealing == SEALING_TEE {
         if *permission.address() != permission_address(book_view.address()) {
             return Err(KitError::InvalidAccount.into());
         }
+        // Sealed in the transaction that makes the book: its address, and
+        // so the permission's, is public only once this has landed.
         acl::seal(
             book_view,
             permission,
@@ -184,12 +199,38 @@ pub fn seal(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
             permission_program,
             &[Signer::from(&book_seeds), Signer::from(&circle_seeds)],
         )?;
-        created = true;
     }
-    if !created {
-        return Err(KitError::AlreadyInitialized.into());
-    }
+    circle.seal_nonce = nonce;
     Ok(())
+}
+
+/// True when everything `seal` made at the circle's nonce is still there.
+/// `sealed` is `[book, live, permission]` at that nonce, each checked, so a
+/// wrong account cannot pass for a missing one and have the open round's
+/// bids thrown away.
+fn all_there(
+    program_id: &Address,
+    circle: &Circle,
+    address: &Address,
+    sealed: &[AccountView],
+) -> Result<bool, ProgramError> {
+    let [book, live, permission, ..] = sealed else {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    };
+    let nonce = &circle.seal_nonce;
+    let book_address =
+        Address::find_program_address(&[BIDS_SEED, address.as_ref(), nonce], program_id).0;
+    let live_address =
+        Address::find_program_address(&[LIVE_SEED, address.as_ref(), nonce], program_id).0;
+    if *book.address() != book_address
+        || *live.address() != live_address
+        || *permission.address() != permission_address(&book_address)
+    {
+        return Err(KitError::InvalidAccount.into());
+    }
+    Ok(book.owned_by(program_id)
+        && live.owned_by(program_id)
+        && (circle.sealing != SEALING_TEE || is_sealed(permission, &book_address)))
 }
 
 /// The seat a bid is for, after checking who signs and that the seat may
@@ -248,7 +289,13 @@ pub fn place_bid(
     let circle = load_circle(circle_view, program_id, false)?;
     bidder(program_id, signer, circle, seat, session_view)?;
     let rollup = load_config(config, program_id)?.rollup();
-    let book = load_bids_mut(book_view, circle_view.address(), program_id, rollup)?;
+    let book = load_bids_mut(
+        book_view,
+        circle_view.address(),
+        &circle.seal_nonce,
+        program_id,
+        rollup,
+    )?;
     let now = now()?;
     if book.round != circle.round {
         return Err(Error::RoundNotOpen.into());
@@ -318,7 +365,13 @@ pub fn reveal_bid(
     }
     bidder(program_id, signer, circle, seat, session_view)?;
     let rollup = load_config(config, program_id)?.rollup();
-    let book = load_bids_mut(book_view, circle_view.address(), program_id, rollup)?;
+    let book = load_bids_mut(
+        book_view,
+        circle_view.address(),
+        &circle.seal_nonce,
+        program_id,
+        rollup,
+    )?;
     let now = now()?;
     if book.round != circle.round || now >= closes_at(circle) {
         return Err(Error::RoundNotOpen.into());

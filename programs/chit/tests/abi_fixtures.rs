@@ -179,7 +179,7 @@ fn layouts() -> Value {
             rounds, last_winner, flags, vault_bumps, unit, max_discount_bps, late_bps,
             holdback_bps, holdback_new_bps, last_discount_bps, alt_index, order, organiser, mint,
             alt_mint, id, contribution_units, stake, guaranteed, period, window, on_time,
-            start_at, round_open_at, fill_deadline, pot, carry, discounts, seat),
+            start_at, round_open_at, fill_deadline, pot, carry, discounts, seal_nonce, seat),
         "Seat": layout!(Seat, "", member, guarantor, bal, credited, withdrawn, held, release,
             stake, guarantee, paid_total, won, paid_round, status, tier, on_time, late, covered,
             flags),
@@ -245,7 +245,7 @@ fn circle_values(c: &Circle) -> Value {
         "guaranteed": s(c.guaranteed), "period": s(c.period), "window": s(c.window),
         "onTime": s(c.on_time), "startAt": s(c.start_at), "roundOpenAt": s(c.round_open_at),
         "fillDeadline": s(c.fill_deadline), "pot": pair(&c.pot), "carry": pair(&c.carry),
-        "discounts": c.discounts.to_vec(), "seat": seats,
+        "discounts": c.discounts.to_vec(), "sealNonce": hex(&c.seal_nonce), "seat": seats,
     })
 }
 
@@ -461,6 +461,7 @@ fn build() -> Value {
     world.env.enter_rollup(&[c]);
     world.seal(&c).unwrap();
     rec!("seal");
+    let seal_nonce = world.seal_nonce(&c);
     world.schedule(&c).unwrap();
     rec!("schedule");
     world.credit(&c, &m1.pubkey()).unwrap();
@@ -472,7 +473,7 @@ fn build() -> Value {
     rec!("tick");
     samples.insert(
         "live".into(),
-        sample(&world, &live(&c), live_values(&world.live(&c))),
+        sample(&world, &world.live_of(&c), live_values(&world.live(&c))),
     );
     world
         .pay_due_as(&session_key, &o, &c, 0, DUE, Some(session_pda))
@@ -486,7 +487,7 @@ fn build() -> Value {
     rec!("placeBid");
     samples.insert(
         "book".into(),
-        sample(&world, &bids(&c), book_values(&world.book(&c))),
+        sample(&world, &world.book_of(&c), book_values(&world.book(&c))),
     );
     world.env.set_time(reveals_at(&world.circle(&c)));
     world
@@ -559,10 +560,10 @@ fn build() -> Value {
     rec!("sealTee");
     // The permission program is a recorder here: write what it would have.
     let mut permission = vec![0u8; acl::EphemeralPermission::size_of(0)];
-    permission[2..34].copy_from_slice(bids(&tee).as_ref());
+    permission[2..34].copy_from_slice(world.book_of(&tee).as_ref());
     permission[34] = 1;
     world.env.install(
-        permission_address(&bids(&tee)),
+        permission_address(&world.book_of(&tee)),
         permission,
         acl::PERMISSION_PROGRAM_ID,
     );
@@ -623,14 +624,14 @@ fn build() -> Value {
         "record": record(&o).to_string(),
         "circle": c.to_string(),
         "book": book(&c).to_string(),
-        "bids": bids(&c).to_string(),
-        "live": live(&c).to_string(),
+        "bids": bids_at(&c, &seal_nonce).to_string(),
+        "live": live_at(&c, &seal_nonce).to_string(),
         "receipt": receipt(&c, &o).to_string(),
         "vault": vault(&c, &USDC).to_string(),
         "altVault": vault(&c, &ALT).to_string(),
         "session": session_pda.to_string(),
         "crank": crank_of(&c).to_string(),
-        "permission": permission_address(&bids(&c)).to_string(),
+        "permission": permission_address(&bids_at(&c, &seal_nonce)).to_string(),
         "programIdentity": Address::new_from_array(PROGRAM_IDENTITY.0).to_string(),
         "vrfCallbackSigner": VRF_CALLBACK_SIGNER.to_string(),
         "vrfProgram": vrf::VRF_PROGRAM_ID.to_string(),
@@ -649,6 +650,7 @@ fn build() -> Value {
         "altMint": ALT.to_string(),
         "pause": pause,
         "organiser": o.to_string(),
+        "sealNonce": hex(&seal_nonce),
         "member1": m1.pubkey().to_string(),
         "member2": m2.pubkey().to_string(),
         "guarantor": guarantor.pubkey().to_string(),
@@ -668,12 +670,13 @@ fn build() -> Value {
         "withdrawal": {"k": 0, "amount": s(25 * ONE)},
         "tee": {
             "circle": tee.to_string(), "member": tee_members[1].pubkey().to_string(),
-            "seat": 1, "discountBps": 700,
+            "seat": 1, "discountBps": 700, "sealNonce": hex(&world.seal_nonce(&tee)),
         },
         "cancelled": cancelled.to_string(),
         "local": {
             "admin": local.admin().to_string(),
             "circle": lc.to_string(),
+            "sealNonce": hex(&local.seal_nonce(&lc)),
             "member": lm[0].pubkey().to_string(),
             "withdrawal": {"k": 0, "amount": s(ONE)},
             "bidder": lm[1].pubkey().to_string(),

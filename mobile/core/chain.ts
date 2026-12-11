@@ -9,7 +9,7 @@
  */
 import { type Address, type Instruction, type Rpc, type SolanaRpcApi } from "@solana/kit";
 import * as chit from "chit-client";
-import { actor, computeUnitLimit, DELEGATION_PROGRAM_ID, execute, fetchAccounts, sendWithWallet, tryDecode, ZERO_ADDRESS, type Actor, type Executed, type SessionKey, type SigningWallet } from "rollup-kit-web";
+import { actor, computeUnitLimit, DELEGATION_PROGRAM_ID, execute, fetchAccounts, newNonce, sendWithWallet, tryDecode, ZERO_ADDRESS, type Actor, type Executed, type SessionKey, type SigningWallet } from "rollup-kit-web";
 
 import type { PendingBid } from "./session.ts";
 import { sender, type PhoneWallet } from "./wallet.ts";
@@ -49,10 +49,13 @@ export async function readCircle(rpcs: Rpcs, config: ChainConfig, circle: Addres
   const committed = tryDecode(main, chit.decodeCircle);
   if (!main || !committed) return null;
   const delegated = main.owner === DELEGATION_PROGRAM_ID;
-  const [running, live, ref] = await fetchAccounts(rpcs.rollup, [circle, await chit.livePda(config.program, circle), await chit.refPda(config.program)]);
+  const [running, ref] = await fetchAccounts(rpcs.rollup, [circle, await chit.refPda(config.program)]);
+  const current = (delegated ? tryDecode(running, chit.decodeCircle) : null) ?? committed;
+  // `Live` is at the nonce the circle was sealed at, which the running copy keeps.
+  const [live] = await fetchAccounts(rpcs.rollup, [await chit.livePda(config.program, circle, current.sealNonce)]);
   return {
     address: circle,
-    circle: (delegated ? tryDecode(running, chit.decodeCircle) : null) ?? committed,
+    circle: current,
     committed,
     delegated,
     live: tryDecode(live, chit.decodeLive),
@@ -140,7 +143,7 @@ export async function topUpSteps(config: ChainConfig, view: CircleView, a: { wal
 
 /** Pay this round's contribution by hand (when the automatic debit found the balance short). */
 export async function payDueSteps(config: ChainConfig, view: CircleView, who: Actor, k: number, maxAmount: bigint): Promise<Step[]> {
-  return [{ layer: "rollup", label: "Pay this round", instructions: [await chit.payDue(config.program, { actor: who, circle: view.address, k, maxAmount })] }];
+  return [{ layer: "rollup", label: "Pay this round", instructions: [await chit.payDue(config.program, { actor: who, circle: view.address, sealNonce: view.circle.sealNonce, k, maxAmount })] }];
 }
 
 /**
@@ -151,17 +154,17 @@ export async function payDueSteps(config: ChainConfig, view: CircleView, who: Ac
 /** A bid, and the copy of it the phone keeps (store it before sending: it cannot be read back). */
 export async function bidSteps(config: ChainConfig, view: CircleView, who: Actor, seat: number, discountBps: number, salt: Uint8Array, sha256?: chit.Sha256): Promise<{ steps: Step[]; pending: PendingBid }> {
   if (view.circle.sealing === chit.SEALING.tee) {
-    const bid = await chit.placeBidPlain(config.program, { actor: who, circle: view.address, seat, discountBps }, view.delegated ? config.validator : null);
+    const bid = await chit.placeBidPlain(config.program, { actor: who, circle: view.address, sealNonce: view.circle.sealNonce, seat, discountBps }, view.delegated ? config.validator : null);
     return { steps: [{ layer: "rollup", label: "Place the bid", instructions: [bid] }], pending: { round: view.circle.round, seat, discountBps, salt: null } };
   }
   const commit = await chit.commitment(discountBps, salt, seat, sha256);
-  const bid = await chit.placeBid(config.program, { actor: who, circle: view.address, seat, commit }, view.delegated ? config.validator : null);
+  const bid = await chit.placeBid(config.program, { actor: who, circle: view.address, sealNonce: view.circle.sealNonce, seat, commit }, view.delegated ? config.validator : null);
   return { steps: [{ layer: "rollup", label: "Commit the bid", instructions: [bid] }], pending: { round: view.circle.round, seat, discountBps, salt: chit.toHex(salt) } };
 }
 
 export async function revealSteps(config: ChainConfig, view: CircleView, who: Actor, pending: PendingBid): Promise<Step[]> {
   if (pending.salt === null) throw new Error("a plain bid has nothing to reveal");
-  const reveal = await chit.revealBid(config.program, { actor: who, circle: view.address, seat: pending.seat, discountBps: pending.discountBps, salt: chit.fromHex(pending.salt) }, view.delegated ? config.validator : null);
+  const reveal = await chit.revealBid(config.program, { actor: who, circle: view.address, sealNonce: view.circle.sealNonce, seat: pending.seat, discountBps: pending.discountBps, salt: chit.fromHex(pending.salt) }, view.delegated ? config.validator : null);
   return [{ layer: "rollup", label: "Reveal the bid", instructions: [reveal] }];
 }
 
@@ -184,7 +187,8 @@ export async function startSteps(config: ChainConfig, view: CircleView, payer: A
   const { status } = view.committed;
   if (status === chit.STATUS.forming) return [{ layer: "l1", label: "Draw the order", instructions: [await chit.start(config.program, { payer, circle: view.address, seed }, config.validator)] }];
   if (status === chit.STATUS.drawn) return [{ layer: "l1", label: "Start the circle", instructions: [computeUnitLimit(400_000), await chit.activate(config.program, { payer, circle: view.address }, config.validator)] }];
-  if (status === chit.STATUS.active && !view.live) return [{ layer: "rollup", label: "Open the circle's accounts", instructions: [await chit.seal(config.program, { payer, circle: view.address, sealing: view.committed.sealing }, config.validator)] }];
+  // At a fresh nonce each time: one someone funded is refused (AddressTaken), and pressing again sends another.
+  if (status === chit.STATUS.active && !view.live) return [{ layer: "rollup", label: "Open the circle's accounts", instructions: [await chit.seal(config.program, { payer, circle: view.address, sealing: view.committed.sealing, nonce: newNonce(), sealed: view.circle.sealNonce }, config.validator)] }];
   return [];
 }
 

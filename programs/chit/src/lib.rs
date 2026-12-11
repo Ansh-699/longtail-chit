@@ -114,7 +114,7 @@ pub fn process_instruction(
         CLOSE_SESSION => session::close_session(program_id, accounts),
         INIT_REF => reference::init_ref(program_id, accounts),
         POST_REF => reference::post_ref(program_id, accounts, data),
-        SEAL => sealed::seal(program_id, accounts),
+        SEAL => sealed::seal(program_id, accounts, data),
         CREDIT => custody::credit_seat(program_id, accounts),
         PAY_DUE => round::pay_due(program_id, accounts, data),
         PLACE_BID => sealed::place_bid(program_id, accounts, data),

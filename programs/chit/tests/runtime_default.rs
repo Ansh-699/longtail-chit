@@ -520,8 +520,9 @@ fn a_practice_circle_writes_no_record() {
         world.pay(&c, &member.pubkey(), 0).unwrap();
     }
     assert_eq!(world.env.token_balance(&vault(&c, &PRACTICE)), 0);
+    let live = world.live_of(&c);
     world.close_circle_as(&members[0], &c).unwrap();
-    assert!(!world.env.exists(&c) && !world.env.exists(&live(&c)));
+    assert!(!world.env.exists(&c) && !world.env.exists(&live));
 }
 
 /// Receipts outlive their circle: a guarantor whose guarantee was partly

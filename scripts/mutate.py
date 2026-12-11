@@ -10,7 +10,7 @@ run. A mutation that no test notices is printed as SURVIVED.
 Needs the delegation program binary at target/deploy/dlp.so (see README).
 On 9 Dec 2026: 67 of 67 made a test fail. On 11 Dec 2026 (round 4): 14 and 50,
 brought up to date with the code, and 67 to 69, new for the rollup's book of
-bids: 5 of 5."""
+bids: 5 of 5. Round 5 (11 Dec): 69 brought up to date, 70 onward new."""
 import os, re, shutil, subprocess, sys, json
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -93,8 +93,13 @@ M = [
  ("round.rs", "        ACTION_PAY,\n    )?;", "        crate::session::ACTION_BID,\n    )?;", "pay_due: a bid-only session"),
  # Round 4: the book of bids is the rollup's ephemeral account.
  ("sealed.rs", "    if *book_view.address() != book_address {\n        return Err(KitError::InvalidAccount.into());\n    }\n    let bb", "    let bb", "seal: any account as the rollup's book"),
- ("sealed.rs", "        book.round = circle.round;\n", "", "seal: a book made again takes no bids that round"),
- ("sealed.rs", "    let book = load_bids_mut(book_view, circle_view.address(), program_id, rollup)?;\n    let now = now()?;\n    if book.round != circle.round {\n        return Err(Error::RoundNotOpen.into());\n    }\n    let entry", "    let book = load_bids_mut(book_view, circle_view.address(), program_id, false)?;\n    let now = now()?;\n    if book.round != circle.round {\n        return Err(Error::RoundNotOpen.into());\n    }\n    let entry", "place_bid: the mainnet book in a rollup"),
+ ("sealed.rs", "    book.round = circle.round;\n", "", "seal: a book made again takes no bids that round"),
+ ("sealed.rs", "        program_id,\n        rollup,\n    )?;\n    let now = now()?;\n    if book.round != circle.round {\n        return Err(Error::RoundNotOpen.into());\n    }\n    let entry", "        program_id,\n        false,\n    )?;\n    let now = now()?;\n    if book.round != circle.round {\n        return Err(Error::RoundNotOpen.into());\n    }\n    let entry", "place_bid: the mainnet book in a rollup"),
+ # Round 5: the accounts `seal` makes at a nonce.
+ ("sealed.rs", "    if circle.seal_nonce != [0; 8] && all_there(program_id, circle, address, sealed)? {", "    if false {", "seal: made again while all there"),
+ ("sealed.rs", "        || *permission.address() != permission_address(&book_address)\n", "", "all_there: any account as the permission"),
+ ("sealed.rs", "    circle.seal_nonce = nonce;\n    Ok(())\n}", "    Ok(())\n}", "seal: the circle forgets the nonce"),
+ ("sealed.rs", "        if circle.seal_nonce != [0; 8] {\n            return Err(KitError::AlreadyInitialized.into());\n        }\n", "", "seal: twice in local mode"),
 ]
 
 def sh(cmd, **kw):

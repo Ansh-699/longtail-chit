@@ -44,8 +44,9 @@ describe("reading a circle", () => {
     expect([view.delegated, view.circle.round, view.committed.round]).toEqual([true, 3, 2]);
     expect(view.receipt?.wallet).toBe(organiser);
     expect([view.live?.round, view.ref?.slots.length]).toEqual([1, 16]);
-    // One call a layer.
-    expect([w.calls.l1.length, w.calls.rollup.length]).toEqual([1, 1]);
+    // One call to mainnet; the rollup's `Live` is read at the nonce its circle keeps.
+    expect([w.calls.l1.length, w.calls.rollup.length]).toEqual([1, 2]);
+    expect(w.calls.rollup[1]).toEqual([pdas.live]);
     expect(w.calls.l1[0]).toEqual([circle, pdas.receipt]);
     // The screens work on what was read.
     expect(circleCard(view.circle, view.live, view.ref, view.receipt, organiser, 0).progress).toBe("Round 3 of 3");
@@ -104,7 +105,7 @@ describe("what the app sends", () => {
     const salt = chit.fromHex(inputs.bid.salt);
     const { steps, pending } = await chain.bidSteps(config, view, session, inputs.bid.seat, inputs.bid.discountBps, salt);
     // In the rollup the bid goes into the rollup's ephemeral book, as the program recorded it.
-    expect(plain(steps[0].instructions[0])).toEqual(plain(await chit.placeBid(PROGRAM, { actor: session, circle, seat: 0, commit: chit.fromHex(inputs.bid.commit) }, config.validator)));
+    expect(plain(steps[0].instructions[0])).toEqual(plain(await chit.placeBid(PROGRAM, { actor: session, circle, sealNonce: chit.fromHex(inputs.sealNonce), seat: 0, commit: chit.fromHex(inputs.bid.commit) }, config.validator)));
     expect(steps[0].instructions[0].accounts?.[2]?.address).toBe(pdas.bids);
     expect(dataOf(steps[0].instructions[0])).toBe(recorded("placeBid").data);
     expect(pending).toEqual({ round: 3, seat: 0, discountBps: 1_200, salt: inputs.bid.salt });

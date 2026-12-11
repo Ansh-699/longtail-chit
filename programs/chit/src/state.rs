@@ -11,13 +11,23 @@
 //! | vault (SPL token account) | `"vault", circle, mint` | 165 | mainnet, its own authority |
 //! | `Circle` | `"circle", organiser, id u64 LE` | 6,000 | delegated at `activate` |
 //! | `Book` | `"book", circle` | 1,600 | mainnet only, never delegated: the bids in local mode |
-//! | `Book` | `"bids", circle` | 1,600 | rollup only (ephemeral, made by `seal`): the bids, private in a Tee circle |
+//! | `Book` | `"bids", circle, nonce` | 1,600 | rollup only (ephemeral, made by `seal`): the bids, private in a Tee circle |
 //! | `Ref` | `"ref"` | 1,040 | rollup only (ephemeral) |
-//! | `Live` | `"live", circle` | 64 | rollup only (ephemeral) |
+//! | `Live` | `"live", circle, nonce` | 64 | rollup only (ephemeral, made by `seal`) |
+//!
+//! **Addresses nobody can block.** Anyone can stop the rollup from ever
+//! creating an account at an address they can work out in advance: they
+//! send it lamports on Solana, and the rollup then refuses to create there
+//! (rollup-kit's README, "Addresses nobody can block"; shown for Chit's own
+//! `["bids", circle]` and `["live", circle]` on a local rollup). So the
+//! accounts `seal` makes end their seeds with a nonce its sender picks at
+//! random, `Circle.seal_nonce`, which `seal` writes into the circle in the
+//! transaction that makes them; every reader derives them from it.
 
 use pinocchio::{error::ProgramError, AccountView, Address};
 use rollup_kit::{
     account::{bytes, cast, load, load_mut, Layout},
+    magicblock::Nonce,
     reference::Slot,
     Error as KitError,
 };
@@ -255,7 +265,10 @@ pub struct Circle {
     pub carry: [u64; TOKENS],
     /// The winning discount of each settled round.
     pub discounts: [u16; MAX_SEATS],
-    pub _reserved: [u8; 24],
+    /// The nonce `seal` made `Live` and the book of bids at (their last
+    /// seed); all zeros until the circle is sealed.
+    pub seal_nonce: Nonce,
+    pub _reserved: [u8; 16],
     pub seat: [Seat; MAX_SEATS],
 }
 
@@ -466,8 +479,8 @@ pub fn load_book_mut<'a>(
     load_mut::<Book, 2>(view, &[BOOK_SEED, circle.as_ref()], program_id)
 }
 
-/// Where the open round's bids are: the ephemeral `["bids", circle]` in a
-/// rollup, the mainnet book in local mode.
+/// Where the open round's bids are: the ephemeral `["bids", circle, nonce]`
+/// in a rollup, the mainnet book in local mode.
 pub fn bids_seed(rollup: bool) -> &'static [u8] {
     if rollup {
         BIDS_SEED
@@ -476,46 +489,67 @@ pub fn bids_seed(rollup: bool) -> &'static [u8] {
     }
 }
 
-/// The book of the open round's bids, for writing (see [`bids_seed`]).
+/// The book of the open round's bids, for writing: `["bids", circle,
+/// nonce]` in a rollup, `nonce` being the circle's `seal_nonce`, and the
+/// mainnet book in local mode.
 #[allow(clippy::mut_from_ref)]
 pub fn load_bids_mut<'a>(
     view: &'a AccountView,
     circle: &Address,
+    nonce: &Nonce,
     program_id: &Address,
     rollup: bool,
 ) -> Result<&'a mut Book, ProgramError> {
-    load_mut::<Book, 2>(view, &[bids_seed(rollup), circle.as_ref()], program_id)
+    if rollup {
+        load_mut::<Book, 3>(view, &[BIDS_SEED, circle.as_ref(), nonce], program_id)
+    } else {
+        load_book_mut(view, circle, program_id)
+    }
 }
 
 pub fn load_bids<'a>(
     view: &'a AccountView,
     circle: &Address,
+    nonce: &Nonce,
     program_id: &Address,
     rollup: bool,
 ) -> Result<&'a Book, ProgramError> {
-    load::<Book, 2>(
-        view,
-        &[bids_seed(rollup), circle.as_ref()],
-        program_id,
-        false,
-    )
+    if rollup {
+        load::<Book, 3>(
+            view,
+            &[BIDS_SEED, circle.as_ref(), nonce],
+            program_id,
+            false,
+        )
+    } else {
+        load::<Book, 2>(view, &[BOOK_SEED, circle.as_ref()], program_id, false)
+    }
 }
 
+/// `Live` at `["live", circle, nonce]`, `nonce` being the circle's
+/// `seal_nonce`.
 pub fn load_live<'a>(
     view: &'a AccountView,
     circle: &Address,
+    nonce: &Nonce,
     program_id: &Address,
 ) -> Result<&'a Live, ProgramError> {
-    load::<Live, 2>(view, &[LIVE_SEED, circle.as_ref()], program_id, false)
+    load::<Live, 3>(
+        view,
+        &[LIVE_SEED, circle.as_ref(), nonce],
+        program_id,
+        false,
+    )
 }
 
 #[allow(clippy::mut_from_ref)]
 pub fn load_live_mut<'a>(
     view: &'a AccountView,
     circle: &Address,
+    nonce: &Nonce,
     program_id: &Address,
 ) -> Result<&'a mut Live, ProgramError> {
-    load_mut::<Live, 2>(view, &[LIVE_SEED, circle.as_ref()], program_id)
+    load_mut::<Live, 3>(view, &[LIVE_SEED, circle.as_ref(), nonce], program_id)
 }
 
 pub fn load_ref<'a>(view: &'a AccountView, program_id: &Address) -> Result<&'a Ref, ProgramError> {
