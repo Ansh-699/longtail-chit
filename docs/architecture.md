@@ -5,8 +5,8 @@
 | Layer | What lives there | Why |
 | --- | --- | --- |
 | Mainnet | tokens (one vault per circle and mint), `Receipt`, `Record`, `Session`, `Config` | custody and anything permanent |
-| Rollup, delegated | `Circle`, `Book` | a round is many small writes: pay, bid, tick. They cost nothing there and need no wallet prompt |
-| Rollup, ephemeral | `Ref`, `Live` | reference values from CoinGecko, which must never be committed |
+| Rollup, delegated | `Circle` | a round is many small writes: pay, bid, tick. They cost nothing there and need no wallet prompt |
+| Rollup, ephemeral | the book of bids, `Ref`, `Live` | bids and reference values from CoinGecko, which must never be committed: the Magic program refuses to commit an ephemeral account |
 
 The rollup holds a ledger, never tokens. `request_withdrawal` moves a balance into `seat.withdrawn`; mainnet's `pay` sends `owed - receipt.paid` out of the vault, reading the circle as mainnet has it: the last committed state. So mainnet pays only what a commit says, and a rollup that lost state can at worst delay a payment, not double it.
 
@@ -23,7 +23,8 @@ All `repr(C)`, padded by hand, with rollup-kit's header (`disc [8], version, bum
 | `Session` (rollup-kit) | `"session", owner, key` | 104 | mainnet |
 | vault | `"vault", circle, mint` | 165 | mainnet, an SPL token account that is its own authority |
 | `Circle` | `"circle", organiser, id u64 LE` | 6,000 | delegated at `activate` |
-| `Book` | `"book", circle` | 1,600 | delegated at `activate` |
+| `Book` | `"book", circle` | 1,600 | mainnet, never delegated: the bids in local mode, kept empty after `close_circle` |
+| `Book` (the bids) | `"bids", circle` | 1,600 | ephemeral, made by `seal`: the bids in a rollup |
 | `Ref` | `"ref"` | 1,040 | ephemeral |
 | `Live` | `"live", circle` | 64 | ephemeral |
 
@@ -43,18 +44,18 @@ All `repr(C)`, padded by hand, with rollup-kit's header (`disc [8], version, bum
 | 6 | `leave` | mainnet | wallet | while forming: refund everything, free the seat |
 | 7 | `start` | mainnet | anyone | full, or past the fill deadline with three seats: asks the VRF for the draw, on MagicBlock's default queue only (`Cuj97gg…`; any other is refused, since whoever runs a queue's oracle knows its randomness first). Chit's only randomness request, made on Solana before the circle is delegated |
 | 8 | `on_draw` | mainnet | VRF identity | Fisher-Yates shuffle of the occupied seats |
-| 9 | `activate` | mainnet | anyone | round 1 may open; delegates `Circle` and `Book` |
+| 9 | `activate` | mainnet | anyone | round 1 may open; delegates `Circle` |
 | 10 | `deposit` | mainnet | wallet | tokens into the vault, `receipt.deposited` up. Works while delegated |
 | 11, 12 | `open_session`, `close_session` | mainnet | wallet | rollup-kit session with bits pay, bid, withdraw |
 | 13, 14 | `init_ref`, `post_ref` | rollup | reporter | create and write `Ref`, under rollup-kit's move cap |
-| 15 | `seal` | rollup | anyone | creates `Live`, and in a `Tee` circle the book's private permission with no members. The permission account is listed writable only in a `Tee` circle: the rollup refuses a transaction whose non-delegated writable account stays unchanged |
+| 15 | `seal` | rollup | anyone | creates `Live` and the book of bids (both ephemeral, the circle paying), and in a `Tee` circle the book's private permission with no members. Runs again after a rollup restart dropped them. The permission account is listed writable only in a `Tee` circle: the rollup refuses a transaction whose non-delegated writable account stays unchanged |
 | 16 | `credit` | rollup | anyone | `bal += receipt.deposited - seat.credited` |
 | 17 | `pay_due` | rollup | member or session | pays this round by hand, with the late fee after `on_time` |
 | 18 | `place_bid` | rollup | member or session | a discount (`Tee`) or its commitment (`CommitReveal`); writes only `Book` |
 | 19 | `reveal_bid` | rollup | member or session | `CommitReveal`, last quarter of the window |
 | 20 | `tick` | rollup | none | opens the round when due, settles it when its window is over, commits after settling |
 | 21 | `request_withdrawal` | rollup | member or session | `bal` down, `withdrawn` up; a seat's first request of the round commits with an action that calls `pay`, later ones that round go with the next commit |
-| 22 | `finish` | rollup | anyone | after the last round: everything becomes withdrawn; commit and undelegate |
+| 22 | `finish` | rollup | anyone | after the last round: everything becomes withdrawn; the book is emptied; commit and undelegate the circle |
 | 23 | `pay` | mainnet | anyone | pays what the committed circle owes a receipt, into the wallet's own associated token account |
 | 24 | `record` | mainnet | anyone | folds a closed circle's seat into its wallet's `Record`, once |
 | 25, 26 | `close_circle`, `cancel` | mainnet | organiser, anyone | return rent, keeping the book empty so the address never holds another circle; a circle that never filled refunds every receipt |
@@ -97,7 +98,9 @@ The pure functions are in `round.rs` (`due_amount`, `split`, `cover`, `open_roun
 
 Two modes, chosen per circle.
 
-* **`Tee`**: `seal` creates a private ephemeral permission on the `Book` with an empty member list, the book signing for itself. The private rollup then serves the account to nobody, and only this program's instructions read or write it. `place_bid` refuses to write a plain bid unless the permission program's account at the book's permission address says the book is private. Settlement empties the book; it is never committed with bids in it. On MagicBlock's validators run locally (10 Dec 2026) the sealed book read as a missing account through the query filtering service to another member and to the bidder, and a bid's transaction came back without the bid. That run read results from the rollup's own port, which the real private rollup keeps inside a TEE, so that the operator cannot read the book rests on MagicBlock's TEE and is unshown.
+In a rollup the bids go into an ephemeral account, `["bids", circle]`, that `seal` creates (round 4). The Magic program refuses to commit an ephemeral account ("local-only and cannot be committed to base chain", local rollup, 11 Dec 2026), so no bid can reach mainnet whatever the program or the validator commits. Until round 4 the book was delegated with the circle and a commit frequency of 49.7 days; MagicBlock's local validator never committed on that timer (`scripts/spike-autocommit.mjs`: a 1 s frequency, 60 s of writes, nothing on Solana), but the delegation program documents the frequency as when the validator should commit an account its program has not, and a monthly circle runs longer than 49.7 days. If a rollup restart drops ephemeral accounts (not observed either way), an open round's bids are lost, never published: `tick` and bids are refused until `seal` makes the book again, empty, for the round still open.
+
+* **`Tee`**: `seal` creates a private ephemeral permission on the book with an empty member list, the book signing for itself. The private rollup then serves the account to nobody, and only this program's instructions read or write it. `place_bid` refuses to write a plain bid unless the permission program's account at the book's permission address says the book is private. Settlement empties the book. On MagicBlock's validators run locally (10 Dec 2026) the sealed book read as a missing account through the query filtering service to another member and to the bidder, and a bid's transaction came back without the bid. That run read results from the rollup's own port, which the real private rollup keeps inside a TEE, so that the operator cannot read the book rests on MagicBlock's TEE and is unshown.
 * **`CommitReveal`**: a bid is `sha256(discount_bps u16 LE || salt [32] || seat u8)`, placed in the first three quarters of the window and revealed in the last. A bid that is not revealed does not count. It needs nothing from the private rollup and works in local mode. Its cost: revealed bids are public for the last quarter of the window, and a bidder can decline to reveal after seeing others reveal.
 
 Every LiteSVM round test runs in `CommitReveal`; `Tee` in local mode takes plain bids with the permission check skipped.
@@ -180,4 +183,5 @@ That first pass also showed a trap worth knowing: with one shared cargo target d
 * **Who bid is not hidden** (round 2). The design's "bid in secret" holds for the amount only; see "Sealed bids". The app keeps a copy of every bid, sealed ones included.
 * **One VRF queue** (round 3). `start` asks MagicBlock's default queue and refuses any other, so whoever sends it cannot bring an oracle of their own and grind the seed. No local oracle serves that queue, so the `local-vrf` feature, for local rollup builds only, swaps in the queue the local `vrf-oracle` serves (its key ships in the binary: never deploy such a build).
 * **The draw is asked for on Solana only** (round 3). It is Chit's one randomness request, made while the circle is forming and before `activate` delegates it: a wallet cannot pay the VRF fee inside the rollup. Once delegated, `start` is refused on both layers (seen on the local rollup).
+* **The book of bids is ephemeral** (round 4). The design delegated `Book` with the circle; in a rollup the bids now go into an ephemeral account that no commit can carry (see "Sealed bids"), and `["book", circle]` stays on mainnet for local mode and to retire the circle's address.
 * **The other token's pool side** (round 2). The design priced it as the pool's base token; it is now priced from whichever side holds it, and refused when the pool does not hold it.

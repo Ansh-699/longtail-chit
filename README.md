@@ -42,18 +42,18 @@ The template's files were taken from that commit unchanged except for the CLI's 
 
 ```
 Phone (Expo)  --wallet (MWA)-->  mainnet: Config, Record, Receipt, Session, vaults
-   |  session key                mainnet <-> rollup: Circle, Book (delegated)
-   +--rollup transactions----->  rollup: tick, bids, credits; Ref, Live (ephemeral)
+   |  session key                mainnet <-> rollup: Circle (delegated)
+   +--rollup transactions----->  rollup: tick, bids, credits; the book of bids, Ref, Live (ephemeral)
    +--HTTPS--> Worker: unit prices, Genesis Token attestation, push registration
 chitd  --> rollup: post_ref, credit, a tick when the crank is late; mainnet: pay, record, top-ups
 Hydra crank --> rollup: tick(circle)
 ```
 
 1. The organiser creates a circle (unit, contribution, period, seats, auction or lottery). Members scan its QR code and join with one mainnet transaction: the stake, a first deposit and a session key.
-2. When the circle is full, MagicBlock's VRF draws the order seats win in when nobody bids, and the circle and its bid book are delegated to the rollup. The circle pays its own way there (its commits, its accounts, its crank); `chitd` keeps it topped up.
+2. When the circle is full, MagicBlock's VRF draws the order seats win in when nobody bids, and the circle is delegated to the rollup, where `seal` makes its book of bids as a rollup-only account. The circle pays its own way there (its commits, its accounts, its crank); `chitd` keeps it topped up.
 3. Each round a crank opens the round: the contribution is fixed from the unit's price and debited from each seat's balance.
 4. Members bid a discount. In a `Tee` circle the bid is a plain number in a book with a private permission and no members: no wallet can read it, the bidder included, so the phone keeps a copy. In a `CommitReveal` circle it is a hash, revealed in the last quarter of the window.
-5. The crank settles: the winner, the payout, the dividends, and one commit of the circle to mainnet. The book is emptied; losing bids are never copied anywhere.
+5. The crank settles: the winner, the payout, the dividends, and one commit of the circle to mainnet. The book is emptied; losing bids are never copied anywhere. The book is an ephemeral account, which the Magic program refuses to commit, so no bid can reach mainnet even by mistake.
 6. A withdrawal is a rollup request whose commit carries an action that pays the member's own token account on mainnet. Anyone can send that payment again if the action is dropped. The circle pays for each commit, so only a seat's first request in a round commits; the rest of that round's reach mainnet with the next commit.
 7. After the last round the stakes and held payouts are released, the circle returns to mainnet, and each seat is folded into its wallet's record.
 
@@ -77,7 +77,7 @@ export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
 # 2. The program
 cargo test -p chit --lib                                        # 37: the settlement maths on the host
 cargo build-sbf --manifest-path programs/chit/Cargo.toml --features bpf-entrypoint --sbf-out-dir target/deploy
-REQUIRE_REAL_DLP=1 cargo test -p chit --features runtime-tests  # 116 in all, against the built chit.so
+REQUIRE_REAL_DLP=1 cargo test -p chit --features runtime-tests  # 118 in all, against the built chit.so
 
 # 3. The service
 cargo test -p chitd                                             # 36, and 2 live ones ignored
@@ -85,7 +85,7 @@ cargo test -p chitd                                             # 36, and 2 live
 # 4. TypeScript: the client, the Worker, the app's logic
 pnpm install
 pnpm -r typecheck
-pnpm -r test                                                    # client 55, Worker 44 (+2 live, skipped), app logic 46
+pnpm -r test                                                    # client 59, Worker 44 (+2 live, skipped), app logic 50
 
 # 5. The Worker on a local workerd (no key needed: the keyless API answers /v1/units)
 pnpm --filter chit-worker dev                                   # http://127.0.0.1:8787/v1/units
@@ -95,7 +95,7 @@ pnpm --filter chit-worker dev                                   # http://127.0.0
 #    app's own @solana/kit 8
 (cd mobile && pnpm install && pnpm typecheck && pnpm lint:check && pnpm format:check && pnpm export:android)
 bash scripts/bundle-scan.sh mobile/dist/android
-pnpm test:mobile:app                                            # 46, on mobile/node_modules
+pnpm test:mobile:app                                            # 50, on mobile/node_modules
 
 # 7. The web demo the screenshots come from
 (cd mobile && pnpm demo:web)                                    # http://127.0.0.1:8799/ and /circle/<address>?bidding
@@ -149,8 +149,8 @@ Before real money: a contribution in USDC is derived from a CoinGecko price and 
 One Pinocchio program, 29 instructions, three kinds of account:
 
 * **Mainnet only**: `Config` (roles, mints, pause bits), `Record` (a wallet's history), `Receipt` (what a wallet moved into and out of a circle), the kit's `Session`, and one SPL token vault per circle and mint, which is its own authority. Tokens never leave mainnet.
-* **Delegated** to a MagicBlock ephemeral rollup at `activate`: `Circle` (terms, round, pot and 32 inline seats, 6,000 bytes) and `Book` (one bid per seat). Rounds run there in single transactions without fees or wallet prompts; mainnet sees a circle again only when the program commits it, after a settlement, a seat's first withdrawal request of a round and the finish.
-* **Ephemeral**, rollup only: `Ref` (16 reference slots) and `Live` (the open round's contribution).
+* **Delegated** to a MagicBlock ephemeral rollup at `activate`: `Circle` (terms, round, pot and 32 inline seats, 6,000 bytes). Rounds run there in single transactions without fees or wallet prompts; mainnet sees a circle again only when the program commits it, after a settlement, a seat's first withdrawal request of a round and the finish.
+* **Ephemeral**, rollup only: the book of bids (one per seat, 1,600 bytes), `Ref` (16 reference slots) and `Live` (the open round's contribution). The Magic program refuses to commit an ephemeral account, so none of them can reach mainnet. A `Book` of the same layout on mainnet holds the bids in local mode only.
 
 What the program uses from MagicBlock, all through rollup-kit: delegation on activation; commits on outcomes, never on a timer; a commit with a post-commit action (`request_withdrawal` schedules `pay`); commit and undelegate at the end; ephemeral accounts; the VRF for the draw, asked for on Solana while the circle is still forming and before it is delegated (inside the rollup a wallet cannot pay the VRF fee), and only on MagicBlock's default queue, so nobody can bring an oracle of their own; a private permission with an empty member list for the bid book; a Hydra crank for `tick` that stops after a set number of runs. Session keys let the phone wallet sign once on mainnet and then pay, bid and ask for withdrawals in the rollup silently; a withdrawal only ever pays the owner's own associated token account.
 
@@ -158,7 +158,7 @@ What the program uses from MagicBlock, all through rollup-kit: delegation on act
 
 **Local mode.** When the configured validator is all zeros nothing is delegated and no MagicBlock call is made, so LiteSVM runs every instruction. Every check runs in both modes; only the CPIs sit behind `config.rollup()`.
 
-**Seeker.** A real circle admits a wallet only with an attested Seeker Genesis Token and no default on its record: one device, one seat. The Worker checks the token off chain and the attester key writes it with `attest`. Practice circles, on a valueless mint, ask for nothing and write no record. The app signs mainnet transactions with Mobile Wallet Adapter.
+**Seeker.** A real circle admits a wallet only with an attested Seeker Genesis Token and no default on its record: one device, one seat. The Worker checks the token off chain and the attester key writes it with `attest`. Practice circles, on a valueless mint, ask for nothing and write no record. The app has the phone wallet sign and send mainnet transactions with Mobile Wallet Adapter's `signAndSendTransactions`, the method every Mobile Wallet Adapter 2.0 wallet offers.
 
 ## Built from 1 Dec 2026
 
@@ -168,29 +168,31 @@ All of this repository was written in the hackathon window: the first commit is 
 * 10 Dec (round 2): rollup-kit's round-2 additions adopted (typed CoinGecko calls, one reporter loop, message signing, the bounded crank, compute-budget helpers); delegated fee payer top-ups; `scripts/local-e2e.mjs`; live checks of every CoinGecko shape; the other token priced on its own side of its pool; every bid kept on the phone and the privacy wording corrected; the app installed, type-checked and bundled, with the peer packages Privy needs; attribution with a test; the Worker run locally; the screenshots.
 * 10 Dec (round 3): the app moved onto Solana Mobile's official `expo-kit-pinocchio` template (above), with the Privy wiring of `sample-expo-kit-privy`; its dependencies are the template's, `@solana/kit` 8 among them. The whole circle ran on MagicBlock's validators locally, in all three modes. What the runs found and was fixed: `start` now refuses any VRF queue but MagicBlock's default (from the round-2 review), and since no local oracle serves that queue, a `local-vrf` build for local runs only; `seal` lists the book's permission writable only in a Tee circle, because the rollup refused the commit and reveal one; the script reads the rollup's quoted error codes. The costs, latencies, crank cadence and what the private rollup's door hides are in [docs/cost.md](docs/cost.md).
 
+* 11 Dec (round 4): rollup-kit's round-4 changes adopted (a crank's first run one interval out, error codes as numbers, `init_config` only from the program's upgrade authority). In a rollup the book of bids is now an ephemeral account, which the Magic program refuses to commit, so no bid can reach Solana whatever the validator or the program commits: a local spike (`scripts/spike-autocommit.mjs`) showed MagicBlock's validator does not commit a delegated account on its own timer, but the delegation program documents that it may. The app now has the phone wallet sign and send mainnet transactions, the method every Mobile Wallet Adapter 2.0 wallet must offer. `@solana/kit` 8.6.0 everywhere, and the app's kit override is gone. On the local rollup: what a failed `pay` action leaves behind (the commit still lands, the amount stays owed, anyone's `pay` sends it once the account can take it; `chitd` now repeats a pay only every 10 minutes), that the VRF fee is not returned (it pays the oracle), and the crank's cadence. Costs and timings in [docs/cost.md](docs/cost.md).
+
 It is built on [rollup-kit](../rollup-kit), a sibling repository written in the same window, whose pieces were lifted from Equinox v2, which predates it.
 
 ## What is verified and what is not
 
-Verified means a command ran here and passed on 10 Dec 2026, unless it says 9 Dec.
+Verified means a command ran here and passed on 11 Dec 2026, unless it says 9 or 10 Dec.
 
 | Claim | How it was checked |
 | --- | --- |
 | The settlement maths: dividend split without losing an atom, forced win, default waterfall, holdback release, the ledger identity | `cargo test -p chit --lib`: 37 host tests |
-| Every instruction and its refusals, in local mode, on the built `chit.so` | `REQUIRE_REAL_DLP=1 cargo test -p chit --features runtime-tests`: circle 19, round 17, default 11, custody 6, reference 4 |
+| Every instruction and its refusals, in local mode, on the built `chit.so`, `init_config` only from the program's upgrade authority | `REQUIRE_REAL_DLP=1 cargo test -p chit --features runtime-tests`: circle 20, round 17, default 11, custody 6, reference 4 |
 | The vaults cover every claim across random histories, with late commits and rollup resets, and end empty | `--test runtime_property`: 10 seeds, 61 rounds settled, 26 forced wins, 4 defaults; and 10 hostile forming histories (joins, leaves, guarantors whose members left, deposits, payouts and closes at any moment), 4 cancelled and 6 run to the end, every token back where it started |
-| The rollup-mode paths are well-formed, a bid on a book that is not sealed is refused, and `start` refuses any VRF queue but MagicBlock's default | `--test runtime_rollup`: 16 tests. Delegation against MagicBlock's real delegation program (with `REQUIRE_REAL_DLP=1`, so it cannot be skipped): the binary in `target/deploy` (sha256 `2d6b859d…1718`) and, run separately, the one shipped in `@magicblock-labs/ephemeral-validator` 2.0.3 (`54d0acd1…5212`), which is what the local rollup uses. Everything else against rollup-kit's mocks, each Magic call compared with the official crate's bytes |
+| The rollup-mode paths are well-formed, the bids go only into the rollup's ephemeral book (never the mainnet one), a bid on a book that is not sealed is refused, a book the rollup lost is made again for the open round, and `start` refuses any VRF queue but MagicBlock's default | `--test runtime_rollup`: 17 tests. Delegation against MagicBlock's real delegation program (with `REQUIRE_REAL_DLP=1`, so it cannot be skipped): the binary in `target/deploy` (sha256 `2d6b859d…1718`) and, run separately, the one shipped in `@magicblock-labs/ephemeral-validator` 2.0.3 (`54d0acd1…5212`), which is what the local rollup uses. Everything else against rollup-kit's mocks, each Magic call compared with the official crate's bytes |
 | `tick` fits a crank's 200,000 units and `pay` an action's 120,000, at 32 seats | `--test runtime_cu`: 3 tests; numbers in `docs/cost.md` |
-| The TypeScript client matches the program | `--test abi_fixtures` writes 36 accepted instructions (`seal` for each kind of circle), 7 accounts, layouts, PDAs and maths vectors; `pnpm --filter chit-client test`: 56, including the scripts' dry runs; `chitd`'s builders are checked against the same file |
+| The TypeScript client matches the program | `--test abi_fixtures` writes 39 accepted instructions (`seal` for each kind of circle, and local mode's bids into the mainnet book), 7 accounts, layouts, PDAs and maths vectors; `pnpm --filter chit-client test`: 59, including the scripts' dry runs; `chitd`'s builders are checked against the same file |
 | The tests have teeth | `python3 scripts/mutate.py`: 67 one-line mutations of the program, each rebuilt and run against the suites; 67 of 67 made a test fail (9 Dec; none of their lines changed since). `python3 scripts/mutate-chitd.py`: 12 mutations of `chitd`'s round-2 rules (top-ups, the pool side, unit prices, configuration, attribution); 12 of 12 made a test fail. The attribution test was checked the same way by hand: removing the credit from a screen, or from the widget, fails it |
 | `chitd`'s decisions, its top-up rule and its status | `cargo test -p chitd`: 36, on invented-value samples in the API's shape and on the program's own account bytes |
 | Every CoinGecko shape `chitd` and the Worker read | the live tests above: 4 of 4 passed with a key |
 | The Worker's handlers | `pnpm --filter chit-worker test`: 44 with a fake fetch, clock, KV and chain; and `pnpm --filter chit-worker dev` (wrangler 4.172.1, local workerd), where `curl` got the expected status from every route |
-| The app's logic, including what a bid keeps private, the phone's copy of every bid, and attribution on every price screen | `pnpm --filter chit-mobile-core test`: 46 on the workspace's kit 5.5.1; `pnpm test:mobile:app`: the same 46 on the app's install (kit 8.6.0, with `chit-client` and `rollup-kit-web` resolved against it), instructions still byte for byte the program's fixtures |
-| The app compiles and bundles | In `mobile/`: `pnpm install`, `pnpm typecheck` (0 errors), the template's `pnpm lint:check` (0 problems) and `pnpm format:check` (clean), `pnpm export:android` (3,975 modules, 5.7 MB, one `@solana/kit`: 8.6.0) and the web demo's export (1,207 modules) |
+| The app's logic, including what a bid keeps private, the phone's copy of every bid, attribution on every price screen, and mainnet transactions through the wallet's sign-and-send (sign-only only for a wallet without it) | `pnpm --filter chit-mobile-core test`: 50 on the workspace's install; `pnpm test:mobile:app`: the same 50 on the app's install (`chit-client` and `rollup-kit-web` resolved as the app bundles them), both `@solana/kit` 8.6.0, instructions still byte for byte the program's fixtures |
+| The app compiles and bundles | In `mobile/`: `pnpm install`, `pnpm typecheck` (0 errors), the template's `pnpm lint:check` (0 problems) and `pnpm format:check` (clean), `pnpm export:android` (3,976 modules, a 6 MB bundle; the app's install holds one `@solana/kit`, 8.6.0, with no override) and, on 10 Dec, the web demo's export (1,207 modules) |
 | No key in a client bundle | `bash scripts/bundle-scan.sh mobile/dist/android` (and `mobile/dist/web`): none of the 41 names in `.env.example`, no CoinGecko key, keypair array, base58 secret key, PEM key or service account key. The scan flags planted fakes of each shape |
 | No private material in the tree | `bash scripts/secret-scan.sh` |
-| Lints | `cargo clippy -p chit -p chitd --all-targets --features chit/runtime-tests`: no warnings |
+| Lints | `cargo clippy -p chit -p chitd -p probe --all-targets --features chit/runtime-tests`: no warnings |
 | A whole circle on MagicBlock's own validators: VRF draw, delegation, the sealed book behind the private rollup's door, three rounds, a withdrawal and its post-commit action, the finish, payouts, records, close | `rollup-kit/scripts/local-rollup.sh` running `scripts/local-e2e.mjs --send` at `4b1120d`, the program built with `local-vrf`: 33 of 33 checks (`--sealing tee`), 29 of 29 (`--sealing commit-reveal`), 34 of 34 (`--crank hydra` with `LOCAL_ROLLUP_CRANKER=1`). Local, not devnet. The commands are in [docs/runbook.md](docs/runbook.md), the numbers in [docs/cost.md](docs/cost.md) |
 | On that local rollup: a commit lands on mainnet 0.1 to 0.4 s after the rollup transaction; the `pay` action runs (0.2 s) and a second `pay` by hand pays nothing more; the circle is both the fee payer and the committed account; settlement commits cost it 0 lamports and a commit with an action 6,000; a session key that never held a lamport bids; the VRF callback draws on Solana 0.4 s after `start`; no randomness can be asked for once the circle is delegated; Hydra ticks every 200 rollup slots (10 s) with nobody sending anything; nobody, the bidder included, reads the sealed book or a bid's amount through the door | the same runs; each is a check or a measured note in the script's output |
 
@@ -199,7 +201,8 @@ Not verified, because it needs devnet, a key or a device:
 * Anything on devnet, and so what MagicBlock charges there: commits past the free allowance (each local circle made 5, all free), and the real fee of a commit with an action.
 * The private rollup on MagicBlock's TEE endpoint. Locally, Chit's sealed book was unreadable to every wallet through the query filtering service, but the run read results from the rollup's own port, which the real private rollup keeps inside a TEE: that the operator cannot read the book is unshown. `CommitReveal` circles need nothing from it.
 * The draw on MagicBlock's default VRF queue. No local oracle serves it (a request there went unanswered for 90 s), so the local runs used the queue of the local `vrf-oracle`, in a `local-vrf` build that refuses the default queue instead. The deployed build's draw, on the default queue, needs devnet.
-* What a failed `pay` action leaves behind (every action ran in these runs; the manual `pay` after it is the documented retry), and ephemeral accounts across a rollup restart.
+* Ephemeral accounts across a rollup restart: if they are dropped, so are an open round's bids (never published), and `seal` makes the book again (the program's side is a LiteSVM test).
+* The phone wallet's sign-and-send on a Seeker: what a real wallet answers, and whether one without `sign_and_send_transactions` answers "method not found" (-32601), as the protocol library would report it.
 * `chitd`'s loops (`runner.rs`, `main.rs`) against a cluster, its top-ups included; its login against the real private rollup endpoint.
 * The Worker deployed; Firebase; the two addresses that identify a Seeker Genesis Token (`worker/src/sgt.ts`), which are from memory of Solana Mobile's documentation and could not be checked without a cluster.
 * The Android app beyond its JavaScript: no APK (no Android SDK here; EAS needs an Expo account), no device. Mobile Wallet Adapter through `@wallet-ui/react-native-kit`, Privy's sign-in (Solana login and embedded wallets are still switched off in the Privy dashboard, and `in.ansht.chit` is not yet an allowed native app id), the session key on Hermes, the camera, notifications and the widget have never executed. The widget is not registered with a task handler.
@@ -218,7 +221,8 @@ services/chitd/    src/{main,config,ix,reporter,scheduler,runner,bots,push,tee,s
 worker/            src/{index,auth,coingecko,push,sgt}.ts  test/  wrangler.jsonc
 mobile/            the expo-kit-pinocchio template: src/app/ (routes)  src/lib/  src/widgets/  core/ (logic and its tests)
                    demo/ (the web demo)  metro.config.js  app.json  eas.json  README.md
-scripts/           {lib,deploy,local-e2e,devnet-e2e,spike-sealed}.mjs  mutate.py  mutate-chitd.py  secret-scan.sh  bundle-scan.sh
+scripts/           {lib,deploy,local-e2e,devnet-e2e,spike-sealed,spike-autocommit}.mjs  mutate.py  mutate-chitd.py  secret-scan.sh  bundle-scan.sh
+spikes/probe/      not Chit: the small program spike-autocommit.mjs drives (does the rollup commit on its own?)
 docs/              architecture.md  cost.md  runbook.md  screenshots/
 ```
 
