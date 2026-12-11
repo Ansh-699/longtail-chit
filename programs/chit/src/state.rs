@@ -164,6 +164,9 @@ pub const SEALING_COMMIT_REVEAL: u8 = 1;
 
 /// `Circle.flags` bit: a practice circle, on the valueless practice mint.
 pub const CIRCLE_PRACTICE: u8 = 4;
+/// `Circle.flags` bit: closed by `finish` after it stalled, before its last
+/// round (`round::unwind_circle`): no seat finished it.
+pub const CIRCLE_UNWOUND: u8 = 8;
 
 pub const SEAT_VACANT: u8 = 0;
 pub const SEAT_ACTIVE: u8 = 1;
@@ -282,6 +285,9 @@ pub struct Circle {
 impl Circle {
     pub fn practice(&self) -> bool {
         self.flags & CIRCLE_PRACTICE != 0
+    }
+    pub fn unwound(&self) -> bool {
+        self.flags & CIRCLE_UNWOUND != 0
     }
     pub fn has_alt(&self) -> bool {
         self.alt_index != NO_ALT

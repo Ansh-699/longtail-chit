@@ -8,7 +8,8 @@
     },
     "bps": 10000,
     "circleFlags": {
-      "practice": 4
+      "practice": 4,
+      "unwound": 8
     },
     "circlePrefund": "30000000",
     "crankSeed": "636869742d7469636b2d30303030303030303030303030303030303030303030",
@@ -20,6 +21,7 @@
     "maxSessionSeconds": 2592000,
     "minPeriod": 60,
     "minSeats": 3,
+    "minStall": 86400,
     "minWindow": 20,
     "mode": {
       "auction": 0,

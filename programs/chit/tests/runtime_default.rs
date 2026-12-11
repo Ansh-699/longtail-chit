@@ -582,3 +582,120 @@ fn a_closed_circle_cannot_come_back_to_pay_its_old_receipts() {
     world.close_receipt(&guarantor, &c).unwrap();
     assert!(!world.env.exists(&receipt(&c, &g)));
 }
+
+/// A circle that can never go on (here: no reference value comes, so no
+/// round opens) must not keep anyone's money. Once its next step is a
+/// period late, and at least a day, anyone's `finish` unwinds it: the
+/// winner's held payout and the pot go to the seats that have not won,
+/// everything else comes back to whoever put it in, to the atom.
+#[test]
+fn a_stalled_circle_unwinds_and_nothing_stays_locked() {
+    let mut world = World::local();
+    let t = terms(1, world.now());
+    let (c, members) = world.forming(&t, USDC, 2_000 * ONE);
+    let guarantor = world.wallet(100 * ONE);
+    world.guarantee(&guarantor, &c, 3, 40 * ONE).unwrap();
+    world.start(&c, [0; 32]).unwrap();
+    world.in_seat_order(&c);
+    world.activate(&c).unwrap();
+    world.seal(&c).unwrap();
+    world.fund(&c, &members, 500 * ONE);
+    let m = keys(&members);
+    // Round 1: nobody bids, seat 0 wins 400; a wallet with no finished
+    // circle has half of it held, a third of that released each round it
+    // pays on time.
+    world.round(&c, &[]);
+    assert_eq!(world.seat(&c, &m[0]).held[0], 200 * ONE);
+
+    // Round 2 is due, but no value is posted any more.
+    let stall = stalled_at(&world.circle(&c));
+    assert_eq!(stall, opens_at(&world.circle(&c)) + MIN_STALL);
+    world.env.set_time(stall - 1);
+    assert_err(world.tick(&c), Error::StaleRef);
+    assert_err(world.finish(&c), Error::TooEarly);
+    world.env.set_time(stall);
+    let stranger = world.env.funded(Keypair::new());
+    let ix = world.finish_ix(&c);
+    world.env.send(ix, &[&stranger]).expect("anyone unwinds it");
+    let circle = world.circle(&c);
+    assert_eq!(circle.status, STATUS_CLOSED);
+    assert!(circle.unwound());
+    let everyone: Vec<Address> = m.iter().copied().chain([guarantor.pubkey()]).collect();
+    world.assert_solvent(&c, &everyone);
+
+    // Seat 0: 500 - 100 + 200 free, its stake; the 200 held goes to the
+    // three others, 66.666666 each and the 2 atoms left to seat 1, the
+    // first of them in the draw.
+    let paid: Vec<u64> = m
+        .iter()
+        .map(|wallet| {
+            let before = world.balance(&c, wallet, 0);
+            world.pay(&c, wallet, 0).expect("pay");
+            world.balance(&c, wallet, 0) - before
+        })
+        .collect();
+    assert_eq!(
+        paid,
+        [
+            600 * ONE + STAKE,
+            400 * ONE + 66_666_668 + STAKE,
+            400 * ONE + 66_666_666 + STAKE,
+            400 * ONE + 66_666_666 + STAKE,
+        ]
+    );
+    // The guarantee was never used: all of it back.
+    let g = guarantor.pubkey();
+    let before = world.balance(&c, &g, 0);
+    world.pay(&c, &g, 0).unwrap();
+    assert_eq!(world.balance(&c, &g, 0) - before, 40 * ONE);
+    assert_eq!(world.vault_balance(&c, 0), 0, "the vault is empty");
+    assert_eq!(
+        paid.iter().sum::<u64>(),
+        4 * (500 * ONE + STAKE),
+        "every atom the members put in"
+    );
+
+    // Recorded as rounds, not as a finished circle; then it closes.
+    for seat in 0..4 {
+        world.record_seat(&c, seat).unwrap();
+    }
+    let record = world.record(&m[1]);
+    assert_eq!((record.circles_done, record.rounds_on_time), (0, 1));
+    world.close_receipt(&guarantor, &c).unwrap();
+    world.close_circle_as(&members[0], &c).unwrap();
+    assert!(!world.env.exists(&c));
+}
+
+/// A round that stays open and cannot settle: its pot, the dues every seat
+/// paid this round, goes to the seats that have not won.
+#[test]
+fn an_open_round_that_stalls_gives_its_pot_to_the_seats_that_have_not_won() {
+    let mut world = World::local();
+    let t = terms(1, world.now());
+    let (c, members) = circle_with(&mut world, &t, &[0, 1, 2, 3]);
+    let m = keys(&members);
+    world.round(&c, &[]);
+    world.open(&c);
+    assert_eq!(world.circle(&c).pot[0], 4 * DUE);
+    let stall = stalled_at(&world.circle(&c));
+    assert_eq!(stall, closes_at(&world.circle(&c)) + MIN_STALL);
+    world.env.set_time(stall - 1);
+    assert_err(world.finish(&c), Error::TooEarly);
+    world.env.set_time(stall);
+    world.finish(&c).expect("finish unwinds it");
+    world.assert_solvent(&c, &m);
+    // Seat 0 released 200 / 3 paying round 2 on time and forfeits the rest
+    // of its 200: 133.333334 and the pot of 400 go to seats 1 to 3,
+    // 177.777778 each.
+    let withdrawn: Vec<u64> = m.iter().map(|w| world.seat(&c, w).withdrawn[0]).collect();
+    assert_eq!(
+        withdrawn,
+        [
+            300 * ONE + 200 * ONE + 66_666_666 + STAKE,
+            300 * ONE + 177_777_778 + STAKE,
+            300 * ONE + 177_777_778 + STAKE,
+            300 * ONE + 177_777_778 + STAKE,
+        ]
+    );
+    assert_eq!(withdrawn.iter().sum::<u64>(), 4 * (500 * ONE + STAKE));
+}

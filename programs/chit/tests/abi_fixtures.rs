@@ -153,7 +153,7 @@ fn constants() -> Value {
         "phase": {"settled": PHASE_SETTLED, "open": PHASE_OPEN, "done": PHASE_DONE},
         "mode": {"auction": MODE_AUCTION, "lottery": MODE_LOTTERY},
         "sealing": {"tee": SEALING_TEE, "commitReveal": SEALING_COMMIT_REVEAL},
-        "circleFlags": {"practice": CIRCLE_PRACTICE},
+        "circleFlags": {"practice": CIRCLE_PRACTICE, "unwound": CIRCLE_UNWOUND},
         "seatStatus": {"vacant": SEAT_VACANT, "active": SEAT_ACTIVE, "defaulted": SEAT_DEFAULTED},
         "tier": {"new": TIER_NEW, "established": TIER_ESTABLISHED},
         "seatFlags": {"recorded": SEAT_RECORDED, "forced": SEAT_FORCED},
@@ -165,6 +165,7 @@ fn constants() -> Value {
         "maxDiscountBps": MAX_DISCOUNT_BPS, "maxLateBps": MAX_LATE_BPS,
         "minPeriod": MIN_PERIOD, "maxPeriod": MAX_PERIOD, "minWindow": MIN_WINDOW,
         "circlePrefund": s(CIRCLE_PREFUND), "slotsPerSecond": SLOTS_PER_SECOND,
+        "minStall": MIN_STALL,
     })
 }
 

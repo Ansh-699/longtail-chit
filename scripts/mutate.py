@@ -45,7 +45,7 @@ M = [
  ("round.rs", "            || seat.paid_round != circle.round\n", "", "best_bid: unpaid seat's bid counts"),
  ("round.rs", "            || seat.won != 0\n            || seat.paid_round", "            || seat.paid_round", "best_bid: a winner's bid counts"),
  ("round.rs", "(bid == discount && entry.at < at)", "(bid == discount && entry.at > at)", "best_bid: later bid wins a tie"),
- ("round.rs", "if circle.status != STATUS_ACTIVE || circle.phase != PHASE_DONE {", "if circle.status != STATUS_ACTIVE {", "finish: before the last round"),
+ ("round.rs", "    let done = circle.phase == PHASE_DONE;", "    let done = true;", "finish: before the last round"),
  ("round.rs", "    if !on_time {\n        seat.late = seat.late.saturating_add(1);\n        return Ok(());\n    }", "    if !on_time {\n        seat.late = seat.late.saturating_add(1);\n    }", "mark_paid: a late payer gets a release"),
  ("round.rs", "            || entry.value > u64::from(circle.max_discount_bps)\n", "", "best_bid: bid over the cap counts"),
  ("round.rs", "        } else if seat.won != 0 {\n            seat.status = SEAT_DEFAULTED;\n        } else if forced.is_none() {", "        } else if forced.is_none() {", "settle: a winner who cannot pay is forced again"),
@@ -108,6 +108,12 @@ M = [
  ("round.rs", "        circle_view.address().to_bytes(),\n        every as u64", "        [0; 32],\n        every as u64", "schedule: a crank nobody can cancel"),
  ("round.rs", "            if crank_view.owned_by(&crank::HYDRA_EPHEMERAL_PROGRAM_ID) {", "            if false {", "finish: the crank left running"),
  ("round.rs", "            if *crank_view.address() != crank::crank_address(circle_view.address(), &seed) {", "            if false {", "finish: any account as the crank"),
+ # Round 5: the way out of a circle that stalled.
+ ("round.rs", "    if !done && now()? < stalled_at(circle) {", "    if false {", "finish: unwinds before the stall"),
+ ("round.rs", "    due.saturating_add(circle.period.max(MIN_STALL))", "    due.saturating_add(circle.period)", "stalled_at: no day's floor"),
+ ("round.rs", "                    pool += u128::from(core::mem::take(&mut seat.held[k]));\n", "", "unwind: a winner keeps its held payout"),
+ ("round.rs", "            add(&mut circle.seat[first].bal[k], pool - share * count)?;\n", "", "unwind: what does not divide is lost"),
+ ("record.rs", "    } else if !unwound {", "    } else {", "record: an unwound circle counts as finished"),
 ]
 
 def sh(cmd, **kw):

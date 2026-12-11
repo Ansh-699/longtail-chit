@@ -466,6 +466,68 @@ pub fn finish_circle(circle: &mut Circle) -> Result<(), Error> {
     Ok(())
 }
 
+/// How long past its time the circle's next step (the round to open, or
+/// the open round to settle) must have waited before anyone can unwind it:
+/// a whole period, and never under a day, so an outage of the reporter or
+/// the rollup is not taken for a circle that can never go on.
+pub const MIN_STALL: i64 = 86_400;
+
+/// When an active circle that has not finished counts as stalled and
+/// `finish` unwinds it: [`MIN_STALL`] or a period, whichever is longer,
+/// after the round should have opened (phase Settled) or settled (phase
+/// Open).
+pub fn stalled_at(circle: &Circle) -> i64 {
+    let due = if circle.phase == PHASE_OPEN {
+        closes_at(circle)
+    } else {
+        opens_at(circle)
+    };
+    due.saturating_add(circle.period.max(MIN_STALL))
+}
+
+/// Unwinds an active circle that stalled before its last round, so that
+/// nothing stays locked in it, then closes it as [`finish_circle`] does.
+///
+/// 1. What every winner still holds back of its payout, the pot (this
+///    round's dues, if one is open) and the remainder kept for the next
+///    pot go, per token, in equal shares to the active seats that have not
+///    won: they paid into pots others took, and the held part is what was
+///    kept back for the winners' remaining dues. What does not divide goes
+///    to the first of them in drawn order.
+/// 2. Every seat's balance, held payout and stake become withdrawn, which
+///    `pay` sends on mainnet; an unused guarantee is its guarantor's again.
+///
+/// No round is played and nobody is charged. The circle is marked
+/// [`CIRCLE_UNWOUND`]: its records count no finished circle.
+pub fn unwind_circle(circle: &mut Circle) -> Result<(), Error> {
+    let waiting = |seat: &Seat| seat.status == SEAT_ACTIVE && seat.won == 0;
+    let count = circle.seat.iter().filter(|seat| waiting(seat)).count() as u64;
+    let first = circle.order[..circle.rounds as usize]
+        .iter()
+        .map(|&index| index as usize)
+        .find(|&index| waiting(&circle.seat[index]));
+    if let Some(first) = first {
+        for k in 0..TOKENS {
+            let mut pool = u128::from(core::mem::take(&mut circle.pot[k]))
+                + u128::from(core::mem::take(&mut circle.carry[k]));
+            for seat in circle.seat.iter_mut() {
+                if seat.status != SEAT_VACANT && seat.won != 0 {
+                    pool += u128::from(core::mem::take(&mut seat.held[k]));
+                    seat.release[k] = 0;
+                }
+            }
+            let pool = u64::try_from(pool).map_err(|_| overflow())?;
+            let share = pool / count;
+            for seat in circle.seat.iter_mut().filter(|seat| waiting(seat)) {
+                add(&mut seat.bal[k], share)?;
+            }
+            add(&mut circle.seat[first].bal[k], pool - share * count)?;
+        }
+    }
+    circle.flags |= CIRCLE_UNWOUND;
+    finish_circle(circle)
+}
+
 /// Both sides of the ledger identity for token `k`: what the circle holds,
 /// and what its members and guarantors put in and have not taken out.
 pub fn ledger(circle: &Circle, k: usize) -> (u128, u128) {
@@ -637,10 +699,18 @@ pub fn pay_due(program_id: &Address, accounts: &[AccountView], data: &mut Reader
 /// 22 `finish` (rollup; anyone): `[circle (w), book (w), config]`, then in
 /// rollup mode the commit tail, and for a circle with a crank `[crank (w),
 /// magic_vault (w), hydra_program]`. `book` is where the bids go
-/// (`state::bids_seed`). After the last round: releases stakes and held
-/// payouts into what `pay` owes each member, empties the book, cancels the
-/// crank and commits and undelegates the circle. The book is not
-/// committed: in a rollup it is ephemeral and cannot be.
+/// (`state::bids_seed`); any account in a rollup circle that was never
+/// sealed. After the last round: releases stakes and held payouts into
+/// what `pay` owes each member, empties the book, cancels the crank and
+/// commits and undelegates the circle. The book is not committed: in a
+/// rollup it is ephemeral and cannot be.
+///
+/// The way out of a circle that can never go on (its book could not be
+/// made, no reference value comes, nobody can pay its commits): once it has
+/// stalled ([`stalled_at`]: its next step a period late, and at least a
+/// day), the same `finish` unwinds it ([`unwind_circle`]) and hands it back
+/// the same way, so stakes, guarantees and balances are never locked in
+/// it for good.
 ///
 /// The crank's `tick` could only fail once the circle is closed, and Hydra
 /// would retry it until it parked it, its rent in it for good; the circle
@@ -652,18 +722,29 @@ pub fn finish(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
     };
     let config = load_config(config, program_id)?;
     let circle = load_circle_mut(circle_view, program_id)?;
-    if circle.status != STATUS_ACTIVE || circle.phase != PHASE_DONE {
+    if circle.status != STATUS_ACTIVE {
         return Err(Error::NotActive.into());
     }
-    let book = load_bids_mut(
-        book_view,
-        circle_view.address(),
-        &circle.seal_nonce,
-        program_id,
-        config.rollup(),
-    )?;
-    sealed::clear(book, 0);
-    finish_circle(circle)?;
+    let done = circle.phase == PHASE_DONE;
+    if !done && now()? < stalled_at(circle) {
+        return Err(Error::TooEarly.into());
+    }
+    // A rollup circle that was never sealed has no book.
+    if !config.rollup() || circle.seal_nonce != [0; 8] {
+        let book = load_bids_mut(
+            book_view,
+            circle_view.address(),
+            &circle.seal_nonce,
+            program_id,
+            config.rollup(),
+        )?;
+        sealed::clear(book, 0);
+    }
+    if done {
+        finish_circle(circle)?;
+    } else {
+        unwind_circle(circle)?;
+    }
     if config.rollup() {
         let commit = Commit::parse(rest, circle_view, &config.validator)?;
         let (id, bump) = (circle.id.to_le_bytes(), [circle.bump]);
@@ -792,7 +873,7 @@ pub fn schedule(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::boxed::Box;
+    use std::{boxed::Box, vec::Vec};
 
     const USD: i64 = 1_000_000_000_000; // 1 USDC per unit
     const DUE: u64 = 100_000_000; // 100 USDC
@@ -1407,6 +1488,114 @@ mod tests {
         // guarantee stays for the guarantor.
         assert_eq!(total, 3 * 350_000_000);
         assert_eq!(t.circle.seat[1].guarantee, 80_000_000);
+    }
+
+    #[test]
+    fn a_circle_stalls_a_period_after_its_next_step_and_never_within_a_day() {
+        let mut c = circle(4, 0);
+        // Round 1 due at 1,000; periods of 600 s, so the day is the wait.
+        assert_eq!(stalled_at(&c), 1_000 + MIN_STALL);
+        c.period = 40 * 86_400;
+        assert_eq!(stalled_at(&c), 1_000 + 40 * 86_400);
+        // An open round stalls a period after its window closes.
+        c.phase = PHASE_OPEN;
+        c.round_open_at = 5_000;
+        assert_eq!(stalled_at(&c), 5_000 + 400 + 40 * 86_400);
+        // Round 3, not open yet: due two periods after the start.
+        c.phase = PHASE_SETTLED;
+        c.round = 3;
+        assert_eq!(stalled_at(&c), 1_000 + 2 * 40 * 86_400 + 40 * 86_400);
+    }
+
+    #[test]
+    fn unwinding_gives_the_held_payouts_and_the_pot_to_the_seats_that_have_not_won() {
+        // Four seats of 500 and a stake of 50. Round 1: seat 0 wins 400 at
+        // no discount, a new wallet, so half is held.
+        let mut t = Table::new(4, 500_000_000);
+        for seat in t.circle.seat.iter_mut().take(4) {
+            seat.tier = TIER_NEW;
+            seat.stake = 50_000_000;
+            seat.credited[0] += 50_000_000;
+        }
+        t.circle.seat[2].guarantee = 30_000_000;
+        t.circle.guaranteed = 30_000_000;
+        t.open();
+        t.settle();
+        assert_eq!(t.circle.seat[0].held[0], 200_000_000);
+        // Round 2 opens and everyone pays: 400 in the pot. Then it stalls.
+        t.open();
+        assert_eq!(t.circle.pot[0], 400_000_000);
+        unwind_circle(&mut t.circle).unwrap();
+        balanced(&t.circle);
+        assert_eq!(t.circle.status, STATUS_CLOSED);
+        assert!(t.circle.unwound());
+        // Round 2's on-time payment released seat 0 its first slice, 200 / 3,
+        // so it still holds 133.333334. The pool is that and the pot, 400:
+        // 533.333334 for the three seats that have not won, 177.777778 each.
+        let withdrawn: Vec<u64> = t.circle.seat[..4].iter().map(|s| s.withdrawn[0]).collect();
+        // Seat 0: 500 - 100 - 100 + 200 free + 66.666666 released + its
+        // stake. Seats 1 to 3: 500 - 100 - 100 + 177.777778 + their stake.
+        assert_eq!(
+            withdrawn,
+            [616_666_666, 527_777_778, 527_777_778, 527_777_778]
+        );
+        assert_eq!(withdrawn.iter().sum::<u64>(), 4 * 550_000_000, "every atom");
+        assert!(t.circle.seat[..4]
+            .iter()
+            .all(|s| (s.bal, s.held, s.release, s.stake) == ([0; 2], [0; 2], [0; 2], 0)));
+        assert_eq!((t.circle.pot, t.circle.carry), ([0; 2], [0; 2]));
+        // The guarantee is the guarantor's again.
+        assert_eq!(t.circle.seat[2].guarantee, 30_000_000);
+    }
+
+    #[test]
+    fn what_does_not_divide_goes_to_the_first_waiting_seat_in_drawn_order() {
+        let mut t = Table::new(4, 500_000_000);
+        t.circle.order[..4].copy_from_slice(&[2, 0, 3, 1]);
+        t.open();
+        // Seat 2 bids 1 bps: a dividend of 40,000 for three seats, 13,333
+        // each and one atom carried to the next pot.
+        bid(&mut t.book, 2, 1, 2_000);
+        t.settle();
+        assert_eq!(t.circle.last_winner, 2);
+        assert_eq!(t.circle.carry[0], 1);
+        // Established: 20% of 399.96 held.
+        assert_eq!(t.circle.seat[2].held[0], 79_992_000);
+        let before: Vec<u64> = t.circle.seat[..4].iter().map(|s| s.bal[0]).collect();
+        unwind_circle(&mut t.circle).unwrap();
+        balanced(&t.circle);
+        // 79.992 and the carried atom among seats 0, 1 and 3: 26.664 each,
+        // and the atom over to seat 0, first of them in the draw.
+        let got: Vec<u64> = (0..4)
+            .map(|i| t.circle.seat[i].withdrawn[0] - before[i])
+            .collect();
+        assert_eq!(got, [26_664_001, 26_664_000, 0, 26_664_000]);
+        let total: u64 = t.circle.seat[..4].iter().map(|s| s.withdrawn[0]).sum();
+        assert_eq!(total, 4 * 500_000_000, "every atom");
+    }
+
+    #[test]
+    fn a_forced_winner_forfeits_what_was_held_for_its_rounds() {
+        let mut t = Table::new(3, 0);
+        // Seats 1 and 2 pay; seat 0 has nothing and is forced to win.
+        t.circle.seat[1].bal[0] = 300_000_000;
+        t.circle.seat[2].bal[0] = 300_000_000;
+        t.circle.seat[1].credited[0] = 300_000_000;
+        t.circle.seat[2].credited[0] = 300_000_000;
+        t.open();
+        let outcome = t.settle();
+        assert!(outcome.forced && outcome.winner == 0);
+        let held = t.circle.seat[0].held[0];
+        assert!(held > 0);
+        unwind_circle(&mut t.circle).unwrap();
+        balanced(&t.circle);
+        assert_eq!(t.circle.seat[0].withdrawn[0], t.circle.seat[0].bal[0]);
+        assert_eq!(
+            t.circle.seat[0].withdrawn[0], 0,
+            "nothing of its held payout"
+        );
+        let total: u64 = t.circle.seat[..3].iter().map(|s| s.withdrawn[0]).sum();
+        assert_eq!(total, 600_000_000);
     }
 
     #[test]

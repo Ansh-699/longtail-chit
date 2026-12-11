@@ -1376,6 +1376,52 @@ fn a_finish_with_no_crank_cancels_nothing() {
     assert!(recorded_calls(&meta, &HYDRA).is_empty());
 }
 
+/// The way out in a rollup: a circle whose book could never be made (it
+/// was never sealed) unwinds once stalled, with no book, and goes back to
+/// mainnet like a finished one; a running one cancels its crank as well.
+#[test]
+fn a_stalled_circle_unwinds_and_returns_to_mainnet() {
+    let mut world = world(Dlp::Mock).unwrap();
+    let t = terms(1, world.now());
+    let (c, members) = delegated(&mut world, &t, 1_000 * ONE);
+    let m = keys(&members);
+    assert_eq!(world.seal_nonce(&c), [0; 8], "never sealed");
+    world.env.set_time(stalled_at(&world.circle(&c)) - 1);
+    assert_err(world.finish(&c), Error::TooEarly);
+    world.env.set_time(stalled_at(&world.circle(&c)));
+    let meta = world.finish(&c).expect("finish unwinds it");
+    let calls = magic_calls(&meta);
+    assert_eq!(calls.len(), 1);
+    assert_commit_accounts(&calls[0], &c);
+    assert_eq!(calls[0].undelegated(), [c]);
+    let circle = world.circle(&c);
+    assert!(circle.unwound() && circle.status == STATUS_CLOSED);
+    // Nothing was credited in the rollup: every deposit comes back on
+    // mainnet as uncredited, every stake as withdrawn.
+    world.env.leave_rollup(&[c]);
+    for wallet in &m {
+        world.pay(&c, wallet, 0).unwrap();
+        assert_eq!(world.balance(&c, wallet, 0), 1_000 * ONE);
+    }
+    assert_eq!(world.vault_balance(&c, 0), 0);
+
+    // Sealed, a crank, a round played, then the reference stops.
+    let (mut world, c, _) = running();
+    world.schedule(&c).unwrap();
+    world.round(&c, &[]);
+    let crank = world.crank_of(&c);
+    world.env.install(crank, vec![1; 422], HYDRA);
+    world.env.set_time(stalled_at(&world.circle(&c)));
+    let meta = world.finish(&c).expect("finish unwinds it");
+    assert_eq!(
+        recorded_calls(&meta, &HYDRA).len(),
+        1,
+        "the crank cancelled"
+    );
+    assert_eq!(magic_calls(&meta)[0].undelegated(), [c]);
+    assert!(world.circle(&c).unwound());
+}
+
 #[test]
 fn local_mode_has_no_crank() {
     let mut world = World::local();

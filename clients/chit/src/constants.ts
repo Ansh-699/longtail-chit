@@ -56,7 +56,8 @@ export const CONSTANTS = {
   phase: { settled: 0, open: 1, done: 2 },
   mode: { auction: 0, lottery: 1 },
   sealing: { tee: 0, commitReveal: 1 },
-  circleFlags: { practice: 4 },
+  /** `unwound`: closed by `finish` after it stalled, before its last round. */
+  circleFlags: { practice: 4, unwound: 8 },
   seatStatus: { vacant: 0, active: 1, defaulted: 2 },
   tier: { new: 0, established: 1 },
   seatFlags: { recorded: 1, forced: 2 },
@@ -81,6 +82,8 @@ export const CONSTANTS = {
   /** Lamports `create_circle` adds to the circle in rollup mode. */
   circlePrefund: "30000000",
   slotsPerSecond: 20,
+  /** Seconds, at least, a circle's next step must be late before `finish` unwinds it (or a period, if longer). */
+  minStall: 86400,
 } as const;
 
 export const { status: STATUS, phase: PHASE, mode: MODE, sealing: SEALING, seatStatus: SEAT_STATUS, tier: TIER, action: ACTION } = CONSTANTS;

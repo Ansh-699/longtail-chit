@@ -427,7 +427,13 @@ impl Chit {
     /// `crank` is the circle's `crank_nonce`: a circle with a crank sends
     /// it along, to be cancelled and its rent returned to the circle.
     pub fn finish(&self, circle: &Pubkey, nonce: &Nonce, crank: &Nonce) -> Instruction {
-        let mut accounts = vec![w(*circle), w(self.bids(circle, nonce)), r(self.config())];
+        // A rollup circle that was never sealed has no book: any account.
+        let book = if self.rollup() && *nonce == [0; 8] {
+            r(SYSTEM)
+        } else {
+            w(self.bids(circle, nonce))
+        };
+        let mut accounts = vec![w(*circle), book, r(self.config())];
         accounts.extend(self.commit_tail());
         if self.rollup() && *crank != [0; 8] {
             accounts.extend([

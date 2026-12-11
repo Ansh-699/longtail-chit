@@ -10,7 +10,7 @@
 use chit::{
     circle::ready,
     custody::{member_seat, owed},
-    round::{closes_at, opens_at},
+    round::{closes_at, opens_at, stalled_at},
     state::*,
 };
 use feed_kit::solana::Pubkey;
@@ -190,6 +190,12 @@ pub fn decide(view: &View) -> Vec<Action> {
     let Some(circle) = running.filter(|circle| circle.status == STATUS_ACTIVE) else {
         return actions;
     };
+    // It can never go on (`round::stalled_at`): `finish` unwinds it, so
+    // nothing stays locked in it.
+    if circle.phase != PHASE_DONE && view.now >= stalled_at(circle) {
+        actions.push(Action::Finish);
+        return actions;
+    }
     let Some(live) = view.live else {
         // Nothing else works without `Live` (a rollup restart drops it).
         actions.push(Action::Seal {
@@ -382,6 +388,35 @@ mod tests {
             receipts: &receipts,
         };
         assert_eq!(decide(&view), [Action::Schedule]);
+    }
+
+    #[test]
+    fn a_stalled_circle_is_unwound() {
+        let (mut circle, receipts) = (circle(), receipts());
+        // Round 1 due at 9,000 and never opened: a day later it is
+        // unwound, with `Live` or without (never sealed).
+        let stall = 9_000 + chit::round::MIN_STALL;
+        assert_eq!(
+            rollup(&circle, Some(&live(0)), &receipts, stall - 1),
+            [Action::Tick]
+        );
+        assert_eq!(
+            rollup(&circle, Some(&live(0)), &receipts, stall),
+            [Action::Finish]
+        );
+        assert_eq!(rollup(&circle, None, &receipts, stall), [Action::Finish]);
+        // An open round that never settled: a day after its window.
+        circle.phase = PHASE_OPEN;
+        circle.round_open_at = 9_010;
+        assert_eq!(
+            rollup(
+                &circle,
+                Some(&live(1)),
+                &receipts,
+                9_410 + chit::round::MIN_STALL
+            ),
+            [Action::Finish]
+        );
     }
 
     #[test]

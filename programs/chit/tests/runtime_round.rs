@@ -630,12 +630,13 @@ fn a_circle_runs_to_its_end() {
     let t = terms(1, world.now());
     let (c, members) = funded(&mut world, &t, 500 * ONE);
     let m = keys(&members);
-    assert_err(world.finish(&c), Error::NotActive);
+    // Not done, and not stalled.
+    assert_err(world.finish(&c), Error::TooEarly);
 
     world.round(&c, &[(&members[3], 2_000)]);
     world.round(&c, &[(&members[1], 500), (&members[2], 500)]);
     world.round(&c, &[]);
-    assert_err(world.finish(&c), Error::NotActive);
+    assert_err(world.finish(&c), Error::TooEarly);
     // The last round has one seat left; its bid costs it nothing.
     world.round(&c, &[(&members[2], 3_000)]);
 

@@ -543,6 +543,37 @@ impl Walk {
         self.commit();
         self.land();
         self.check(STEPS + guard);
+        self.pay_everyone_and_close(STEPS + guard + 1);
+    }
+
+    /// Stops the circle where it is: no value is posted any more, and once
+    /// it has stalled anyone's `finish` unwinds it. Then everyone is paid
+    /// and nothing is left, as at the end of a whole circle. False when the
+    /// circle had already played its last round.
+    fn unwind(&mut self, step: usize) -> bool {
+        let c = self.c;
+        let circle = self.world.circle(&c);
+        if circle.phase == PHASE_DONE {
+            return false;
+        }
+        self.world
+            .env
+            .set_time(stalled_at(&circle).max(self.world.now()));
+        self.world
+            .finish(&c)
+            .expect("finish unwinds a stalled circle");
+        assert!(self.world.circle(&c).unwound());
+        self.commit();
+        self.land();
+        self.check(step);
+        self.pay_everyone_and_close(step + 1);
+        true
+    }
+
+    /// Pays every wallet what the closed circle owes, checks both vaults are
+    /// empty to the atom and every receipt has exactly its due, and closes.
+    fn pay_everyone_and_close(&mut self, step: usize) {
+        let c = self.c;
         let mut wallets: Vec<Address> = self.members.iter().map(|m| m.pubkey()).collect();
         wallets.extend(self.guarantor.as_ref().map(|g| g.pubkey()));
         for wallet in &wallets {
@@ -550,7 +581,7 @@ impl Walk {
                 self.pay(wallet, k);
             }
         }
-        self.check(STEPS + guard + 1);
+        self.check(step);
         let closed = self.world.circle(&c);
         for k in 0..TOKENS {
             assert_eq!(
@@ -586,6 +617,33 @@ fn run(seed: u64) -> Stats {
     }
     walk.finish();
     walk.stats
+}
+
+/// A circle that stalls part way through (no more reference values) and is
+/// unwound by `finish`: the vaults still cover every claim, and empty to the
+/// atom once everyone is paid.
+#[test]
+fn a_stalled_circle_unwinds_to_the_atom_across_random_histories() {
+    let mut unwound = 0;
+    for seed in [5u64, 6, 8, 11, 13, 21, 34, 55] {
+        let mut walk = Walk::new(seed);
+        walk.check(0);
+        let steps = 20 + (seed as usize * 7) % 100;
+        for step in 1..=steps {
+            walk.step();
+            walk.check(step);
+        }
+        if walk.unwind(steps + 1) {
+            unwound += 1;
+        } else {
+            walk.finish();
+        }
+        println!("seed {seed}: {steps} steps, {:?}", walk.stats);
+    }
+    assert!(
+        unwound >= 6,
+        "{unwound} of 8 stalled before their last round"
+    );
 }
 
 #[test]

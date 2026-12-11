@@ -11,8 +11,8 @@ pub use chit::{
     opcode::*,
     reference::{MAX_REF_AGE, PRICE_SCALE},
     round::{
-        alt_amount, closes_at, late_fee, ledger, opens_at, reveals_at, tick_seconds, CRANK_SEED,
-        QUIET,
+        alt_amount, closes_at, late_fee, ledger, opens_at, reveals_at, stalled_at, tick_seconds,
+        CRANK_SEED, MIN_STALL, QUIET,
     },
     sealed::{commitment, permission_address},
     session::{ACTION_BID, ACTION_PAY, ACTION_WITHDRAW, ALL_ACTIONS, MAX_SESSION_SECONDS},
@@ -836,7 +836,13 @@ impl World {
     /// `finish`; in rollup mode a circle with a crank sends it along, to be
     /// cancelled.
     pub fn finish_ix(&self, c: &Address) -> Instruction {
-        let mut accounts = vec![w(*c), w(self.book_of(c)), r(config())];
+        // A rollup circle that was never sealed has no book: any account.
+        let book = if self.rollup() && self.seal_nonce(c) == [0; 8] {
+            r(SYSTEM)
+        } else {
+            w(self.book_of(c))
+        };
+        let mut accounts = vec![w(*c), book, r(config())];
         accounts.extend(self.commit_tail());
         if self.rollup() && self.circle(c).crank_nonce != [0; 8] {
             accounts.extend([w(self.crank_of(c)), w(MAGIC_VAULT), r(HYDRA)]);

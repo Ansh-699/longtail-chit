@@ -54,15 +54,16 @@ pub fn attest(program_id: &Address, accounts: &[AccountView], data: &mut Reader)
     Ok(())
 }
 
-/// Adds a seat's counters to its wallet's record.
-pub fn fold(record: &mut Record, seat: &Seat) {
+/// Adds a seat's counters to its wallet's record. A circle that was unwound
+/// (`unwound`) counts its rounds, and any default, but no finished circle.
+pub fn fold(record: &mut Record, seat: &Seat, unwound: bool) {
     let add = |total: &mut u32, count: u8| *total = total.saturating_add(u32::from(count));
     add(&mut record.rounds_on_time, seat.on_time);
     add(&mut record.rounds_late, seat.late);
     add(&mut record.covered, seat.covered);
     if seat.status == SEAT_DEFAULTED {
         add(&mut record.defaults, 1);
-    } else {
+    } else if !unwound {
         add(&mut record.circles_done, 1);
     }
 }
@@ -83,6 +84,7 @@ pub fn record(program_id: &Address, accounts: &[AccountView], data: &mut Reader)
     if circle.practice() {
         return Err(Error::NotEligible.into());
     }
+    let unwound = circle.unwound();
     let seat = circle
         .seat
         .get_mut(index)
@@ -92,7 +94,7 @@ pub fn record(program_id: &Address, accounts: &[AccountView], data: &mut Reader)
         return Err(Error::NothingOwed.into());
     }
     let record = load_mut::<Record, 2>(record, &[RECORD_SEED, &seat.member], program_id)?;
-    fold(record, seat);
+    fold(record, seat, unwound);
     seat.flags |= SEAT_RECORDED;
     Ok(())
 }
@@ -109,7 +111,7 @@ mod tests {
         seat.on_time = 9;
         seat.late = 2;
         seat.covered = 1;
-        fold(&mut record, &seat);
+        fold(&mut record, &seat, false);
         assert_eq!(
             (
                 record.circles_done,
@@ -122,11 +124,11 @@ mod tests {
         );
         // A default counts against the wallet and not as a finished circle.
         seat.status = SEAT_DEFAULTED;
-        fold(&mut record, &seat);
+        fold(&mut record, &seat, false);
         assert_eq!((record.circles_done, record.defaults), (1, 1));
         assert_eq!(record.rounds_on_time, 18);
         record.rounds_late = u32::MAX;
-        fold(&mut record, &seat);
+        fold(&mut record, &seat, false);
         assert_eq!(record.rounds_late, u32::MAX, "saturates");
     }
 }
