@@ -85,8 +85,9 @@ Measured as in round 3 below (`scripts/local-e2e.mjs --send --out <file>` under 
 | Run | Checks |
 | --- | --- |
 | `--sealing tee` (manual ticks, private rollup door), at `c79277a` | 43 of 43 |
+| `--sealing commit-reveal --crank hydra` with `LOCAL_ROLLUP_CRANKER=1` (private rollup door started too), at `7332c88` | 42 of 42 |
 
-**The book of bids** is an ephemeral account now. `seal` took 61,184 lamports from a Tee circle: `Live` 3,968, the book 53,120, its permission 4,096 (a commit and reveal circle has no permission). The book holds no lamports itself; Solana had no account at its address after each round with bids in it (two bids in round 1, one in round 2), and the mainnet book stayed empty. Another member and the bidder read it through the door as an account that does not exist, as before.
+**The book of bids** is an ephemeral account now. `seal` took 61,184 lamports from a Tee circle (`Live` 3,968, the book 53,120, its permission 4,096) and 57,088 from a commit and reveal one, which has no permission. The book holds no lamports itself; Solana had no account at its address after each round with bids in it (two bids in round 1, one in round 2), and the mainnet book stayed empty. Another member and the bidder read it through the door as an account that does not exist, as before.
 
 **A pay action that fails.** C's token account was frozen (the run's USDC has a freeze authority, as real USDC does) before C asked for 1 USDC:
 
@@ -96,6 +97,7 @@ Measured as in round 3 below (`scripts/local-e2e.mjs --send --out <file>` under 
 | The commit | sent again without the action: C's withdrawal was on mainnet 610 ms after the request (a commit whose action runs: 204 ms) |
 | Left behind | nothing paid, the receipt's `paid` and the vault unchanged: the 1 USDC stays owed |
 | Charged to the circle | 6,000 lamports, as for a commit whose action runs |
+| Spent by the rollup's own fee payer on Solana | the validator identity's balance fell 370,000 lamports over C's withdrawal (the failed attempt and the commit sent again), against 245,000 over A's, whose action ran (commit and reveal run) |
 | A retry by the rollup | none, in the 3 s after the account was thawed |
 | `pay` while still frozen | refused (AccountFrozen); its sender paid the 5,000 lamport fee all the same |
 | `pay` after the thaw | exactly the 1 USDC; a second `pay` sent nothing |
@@ -104,7 +106,9 @@ So a failed action costs no money and loses no state: what it should have paid w
 
 **The VRF fee is not returned.** `start` cost its payer 505,000 lamports (500,000 into the queue and the 5,000 fee). When the callback drew the order, the payer got nothing back, the queue paid the 500,000 out, and the local oracle's balance rose by 485,000 (the fee, less what its callback transaction cost it). Whoever sends `start` pays 0.000505 SOL per circle for the draw.
 
-**How long each hop took** (Tee run): a top-up to the sponsor 204 ms, to the circle 102 ms; the VRF callback 406 ms after `start`; the settlement on mainnet 4 ms after this client saw the settling tick confirmed; the `pay` action's tokens 204 ms after `request_withdrawal`; a commit whose action failed 610 ms; the circle back with the program 519 ms after `finish`. The circle went in holding 72,650,880 lamports, took the 20,000,000 top-up, spent 73,184 (61,184 at `seal` and 6,000 for each withdrawal's commit; the settlements and the finish cost nothing) and came back holding 92,577,696, all of it the organiser's at `close_circle`.
+**The crank runs once an interval from one interval out.** `schedule` in rollup slot 303 asked for `tick` every 200 slots; the crank's header said its first run was at 503, and Hydra's cranker triggered it at 503, 703, 903 and so on to 3503, 16 times, 10.0 s apart, with no run at schedule time (round 3, with start slot 0, saw two). The circle paid the crank's 15,392 lamports of ephemeral rent and nothing per run. Round 1 opened 12 s after it was due (the first run came an interval after scheduling), rounds 2 and 3 two seconds after, and each settled within a second of its window closing.
+
+**How long each hop took** (Tee run; the commit and reveal run with the crank in brackets where it differs): a top-up to the sponsor 204 ms, to the circle 102 ms (203); the VRF callback 406 ms after `start`; the settlement on mainnet 4 ms after this client saw the settling tick confirmed (2 ms after it saw the crank's settlement); the `pay` action's tokens 204 ms after `request_withdrawal` (304); a commit whose action failed 610 ms (611); the circle back with the program 519 ms after `finish` (305). The circle went in holding 72,650,880 lamports, took the 20,000,000 top-up, spent 73,184 in the Tee run (61,184 at `seal` and 6,000 for each withdrawal's commit; the settlements and the finish cost nothing) or 84,480 in the commit and reveal run with the crank (57,088, the crank's 15,392 and the two withdrawals), and came back holding exactly the rest (92,577,696 and 92,566,400), all of it the organiser's at `close_circle`.
 
 ## On a local rollup (10 Dec 2026, round 3)
 

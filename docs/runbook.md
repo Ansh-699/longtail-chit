@@ -4,7 +4,7 @@ Nothing here has been done on devnet yet: there is no deployment. These are the 
 
 ## Before devnet: a local rollup
 
-`scripts/local-e2e.mjs` runs a whole circle against MagicBlock's own validators on this machine: fresh wallets, the VRF draw, delegation, a sealed book read through the query filtering service, three rounds, a withdrawal and its post-commit action, the finish, payouts, records and close. On 11 Dec 2026 it passed with `--sealing tee` (43 of 43, a failing pay action and the retry included; numbers in [cost.md](cost.md), "On a local rollup"); the counts below are round 3's (10 Dec). A run longer than 2 minutes sets `LOCAL_ROLLUP_MINUTES` to its length (about 6 here, 8 with the crank), so the launcher's free-space guard counts the Solana validator's ledger growth; exit 74 means the disk watchdog stopped the run, not a failed check:
+`scripts/local-e2e.mjs` runs a whole circle against MagicBlock's own validators on this machine: fresh wallets, the VRF draw, delegation, a sealed book read through the query filtering service, three rounds, a withdrawal and its post-commit action, the finish, payouts, records and close. Each command ends with what it last passed (numbers in [cost.md](cost.md), "On a local rollup"); the 11 Dec runs include a pay action that fails and its retry. A run longer than 2 minutes sets `LOCAL_ROLLUP_MINUTES` to its length (a run here takes 4 to 6 minutes), so the launcher's free-space guard counts the Solana validator's ledger growth; exit 74 means the disk watchdog stopped the run, not a failed check:
 
 ```sh
 export CARGO_TARGET_DIR=<a target directory> CARGO_INCREMENTAL=0
@@ -13,13 +13,15 @@ ID=$(solana-keygen pubkey target/e2e/chit-keypair.json)
 solana-keygen new --no-bip39-passphrase --silent -o target/e2e/authority.json      # the upgrade authority, also throwaway
 AUTHORITY=target/e2e/authority.json
 CHIT_PROGRAM_ID=$ID cargo build-sbf --manifest-path programs/chit/Cargo.toml --features bpf-entrypoint,local-vrf --sbf-out-dir target/e2e
-export LOCAL_ROLLUP_DIR=<a directory outside the repository, on a disk with 8.6 GB free>
+export LOCAL_ROLLUP_DIR=<a directory outside the repository, on a disk with 10 GB free> LOCAL_ROLLUP_MINUTES=10
 LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base ../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so@$AUTHORITY" -- \
-  node scripts/local-e2e.mjs --program "$ID" --authority "$AUTHORITY" --send                            # 33 of 33
-LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base ../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so@$AUTHORITY" -- \
-  node scripts/local-e2e.mjs --program "$ID" --authority "$AUTHORITY" --send --sealing commit-reveal    # 29 of 29
+  node scripts/local-e2e.mjs --program "$ID" --authority "$AUTHORITY" --send                            # 43 of 43 (11 Dec)
 LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base LOCAL_ROLLUP_CRANKER=1 ../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so@$AUTHORITY" -- \
-  node scripts/local-e2e.mjs --program "$ID" --authority "$AUTHORITY" --send --crank hydra              # 34 of 34
+  node scripts/local-e2e.mjs --program "$ID" --authority "$AUTHORITY" --send --sealing commit-reveal --crank hydra   # 42 of 42 (11 Dec)
+LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base ../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so@$AUTHORITY" -- \
+  node scripts/local-e2e.mjs --program "$ID" --authority "$AUTHORITY" --send --sealing commit-reveal    # 29 of 29 (10 Dec)
+LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base LOCAL_ROLLUP_CRANKER=1 ../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so@$AUTHORITY" -- \
+  node scripts/local-e2e.mjs --program "$ID" --authority "$AUTHORITY" --send --crank hydra              # 34 of 34 (10 Dec)
 ```
 
 `local-rollup.sh` starts the base validator, the rollup, the query filtering service on 6699 (`LOCAL_ROLLUP_PRIVATE=1`), the VRF oracle on Solana (`LOCAL_ROLLUP_VRF=base`) and Hydra's crank runner (`LOCAL_ROLLUP_CRANKER=1`), runs the script and removes the ledgers. The rollup preallocates 8.1 GB. The VRF oracle is required (only the VRF program signs the draw); `--crank manual`, the default, sends `tick` itself instead of the crank. `--out <file>` writes every check, the fee payers' balances at each step and the latencies. Every helper logs at `RUST_LOG` (default info) into `LOCAL_ROLLUP_DIR`. Exit code 1 means a check failed; each prints PASS or FAIL with what it saw.
