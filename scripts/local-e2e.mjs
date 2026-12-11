@@ -457,6 +457,17 @@ check(
 );
 check("the commit carrying the failed action still reached mainnet", landed, landed ? `C's withdrawn on mainnet ${beforeC.withdrawn} -> ${await withdrawnC()}` : `still ${await withdrawnC()}`);
 await snap("after C's withdrawal (its action failed)", { circle });
+// A retry while the account is still frozen (chitd sends pay every pass): refused, and its sender still pays the fee.
+const early = await onMainnet("pay C by hand while its account is frozen", [await chit.pay(program, { circle, wallet: C.address, mint: usdc, k: 0 })], admin).then(
+  () => null,
+  (error) => error,
+);
+const earlyFee = early?.signature ? (await l1.getTransaction(early.signature, { encoding: "json", maxSupportedTransactionVersion: 0, commitment: "confirmed" }).send())?.meta?.fee : null;
+check(
+  "a retry while the account is frozen is refused by the token program (AccountFrozen) and changes nothing",
+  o.send && early?.code === 17 && (await tokens(ataC)) === beforeC.tokens && (await paidC()) === beforeC.paid,
+  `refused with ${early?.code ?? "nothing"}, landed with a fee of ${earlyFee} lamports to its sender`,
+);
 await onMainnet("thaw C's token account", [await freezing(C.address, true)], admin);
 if (o.send) await wait(3_000);
 check("nothing retried the action on its own once the account could take it", o.send && (await tokens(ataC)) === beforeC.tokens, `${o.send ? await tokens(ataC) : ""}`);
