@@ -10,7 +10,8 @@
 //! | `Receipt` | `"receipt", circle, wallet` | 112 | mainnet only |
 //! | vault (SPL token account) | `"vault", circle, mint` | 165 | mainnet, its own authority |
 //! | `Circle` | `"circle", organiser, id u64 LE` | 6,000 | delegated at `activate` |
-//! | `Book` | `"book", circle` | 1,600 | delegated at `activate`, private |
+//! | `Book` | `"book", circle` | 1,600 | mainnet only, never delegated: the bids in local mode |
+//! | `Book` | `"bids", circle` | 1,600 | rollup only (ephemeral, made by `seal`): the bids, private in a Tee circle |
 //! | `Ref` | `"ref"` | 1,040 | rollup only (ephemeral) |
 //! | `Live` | `"live", circle` | 64 | rollup only (ephemeral) |
 
@@ -28,6 +29,7 @@ pub const RECEIPT_SEED: &[u8] = b"receipt";
 pub const VAULT_SEED: &[u8] = b"vault";
 pub const CIRCLE_SEED: &[u8] = b"circle";
 pub const BOOK_SEED: &[u8] = b"book";
+pub const BIDS_SEED: &[u8] = b"bids";
 pub const REF_SEED: &[u8] = b"ref";
 pub const LIVE_SEED: &[u8] = b"live";
 
@@ -303,8 +305,17 @@ impl Entry {
     }
 }
 
-/// The bids of the open round, indexed by seat. In the private rollup it
-/// carries a permission with no members, so only this program reads it.
+/// The bids of the open round, indexed by seat.
+///
+/// On mainnet `["book", circle]` is made with the circle and never
+/// delegated: bids go there in local mode, and after `close_circle` it
+/// stays, empty, so the circle's address can never hold another circle.
+/// In a rollup the bids go into `["bids", circle]`, an ephemeral account of
+/// this layout that `seal` creates. The Magic program refuses to commit an
+/// ephemeral account ("local-only and cannot be committed to base chain",
+/// local rollup, 11 Dec 2026), so no bid can reach mainnet, whatever the
+/// rollup or this program commits. In a Tee circle it carries a permission
+/// with no members, so only this program reads it.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Book {
@@ -444,6 +455,8 @@ pub fn load_circle<'a>(
     )
 }
 
+/// The mainnet book: made with the circle, emptied and kept by
+/// `close_circle`.
 #[allow(clippy::mut_from_ref)]
 pub fn load_book_mut<'a>(
     view: &'a AccountView,
@@ -453,12 +466,39 @@ pub fn load_book_mut<'a>(
     load_mut::<Book, 2>(view, &[BOOK_SEED, circle.as_ref()], program_id)
 }
 
-pub fn load_book<'a>(
+/// Where the open round's bids are: the ephemeral `["bids", circle]` in a
+/// rollup, the mainnet book in local mode.
+pub fn bids_seed(rollup: bool) -> &'static [u8] {
+    if rollup {
+        BIDS_SEED
+    } else {
+        BOOK_SEED
+    }
+}
+
+/// The book of the open round's bids, for writing (see [`bids_seed`]).
+#[allow(clippy::mut_from_ref)]
+pub fn load_bids_mut<'a>(
     view: &'a AccountView,
     circle: &Address,
     program_id: &Address,
+    rollup: bool,
+) -> Result<&'a mut Book, ProgramError> {
+    load_mut::<Book, 2>(view, &[bids_seed(rollup), circle.as_ref()], program_id)
+}
+
+pub fn load_bids<'a>(
+    view: &'a AccountView,
+    circle: &Address,
+    program_id: &Address,
+    rollup: bool,
 ) -> Result<&'a Book, ProgramError> {
-    load::<Book, 2>(view, &[BOOK_SEED, circle.as_ref()], program_id, false)
+    load::<Book, 2>(
+        view,
+        &[bids_seed(rollup), circle.as_ref()],
+        program_id,
+        false,
+    )
 }
 
 pub fn load_live<'a>(

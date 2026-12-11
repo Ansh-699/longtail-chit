@@ -27,7 +27,10 @@ export const sponsorPda = (program: Address) => pda(program, [seeds.sponsor]);
 export const refPda = (program: Address) => pda(program, [seeds.ref]);
 export const recordPda = (program: Address, wallet: Address) => pda(program, [seeds.record, addressBytes(wallet)]);
 export const circlePda = (program: Address, organiser: Address, id: Int) => pda(program, [seeds.circle, addressBytes(organiser), u64le(id)]);
+/** The mainnet book: never delegated; it holds the bids in local mode and stays, empty, after the circle closes. */
 export const bookPda = (program: Address, circle: Address) => pda(program, [seeds.book, addressBytes(circle)]);
+/** The rollup's book of bids: an ephemeral account `seal` makes, which no commit can take to mainnet. */
+export const bidsPda = (program: Address, circle: Address) => pda(program, [seeds.bids, addressBytes(circle)]);
 export const livePda = (program: Address, circle: Address) => pda(program, [seeds.live, addressBytes(circle)]);
 export const receiptPda = (program: Address, circle: Address, wallet: Address) => pda(program, [seeds.receipt, addressBytes(circle), addressBytes(wallet)]);
 /** The circle's token account of `mint`; it is its own authority. */

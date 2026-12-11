@@ -39,7 +39,7 @@ export const OPCODES = {
 } as const;
 
 export const CONSTANTS = {
-  seeds: { config: "config", sponsor: "sponsor", record: "record", receipt: "receipt", vault: "vault", circle: "circle", book: "book", ref: "ref", live: "live" },
+  seeds: { config: "config", sponsor: "sponsor", record: "record", receipt: "receipt", vault: "vault", circle: "circle", book: "book", bids: "bids", ref: "ref", live: "live" },
   /** Seed of the one crank a circle schedules ("chit-tick-" padded with zeros), as hex. */
   crankSeed: "636869742d7469636b2d30303030303030303030303030303030303030303030",
   maxSeats: 32,

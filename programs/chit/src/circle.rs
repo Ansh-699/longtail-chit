@@ -659,12 +659,14 @@ pub fn on_draw(program_id: &Address, accounts: &[AccountView], data: &mut Reader
     Ok(())
 }
 
-/// 9 `activate` (mainnet; anyone): `[payer (s,w), config, circle (w), book
-/// (w), system_program]`, then in rollup mode delegation tails for the
-/// circle and the book. After the draw: the first round may open, and both
-/// accounts move to the rollup.
+/// 9 `activate` (mainnet; anyone): `[payer (s,w), config, circle (w),
+/// system_program]`, then in rollup mode a delegation tail for the circle.
+/// After the draw: the first round may open, and the circle moves to the
+/// rollup. The book stays on mainnet and is never delegated: in a rollup
+/// the bids go into an ephemeral account (`seal`), which cannot be
+/// committed.
 pub fn activate(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
-    let [payer, config, circle_view, book_view, system, tails @ ..] = accounts else {
+    let [payer, config, circle_view, system, tail @ ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
     if !payer.is_signer() {
@@ -675,7 +677,6 @@ pub fn activate(program_id: &Address, accounts: &[AccountView]) -> ProgramResult
     if circle.status != STATUS_DRAWN {
         return Err(Error::NotEligible.into());
     }
-    let book = load_book_mut(book_view, circle_view.address(), program_id)?;
     circle.status = STATUS_ACTIVE;
     circle.phase = PHASE_SETTLED;
     circle.round = 1;
@@ -683,13 +684,9 @@ pub fn activate(program_id: &Address, accounts: &[AccountView]) -> ProgramResult
     if !config.rollup() {
         return Ok(());
     }
-    // From here on the accounts' data is not read again: `delegate` empties
+    // From here on the circle's data is not read again: `delegate` empties
     // it and the delegation program writes it back.
     let key = CircleKey::of(circle);
-    let bb = [book.bump];
-    let validator = Address::new_from_array(config.validator);
-    let first = DelegationTail::parse(tails)?;
-    let second = DelegationTail::parse(tails.get(DelegationTail::LEN..).unwrap_or(&[]))?;
     magicblock::delegate(
         program_id,
         circle_view,
@@ -697,19 +694,8 @@ pub fn activate(program_id: &Address, accounts: &[AccountView]) -> ProgramResult
         &Signer::from(&key.seeds()),
         payer,
         system,
-        &first,
-        &validator,
-    )?;
-    let book_seeds = seeds!(BOOK_SEED, circle_view.address().as_ref(), &bb);
-    magicblock::delegate(
-        program_id,
-        book_view,
-        &[BOOK_SEED, circle_view.address().as_ref()],
-        &Signer::from(&book_seeds),
-        payer,
-        system,
-        &second,
-        &validator,
+        &DelegationTail::parse(tail)?,
+        &Address::new_from_array(config.validator),
     )
 }
 

@@ -491,7 +491,8 @@ fn circle_seeds<'a>(
 
 /// 20 `tick` (rollup; no signer, so a crank can call it): `[circle (w),
 /// book (w), config, ref, live (w)]`, then in rollup mode `[magic_context
-/// (w), fee_vault (w), magic_program]`.
+/// (w), fee_vault (w), magic_program]`. `book` is where the bids go
+/// (`state::bids_seed`).
 ///
 /// Opens the round when it is time, settles it when its window is over,
 /// and commits the circle after a settlement. When nothing is due it
@@ -512,7 +513,7 @@ pub fn tick(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
         PHASE_SETTLED | PHASE_OPEN => {}
         _ => return Ok(()),
     }
-    let book = load_book_mut(book, circle_view.address(), program_id)?;
+    let book = load_bids_mut(book, circle_view.address(), program_id, config.rollup())?;
     let live = load_live_mut(live, circle_view.address(), program_id)?;
     // A round is opened when its time comes, and opened again when the
     // rollup lost the `Live` that held its contribution.
@@ -613,9 +614,11 @@ pub fn pay_due(program_id: &Address, accounts: &[AccountView], data: &mut Reader
 }
 
 /// 22 `finish` (rollup; anyone): `[circle (w), book (w), config]`, then in
-/// rollup mode the commit tail. After the last round: releases stakes and
-/// held payouts into what `pay` owes each member, empties the book, and
-/// commits and undelegates both accounts.
+/// rollup mode the commit tail. `book` is where the bids go
+/// (`state::bids_seed`). After the last round: releases stakes and held
+/// payouts into what `pay` owes each member, empties the book, and commits
+/// and undelegates the circle. The book is not committed: in a rollup it
+/// is ephemeral and cannot be.
 pub fn finish(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
     let [circle_view, book_view, config, rest @ ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
@@ -625,14 +628,19 @@ pub fn finish(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
     if circle.status != STATUS_ACTIVE || circle.phase != PHASE_DONE {
         return Err(Error::NotActive.into());
     }
-    let book = load_book_mut(book_view, circle_view.address(), program_id)?;
+    let book = load_bids_mut(
+        book_view,
+        circle_view.address(),
+        program_id,
+        config.rollup(),
+    )?;
     sealed::clear(book, 0);
     finish_circle(circle)?;
     if config.rollup() {
         let commit = Commit::parse(rest, circle_view, &config.validator)?;
         let (id, bump) = (circle.id.to_le_bytes(), [circle.bump]);
         let signer_seeds = circle_seeds(circle, &id, &bump);
-        commit.commit_and_undelegate(circle_view, Some(book_view), &Signer::from(&signer_seeds))?;
+        commit.commit_and_undelegate(circle_view, None, &Signer::from(&signer_seeds))?;
     }
     Ok(())
 }
@@ -657,7 +665,7 @@ pub fn schedule(program_id: &Address, accounts: &[AccountView]) -> ProgramResult
     }
     // The scheduled instruction is stored as given, so every account in it
     // is checked here: a wrong one would make each tick fail.
-    load_book(book, circle_view.address(), program_id)?;
+    load_bids(book, circle_view.address(), program_id, true)?;
     load_live(live, circle_view.address(), program_id)?;
     load_ref(reference, program_id)?;
     // One crank at a time. Once Hydra has closed an exhausted one the

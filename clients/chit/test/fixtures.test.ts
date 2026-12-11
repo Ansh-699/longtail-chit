@@ -67,6 +67,7 @@ describe("constants and layouts", () => {
 describe("addresses", () => {
   it("derives every PDA the program derives", async () => {
     const book = await chit.bookPda(program, circle);
+    const bids = await chit.bidsPda(program, circle);
     const ours = {
       config: await chit.configPda(program),
       sponsor: await chit.sponsorPda(program),
@@ -74,13 +75,14 @@ describe("addresses", () => {
       record: await chit.recordPda(program, organiser),
       circle: await chit.circlePda(program, organiser, inputs.terms.id),
       book,
+      bids,
       live: await chit.livePda(program, circle),
       receipt: await chit.receiptPda(program, circle, organiser),
       vault: await chit.vaultPda(program, circle, usdc),
       altVault: await chit.vaultPda(program, circle, alt),
       session: await chit.sessionPda(program, organiser, address(inputs.sessionKey)),
       crank: await chit.crankPda(circle),
-      permission: await chit.permissionPda(book),
+      permission: await chit.permissionPda(bids),
       programIdentity: await chit.programIdentityPda(program),
       vrfCallbackSigner: await chit.vrfCallbackSignerPda(program),
       vrfProgram: chit.VRF_PROGRAM_ID,
@@ -192,6 +194,7 @@ describe("instructions, byte for byte", () => {
   const seed = bytes(inputs.startSeed);
   const local = inputs.local;
   const localMember: Actor = { signer: address(local.member), owner: address(local.member) };
+  const localBidder: Actor = { signer: address(local.bidder), owner: address(local.bidder) };
   const tee = inputs.tee;
 
   const built: Record<string, () => Promise<Instruction>> = {
@@ -212,16 +215,19 @@ describe("instructions, byte for byte", () => {
     closeSession: () => chit.closeSession(program, { owner: organiser, key: session.signer }),
     initRef: () => chit.initRef(program, { reporter: roles.reporter }),
     postRef: () => chit.postRef(program, { reporter: roles.reporter, ...inputs.postRef }),
-    seal: () => chit.seal(program, { payer: admin, circle, sealing: chit.SEALING.commitReveal }),
-    sealTee: () => chit.seal(program, { payer: admin, circle: address(tee.circle), sealing: chit.SEALING.tee }),
+    seal: () => chit.seal(program, { payer: admin, circle, sealing: chit.SEALING.commitReveal }, validator),
+    sealTee: () => chit.seal(program, { payer: admin, circle: address(tee.circle), sealing: chit.SEALING.tee }, validator),
+    sealLocal: () => chit.seal(program, { payer: address(local.admin), circle: address(local.circle), sealing: chit.SEALING.commitReveal }),
     schedule: () => chit.schedule(program, { circle }),
     credit: () => chit.credit(program, { circle, wallet: member1 }),
     tick: () => chit.tick(program, { circle }, validator),
     tickLocal: () => chit.tick(program, { circle: address(local.circle) }),
     payDue: () => chit.payDue(program, { actor: session, circle, ...inputs.payDue }),
-    placeBid: () => chit.placeBid(program, { actor: session, circle, seat: inputs.bid.seat, commit: bytes(inputs.bid.commit) }),
+    placeBid: () => chit.placeBid(program, { actor: session, circle, seat: inputs.bid.seat, commit: bytes(inputs.bid.commit) }, validator),
+    placeBidLocal: () => chit.placeBid(program, { actor: localBidder, circle: address(local.circle), seat: local.bid.seat, commit: bytes(local.bid.commit) }),
     placeBidPlain: () => chit.placeBidPlain(program, { actor: { signer: address(tee.member), owner: address(tee.member) }, circle: address(tee.circle), seat: tee.seat, discountBps: tee.discountBps }, validator),
-    revealBid: () => chit.revealBid(program, { actor: session, circle, seat: inputs.bid.seat, discountBps: inputs.bid.discountBps, salt: bytes(inputs.bid.salt) }),
+    revealBid: () => chit.revealBid(program, { actor: session, circle, seat: inputs.bid.seat, discountBps: inputs.bid.discountBps, salt: bytes(inputs.bid.salt) }, validator),
+    revealBidLocal: () => chit.revealBid(program, { actor: localBidder, circle: address(local.circle), seat: local.bid.seat, discountBps: local.bid.discountBps, salt: bytes(local.bid.salt) }),
     requestWithdrawal: () => chit.requestWithdrawal(program, { actor: session, circle, mint: usdc, ...inputs.withdrawal }, validator),
     requestWithdrawalLocal: () => chit.requestWithdrawal(program, { actor: localMember, circle: address(local.circle), mint: usdc, ...local.withdrawal }),
     finish: () => chit.finish(program, { circle }, validator),

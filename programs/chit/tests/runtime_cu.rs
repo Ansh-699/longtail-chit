@@ -158,7 +158,7 @@ fn the_rollup_paths_fit_too() {
         units(world.deliver_draw(&c, [2; 32])),
         12_000,
     );
-    // `activate` delegates 7,600 bytes in two accounts. Clients ask for
+    // `activate` delegates the circle's 6,000 bytes. Clients ask for
     // 400,000 units all the same: the real delegation program on a cluster
     // may not be this build.
     under(
@@ -166,9 +166,9 @@ fn the_rollup_paths_fit_too() {
         units(world.activate(&c)),
         DEFAULT_LIMIT,
     );
-    world.env.enter_rollup(&[c, book(&c)]);
+    world.env.enter_rollup(&[c]);
     under(
-        "seal, Live and the permission",
+        "seal, Live, the book and the permission",
         units(world.seal(&c)),
         30_000,
     );

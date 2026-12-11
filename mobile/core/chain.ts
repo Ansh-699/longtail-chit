@@ -154,13 +154,13 @@ export async function bidSteps(config: ChainConfig, view: CircleView, who: Actor
     return { steps: [{ layer: "rollup", label: "Place the bid", instructions: [bid] }], pending: { round: view.circle.round, seat, discountBps, salt: null } };
   }
   const commit = await chit.commitment(discountBps, salt, seat, sha256);
-  const bid = await chit.placeBid(config.program, { actor: who, circle: view.address, seat, commit });
+  const bid = await chit.placeBid(config.program, { actor: who, circle: view.address, seat, commit }, view.delegated ? config.validator : null);
   return { steps: [{ layer: "rollup", label: "Commit the bid", instructions: [bid] }], pending: { round: view.circle.round, seat, discountBps, salt: chit.toHex(salt) } };
 }
 
 export async function revealSteps(config: ChainConfig, view: CircleView, who: Actor, pending: PendingBid): Promise<Step[]> {
   if (pending.salt === null) throw new Error("a plain bid has nothing to reveal");
-  const reveal = await chit.revealBid(config.program, { actor: who, circle: view.address, seat: pending.seat, discountBps: pending.discountBps, salt: chit.fromHex(pending.salt) });
+  const reveal = await chit.revealBid(config.program, { actor: who, circle: view.address, seat: pending.seat, discountBps: pending.discountBps, salt: chit.fromHex(pending.salt) }, view.delegated ? config.validator : null);
   return [{ layer: "rollup", label: "Reveal the bid", instructions: [reveal] }];
 }
 
@@ -183,7 +183,7 @@ export async function startSteps(config: ChainConfig, view: CircleView, payer: A
   const { status } = view.committed;
   if (status === chit.STATUS.forming) return [{ layer: "l1", label: "Draw the order", instructions: [await chit.start(config.program, { payer, circle: view.address, seed }, config.validator)] }];
   if (status === chit.STATUS.drawn) return [{ layer: "l1", label: "Start the circle", instructions: [computeUnitLimit(400_000), await chit.activate(config.program, { payer, circle: view.address }, config.validator)] }];
-  if (status === chit.STATUS.active && !view.live) return [{ layer: "rollup", label: "Open the circle's accounts", instructions: [await chit.seal(config.program, { payer, circle: view.address, sealing: view.committed.sealing })] }];
+  if (status === chit.STATUS.active && !view.live) return [{ layer: "rollup", label: "Open the circle's accounts", instructions: [await chit.seal(config.program, { payer, circle: view.address, sealing: view.committed.sealing }, config.validator)] }];
   return [];
 }
 

@@ -9,7 +9,10 @@
 //!   and revealed in the last; a bid that is not revealed does not count.
 //!   Works on any rollup and in local mode. Revealed bids are public.
 //!
-//! Settlement empties the book either way.
+//! Settlement empties the book either way. In a rollup the book is an
+//! ephemeral account (`["bids", circle]`, made by `seal`), which the Magic
+//! program refuses to commit, so a bid never reaches mainnet; in local mode
+//! it is the mainnet book (`state::Book`).
 
 use pinocchio::{cpi::Signer, error::ProgramError, AccountView, Address, ProgramResult};
 use rollup_kit::{
@@ -85,19 +88,21 @@ fn is_sealed(permission: &AccountView, book: &Address) -> bool {
         && *permission.address() == permission_address(book)
 }
 
-/// 15 `seal` (rollup; anyone): `[payer (s,w), config, circle (w), book,
-/// live (w), system_program, magic_vault (w), magic_program, permission,
-/// permission_program]`. `permission` is writable in a Tee circle only:
+/// 15 `seal` (rollup; anyone): `[payer (s,w), config, circle (w), book
+/// (w), live (w), system_program, magic_vault (w), magic_program,
+/// permission, permission_program]`, `book` being where the bids go
+/// ([`bids_seed`]). `permission` is writable in a Tee circle only:
 /// MagicBlock's rollup refuses a transaction that lists a non-delegated
 /// account writable and leaves it unchanged (`InvalidWritableAccount`,
 /// local rollup, 10 Dec 2026), which a commit and reveal circle would.
 ///
-/// Creates what the circle needs in the rollup and does not have: `Live`,
-/// and in Tee mode the book's private permission with no members, the book
-/// signing for itself and the circle paying. In local mode `Live` is an
-/// ordinary account paid by `payer` and there is no permission. Refuses
-/// when there is nothing left to create, so it can run again after a
-/// rollup restart dropped the ephemeral accounts.
+/// Creates what the circle needs in the rollup and does not have: `Live`
+/// and the book, both ephemeral and paid by the circle, and in a Tee circle
+/// the book's private permission with no members, the book signing for
+/// itself. In local mode `Live` is an ordinary account paid by `payer`, the
+/// book is the mainnet one and there is no permission. Refuses when there
+/// is nothing left to create, so it can run again after a rollup restart
+/// dropped the ephemeral accounts.
 pub fn seal(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
     let [payer, config, circle_view, book_view, live, _system, magic_vault, magic_program, permission, permission_program, ..] =
         accounts
@@ -109,7 +114,6 @@ pub fn seal(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
     if circle.status != STATUS_ACTIVE {
         return Err(Error::NotActive.into());
     }
-    let book = load_book(book_view, circle_view.address(), program_id)?;
     let (live_address, live_bump) =
         Address::find_program_address(&[LIVE_SEED, circle_view.address().as_ref()], program_id);
     if *live.address() != live_address {
@@ -120,6 +124,7 @@ pub fn seal(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
     let live_signer = Signer::from(&live_seeds);
 
     if !config.rollup() {
+        load_bids(book_view, circle_view.address(), program_id, false)?;
         if !payer.is_signer() {
             return Err(ProgramError::MissingRequiredSignature);
         }
@@ -128,6 +133,13 @@ pub fn seal(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
         return Ok(());
     }
 
+    let (book_address, book_bump) =
+        Address::find_program_address(&[BIDS_SEED, circle_view.address().as_ref()], program_id);
+    if *book_view.address() != book_address {
+        return Err(KitError::InvalidAccount.into());
+    }
+    let bb = [book_bump];
+    let book_seeds = seeds!(BIDS_SEED, circle_view.address().as_ref(), &bb);
     let (id, cb) = (circle.id.to_le_bytes(), [circle.bump]);
     let circle_seeds = seeds!(CIRCLE_SEED, &circle.organiser, &id, &cb);
     let mut created = false;
@@ -143,12 +155,26 @@ pub fn seal(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
         init_header::<Live>(bytes_mut(live), live_bump)?.circle = circle_view.address().to_bytes();
         created = true;
     }
+    if !book_view.owned_by(program_id) {
+        magicblock::create_ephemeral(
+            circle_view,
+            book_view,
+            magic_vault,
+            magic_program,
+            Book::LEN as u32,
+            &[Signer::from(&circle_seeds), Signer::from(&book_seeds)],
+        )?;
+        let book = init_header::<Book>(bytes_mut(book_view), book_bump)?;
+        book.circle = circle_view.address().to_bytes();
+        // Made again in an open round (a rollup restart lost it): that
+        // round takes new bids.
+        book.round = circle.round;
+        created = true;
+    }
     if circle.sealing == SEALING_TEE && !is_sealed(permission, book_view.address()) {
         if *permission.address() != permission_address(book_view.address()) {
             return Err(KitError::InvalidAccount.into());
         }
-        let bb = [book.bump];
-        let book_seeds = seeds!(BOOK_SEED, circle_view.address().as_ref(), &bb);
         acl::seal(
             book_view,
             permission,
@@ -204,9 +230,9 @@ fn bidder(
 
 /// 18 `place_bid` (rollup; the member or a session with `ACTION_BID`):
 /// `[signer (s), circle, book (w), session, config]`, then `permission` in
-/// Tee mode in a rollup. Data `seat u8`, then `discount_bps u16` in Tee
-/// mode or `commit [32]` in commit and reveal mode. `session` is any
-/// account when the member signs.
+/// Tee mode in a rollup. `book` is where the bids go ([`bids_seed`]). Data
+/// `seat u8`, then `discount_bps u16` in Tee mode or `commit [32]` in
+/// commit and reveal mode. `session` is any account when the member signs.
 ///
 /// Writes only the book. A new bid replaces the seat's earlier one and
 /// takes its place in time.
@@ -221,7 +247,8 @@ pub fn place_bid(
     let seat = data.u8()?;
     let circle = load_circle(circle_view, program_id, false)?;
     bidder(program_id, signer, circle, seat, session_view)?;
-    let book = load_book_mut(book_view, circle_view.address(), program_id)?;
+    let rollup = load_config(config, program_id)?.rollup();
+    let book = load_bids_mut(book_view, circle_view.address(), program_id, rollup)?;
     let now = now()?;
     if book.round != circle.round {
         return Err(Error::RoundNotOpen.into());
@@ -248,7 +275,7 @@ pub fn place_bid(
             return Err(Error::BidTooHigh.into());
         }
         // In a rollup a plain bid is only written into a sealed book.
-        if load_config(config, program_id)?.rollup() {
+        if rollup {
             let permission = rest.first().ok_or(ProgramError::NotEnoughAccountKeys)?;
             if !is_sealed(permission, book_view.address()) {
                 return Err(Error::NotSealed.into());
@@ -270,15 +297,15 @@ pub fn place_bid(
 }
 
 /// 19 `reveal_bid` (rollup; the member or a session with `ACTION_BID`;
-/// commit and reveal mode only): `[signer (s), circle, book (w), session]`,
-/// data `seat u8, discount_bps u16, salt [32]`. In the last quarter of the
-/// window.
+/// commit and reveal mode only): `[signer (s), circle, book (w), session,
+/// config]`, data `seat u8, discount_bps u16, salt [32]`. In the last
+/// quarter of the window.
 pub fn reveal_bid(
     program_id: &Address,
     accounts: &[AccountView],
     data: &mut Reader,
 ) -> ProgramResult {
-    let [signer, circle_view, book_view, session_view, ..] = accounts else {
+    let [signer, circle_view, book_view, session_view, config, ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
     let seat = data.u8()?;
@@ -290,7 +317,8 @@ pub fn reveal_bid(
         return Err(Error::InvalidInstruction.into());
     }
     bidder(program_id, signer, circle, seat, session_view)?;
-    let book = load_book_mut(book_view, circle_view.address(), program_id)?;
+    let rollup = load_config(config, program_id)?.rollup();
+    let book = load_bids_mut(book_view, circle_view.address(), program_id, rollup)?;
     let now = now()?;
     if book.round != circle.round || now >= closes_at(circle) {
         return Err(Error::RoundNotOpen.into());

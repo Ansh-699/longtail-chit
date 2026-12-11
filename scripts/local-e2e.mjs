@@ -204,7 +204,9 @@ for (const member of members) {
 const now = await clock(l1);
 const terms = { id: BigInt(now), unit: 0, seatsMax: 3, mode: chit.MODE.auction, sealing: tee ? SEALING.tee : SEALING.commitReveal, altIndex: chit.CONSTANTS.noAlt, contributionUnits: 10_000_000n, stake: 5n * USDC, period: 60, window: 40, onTime: 20, fillDeadline: now + 900, maxDiscountBps: 3_000, lateBps: 500, holdbackBps: 2_000, holdbackNewBps: 5_000 };
 const circle = await chit.circlePda(program, admin.address, terms.id);
+// The mainnet book is never delegated; the round's bids go into the rollup's ephemeral book.
 const book = await chit.bookPda(program, circle);
+const bids = await chit.bidsPda(program, circle);
 const vault = await chit.vaultPda(program, circle, usdc);
 await onMainnet("create_circle (3 seats, 10 USD a round, 0.03 SOL prefund)", [await chit.createCircle(program, { organiser: admin.address, terms, mint: usdc })], admin);
 const created = o.send ? await circleOn(l1) : null;
@@ -227,8 +229,8 @@ note(`the request cost its payer ${startPayer - (o.send ? await lamportsOn(l1, a
 const drawn = await timed("vrfCallback", "the VRF drew the order (needs the base vrf-oracle)", () => circleOn(l1), (c) => c.state.status === STATUS.drawn, 90);
 if (o.send && !check("the local oracle answered on Solana and the callback drew the order", drawn?.owner === program, drawn ? `order ${drawn.state.order.slice(0, 3).join(",")}, ${latency.vrfCallback} ms after start was confirmed` : "is LOCAL_ROLLUP_VRF=base set, and the program built with local-vrf?")) finish(1);
 
-await onMainnet("activate (delegates the circle and its book)", [computeUnitLimit(400_000), await chit.activate(program, { payer: admin.address, circle }, validator)], admin);
-check("the circle and the book are delegated on mainnet", o.send && (await accountBytes(l1, circle))?.owner === DELEGATION_PROGRAM_ID && (await accountBytes(l1, book))?.owner === DELEGATION_PROGRAM_ID);
+await onMainnet("activate (delegates the circle)", [computeUnitLimit(400_000), await chit.activate(program, { payer: admin.address, circle }, validator)], admin);
+check("the circle is delegated on mainnet; the book is not and stays the program's", o.send && (await accountBytes(l1, circle))?.owner === DELEGATION_PROGRAM_ID && (await accountBytes(l1, book))?.owner === program);
 const cloned = await until("the circle in the rollup", () => circleOn(er), (c) => c.owner === program && c.state.status === STATUS.active, 30);
 check("the rollup has the circle as the program's, active", cloned);
 note(`the circle holds ${cloned?.lamports} lamports in the rollup after activation (its rent plus the 0.03 SOL prefund would be ${(6000n + 128n) * 6960n + 30_000_000n})`);
@@ -246,11 +248,14 @@ const circleAfter = await timed("circleTopUp", "the circle's top-up in the rollu
 check("a top-up reaches the delegated circle in the rollup", circleAfter !== null, `${circleBefore} -> ${circleAfter} lamports, ${latency.circleTopUp} ms after the mainnet transaction`);
 
 // ---- 3. The rollup: seal, crank, credit ------------------------------------
-await inRollup(`seal (Live${tee ? ", and the book's private permission with no members" : ""})`, [await chit.seal(program, { payer: admin.address, circle, sealing: terms.sealing })], admin);
+await inRollup(`seal (Live, the book of bids${tee ? ", and the book's private permission with no members" : ""})`, [await chit.seal(program, { payer: admin.address, circle, sealing: terms.sealing }, validator)], admin);
 const live = await chit.livePda(program, circle);
 check("Live exists in the rollup only", o.send && (await accountBytes(er, live))?.owner === program && (await accountBytes(l1, live)) === null);
+// The Magic program refuses to commit an ephemeral account (spike-autocommit.mjs), so no bid can reach Solana.
+const rollupBook = o.send ? await accountBytes(er, bids) : null;
+check("the book of bids is an ephemeral account: in the rollup only", rollupBook?.owner === program && (await accountBytes(l1, bids)) === null, `${rollupBook?.data.length} bytes, ${rollupBook?.lamports} lamports`);
 if (tee) {
-  const permission = o.send ? await accountBytes(er, await chit.permissionPda(book)) : null;
+  const permission = o.send ? await accountBytes(er, await chit.permissionPda(bids)) : null;
   check("the book's permission exists in the rollup and is private", permission?.owner === chit.PERMISSION_PROGRAM_ID && permission.data[34] === 1, `${permission?.data.length} bytes`);
 }
 await snap("after seal", { circle });
@@ -276,14 +281,14 @@ async function bid(member, seat, discountBps, as = actorOf(member), signer = mem
   if (tee) return inRollup(`place_bid ${discountBps} bps, seat ${seat}`, [await chit.placeBidPlain(program, { actor: as, circle, seat, discountBps }, validator)], signer);
   const salt = crypto.getRandomValues(new Uint8Array(32));
   salts.set(seat, { salt, discountBps, as, signer });
-  return inRollup(`place_bid (commitment), seat ${seat}`, [await chit.placeBid(program, { actor: as, circle, seat, commit: await chit.commitment(discountBps, salt, seat) })], signer);
+  return inRollup(`place_bid (commitment), seat ${seat}`, [await chit.placeBid(program, { actor: as, circle, seat, commit: await chit.commitment(discountBps, salt, seat) }, validator)], signer);
 }
 async function revealAll(state) {
   if (tee) return;
   const revealsAt = o.send ? Number(state.roundOpenAt) + Number(state.window) - Math.floor(Number(state.window) / 4) : 0;
   await until("the reveal window (last quarter)", () => clock(er), (t) => t >= revealsAt, 60);
   for (const [seat, { salt, discountBps, as, signer }] of salts) {
-    const ix = await chit.revealBid(program, { actor: as, circle, seat, discountBps, salt });
+    const ix = await chit.revealBid(program, { actor: as, circle, seat, discountBps, salt }, validator);
     const refused = await refusal(inRollup(`reveal_bid seat ${seat}`, [ix], signer));
     if (discountBps > terms.maxDiscountBps) check("a reveal above the maximum discount is refused (BidTooHigh)", refused === 0x700d, `refused with ${refused}`);
     else if (refused) check(`seat ${seat}'s reveal`, false, refused);
@@ -294,14 +299,25 @@ const seatOf = (state, member) => (state ? chit.seatOf(state, member.address) : 
 
 /** When this client saw the tick that settled the last round confirmed (manual crank only). */
 let settleTickAt = null;
-async function round(n, bids) {
+async function round(n, bidSteps) {
   await postUsd();
   const open = await advance(`round ${n} open`, (c) => c.state.round === n && c.state.phase === PHASE.open, 90);
   const dueAt = open ? Number(open.state.startAt) + (n - 1) * Number(open.state.period) : 0;
   check(`round ${n} opened and every seat paid its 10 USDC from its balance`, open?.state.seat.every((seat) => seat.paidRound === n), open && `pot ${open.state.pot[0]}, opened ${Number(open.state.roundOpenAt) - dueAt} s after it was due`);
   const state = open?.state ?? null;
-  for (const step of bids) await step(state);
+  for (const step of bidSteps) await step(state);
   await revealAll(state);
+  if (bidSteps.length && o.send) {
+    // Bids are in the rollup's book now; Solana has neither them nor that book.
+    const held = (await accountBytes(er, bids)).data;
+    const onSolana = await accountBytes(l1, book);
+    const mainnet = onSolana ? chit.decodeBook(onSolana.data) : null;
+    check(
+      `round ${n}: with bids in the rollup's book, Solana holds none`,
+      chit.decodeBook(held).count > 0 && mainnet?.count === 0 && mainnet.entries.every((entry) => entry.at === 0n) && (await accountBytes(l1, bids)) === null,
+      `${chit.decodeBook(held).count} in the rollup's book; Solana's book holds ${mainnet?.count}, and no account at the rollup book's address`,
+    );
+  }
   const payers = hydra ? { circle, crank } : { circle };
   await snap(`round ${n}: bids in, before the settlement`, payers);
   const closesAt = state ? Number(state.roundOpenAt) + Number(state.window) : 0;
@@ -337,7 +353,7 @@ const after1 = await round(1, [
     if (!tee || !o.send) return;
     // Nobody reads the sealed book through the door: not another member, not the bidder.
     for (const [who, member] of [["another member", B], ["the bidder", A]]) {
-      const read = await doorCall("getAccountInfo", [book, { encoding: "base64" }], await login(member));
+      const read = await doorCall("getAccountInfo", [bids, { encoding: "base64" }], await login(member));
       check(`${who} cannot read the sealed book through the door`, !read.result?.value, read.result?.value ? "returned data" : JSON.stringify(read.error ?? "no account"));
     }
     const bidData = getBase58Decoder().decode(new Data(chit.OPCODES.placeBid).u8(seatOf(null, A)).u16(500).done());
@@ -382,9 +398,9 @@ check("round 3 went to C and the circle is done", after3?.seat[seatOf(after3, C)
 
 // ---- 5. Back to mainnet ---------------------------------------------------
 await snap("before finish", hydra ? { circle, crank } : { circle });
-await inRollup("finish (commit and undelegate the circle and the book)", [await chit.finish(program, { circle }, validator)], admin);
+await inRollup("finish (commit and undelegate the circle)", [await chit.finish(program, { circle }, validator)], admin);
 const back = await timed("undelegate", "the circle back on mainnet, closed", () => circleOn(l1), (c) => c.owner === program && c.state.status === STATUS.closed, 60);
-check("the circle and the book are the program's again on mainnet", back && (await accountBytes(l1, book))?.owner === program, `${latency.undelegate} ms after finish was confirmed in the rollup`);
+check("the circle is the program's again on mainnet", back, `${latency.undelegate} ms after finish was confirmed in the rollup`);
 await snap("after finish (a commit and undelegation)", { circle });
 note(`the circle holds ${back?.lamports} lamports on mainnet again; it held ${created?.lamports} when it was created there`);
 

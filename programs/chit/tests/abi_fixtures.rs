@@ -139,7 +139,8 @@ fn constants() -> Value {
         "seeds": {
             "config": text(CONFIG_SEED), "sponsor": text(SPONSOR_SEED), "record": text(RECORD_SEED),
             "receipt": text(RECEIPT_SEED), "vault": text(VAULT_SEED), "circle": text(CIRCLE_SEED),
-            "book": text(BOOK_SEED), "ref": text(REF_SEED), "live": text(LIVE_SEED),
+            "book": text(BOOK_SEED), "bids": text(BIDS_SEED), "ref": text(REF_SEED),
+            "live": text(LIVE_SEED),
         },
         "crankSeed": hex(&CRANK_SEED),
         "maxSeats": MAX_SEATS, "minSeats": MIN_SEATS, "tokens": TOKENS,
@@ -457,7 +458,7 @@ fn build() -> Value {
         .unwrap();
     rec!("openSession");
 
-    world.env.enter_rollup(&[c, book(&c)]);
+    world.env.enter_rollup(&[c]);
     world.seal(&c).unwrap();
     rec!("seal");
     world.schedule(&c).unwrap();
@@ -485,7 +486,7 @@ fn build() -> Value {
     rec!("placeBid");
     samples.insert(
         "book".into(),
-        sample(&world, &book(&c), book_values(&world.book(&c))),
+        sample(&world, &bids(&c), book_values(&world.book(&c))),
     );
     world.env.set_time(reveals_at(&world.circle(&c)));
     world
@@ -517,14 +518,10 @@ fn build() -> Value {
     world.round(&c, &[]);
     world.finish(&c).unwrap();
     rec!("finish");
-    world.env.leave_rollup(&[c, book(&c)]);
+    world.env.leave_rollup(&[c]);
     world
         .env
         .mock_undelegate(&c, &[CIRCLE_SEED, o.as_ref(), &t.id.to_le_bytes()])
-        .unwrap();
-    world
-        .env
-        .mock_undelegate(&book(&c), &[BOOK_SEED, c.as_ref()])
         .unwrap();
     for wallet in [o, m1.pubkey(), m2.pubkey(), guarantor.pubkey()] {
         for k in 0..TOKENS as u8 {
@@ -557,15 +554,15 @@ fn build() -> Value {
     world.deliver_draw(&tee, [4; 32]).unwrap();
     world.in_seat_order(&tee);
     world.activate(&tee).unwrap();
-    world.env.enter_rollup(&[tee, book(&tee)]);
+    world.env.enter_rollup(&[tee]);
     world.seal(&tee).unwrap();
     rec!("sealTee");
     // The permission program is a recorder here: write what it would have.
     let mut permission = vec![0u8; acl::EphemeralPermission::size_of(0)];
-    permission[2..34].copy_from_slice(book(&tee).as_ref());
+    permission[2..34].copy_from_slice(bids(&tee).as_ref());
     permission[34] = 1;
     world.env.install(
-        permission_address(&book(&tee)),
+        permission_address(&bids(&tee)),
         permission,
         acl::PERMISSION_PROGRAM_ID,
     );
@@ -595,9 +592,17 @@ fn build() -> Value {
     local.activate(&lc).unwrap();
     ixs.push(ix_json("activateLocal", &last(&local)));
     local.seal(&lc).unwrap();
+    ixs.push(ix_json("sealLocal", &last(&local)));
     local.fund(&lc, &lm, 500 * ONE);
     local.open(&lc);
     ixs.push(ix_json("tickLocal", &last(&local)));
+    // A bid into the mainnet book, as local mode has it.
+    let local_seat = local.seat_index(&lc, &lm[1].pubkey());
+    local.commit_bid(&lm[1], &lc, 400).unwrap();
+    ixs.push(ix_json("placeBidLocal", &last(&local)));
+    local.env.set_time(reveals_at(&local.circle(&lc)));
+    local.reveal_bid(&lm[1], &lc, 400).unwrap();
+    ixs.push(ix_json("revealBidLocal", &last(&local)));
     local.withdraw(&lm[0], &lc, 0, ONE).unwrap();
     ixs.push(ix_json("requestWithdrawalLocal", &last(&local)));
     local.settle(&lc);
@@ -618,13 +623,14 @@ fn build() -> Value {
         "record": record(&o).to_string(),
         "circle": c.to_string(),
         "book": book(&c).to_string(),
+        "bids": bids(&c).to_string(),
         "live": live(&c).to_string(),
         "receipt": receipt(&c, &o).to_string(),
         "vault": vault(&c, &USDC).to_string(),
         "altVault": vault(&c, &ALT).to_string(),
         "session": session_pda.to_string(),
         "crank": crank_of(&c).to_string(),
-        "permission": permission_address(&book(&c)).to_string(),
+        "permission": permission_address(&bids(&c)).to_string(),
         "programIdentity": Address::new_from_array(PROGRAM_IDENTITY.0).to_string(),
         "vrfCallbackSigner": VRF_CALLBACK_SIGNER.to_string(),
         "vrfProgram": vrf::VRF_PROGRAM_ID.to_string(),
@@ -670,6 +676,11 @@ fn build() -> Value {
             "circle": lc.to_string(),
             "member": lm[0].pubkey().to_string(),
             "withdrawal": {"k": 0, "amount": s(ONE)},
+            "bidder": lm[1].pubkey().to_string(),
+            "bid": {
+                "seat": local_seat, "discountBps": 400, "salt": hex(&salt(local_seat)),
+                "commit": hex(&commitment(400, &salt(local_seat), local_seat)),
+            },
         },
     });
     json!({

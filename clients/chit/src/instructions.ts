@@ -27,10 +27,12 @@ import {
 } from "rollup-kit-web";
 
 import { CONSTANTS, HYDRA_PROGRAM_ID, OPCODES, PERMISSION_PROGRAM_ID, SLOT_HASHES_ID, VRF_PROGRAM_ID, VRF_QUEUE_ID } from "./constants.ts";
-import { ataPda, bookPda, configPda, crankPda, livePda, permissionPda, programIdentityPda, receiptPda, recordPda, refPda, sponsorPda, vaultPda, circlePda } from "./pda.ts";
+import { ataPda, bidsPda, bookPda, configPda, crankPda, livePda, permissionPda, programIdentityPda, receiptPda, recordPda, refPda, sponsorPda, vaultPda, circlePda } from "./pda.ts";
 
 type Validator = Address | null | undefined;
 const rollup = (validator: Validator): validator is Address => !!validator && validator !== ZERO_ADDRESS;
+/** Where the open round's bids are: the rollup's ephemeral book, or the mainnet book in local mode. */
+const bidsIn = (program: Address, circle: Address, validator: Validator) => (rollup(validator) ? bidsPda(program, circle) : bookPda(program, circle));
 /** The session account slot: any account when the owner signs. */
 const sessionOf = (actor: Actor) => r(actor.session ?? SYSTEM_PROGRAM_ID);
 
@@ -181,11 +183,10 @@ export async function start(program: Address, a: { payer: Address; circle: Addre
   return instruction(program, new Data(OPCODES.start).raw(a.seed), [ws(a.payer), r(await configPda(program)), w(a.circle), ...vrf]);
 }
 
-/** 9. Mainnet, anyone, after the draw: starts round one and delegates the circle and its book. Send it with a 400,000 unit compute limit. */
+/** 9. Mainnet, anyone, after the draw: starts round one and delegates the circle (the book is never delegated). Send it with a 400,000 unit compute limit. */
 export async function activate(program: Address, a: { payer: Address; circle: Address }, validator?: Validator): Promise<Instruction> {
-  const book = await bookPda(program, a.circle);
-  const tails = rollup(validator) ? [...(await delegationTail(a.circle, program)), ...(await delegationTail(book, program))] : [];
-  return instruction(program, new Data(OPCODES.activate), [ws(a.payer), r(await configPda(program)), w(a.circle), w(book), r(SYSTEM_PROGRAM_ID), ...tails]);
+  const tail = rollup(validator) ? await delegationTail(a.circle, program) : [];
+  return instruction(program, new Data(OPCODES.activate), [ws(a.payer), r(await configPda(program)), w(a.circle), r(SYSTEM_PROGRAM_ID), ...tail]);
 }
 
 /** 10. Mainnet, the wallet: moves token `k` (0 or 1, of `mint`) into the circle's vault. */
@@ -228,20 +229,21 @@ export async function postRef(program: Address, a: { reporter: Address; slot: nu
 }
 
 /**
- * 15. Rollup, anyone: creates `Live` and, in a Tee circle, the book's
- * private permission. `sealing` is the circle's: the permission is writable
- * only in a Tee circle, which creates it. The rollup refuses a transaction
- * that lists a non-delegated account writable and leaves it as it was
- * (`InvalidWritableAccount`, a local rollup, 10 Dec 2026).
+ * 15. Rollup, anyone: creates `Live`, the book of bids (both ephemeral)
+ * and, in a Tee circle, the book's private permission. `sealing` is the
+ * circle's: the permission is writable only in a Tee circle, which creates
+ * it. The rollup refuses a transaction that lists a non-delegated account
+ * writable and leaves it as it was (`InvalidWritableAccount`, a local
+ * rollup, 10 Dec 2026). In local mode it creates `Live` only.
  */
-export async function seal(program: Address, a: { payer: Address; circle: Address; sealing: number }): Promise<Instruction> {
-  const book = await bookPda(program, a.circle);
+export async function seal(program: Address, a: { payer: Address; circle: Address; sealing: number }, validator?: Validator): Promise<Instruction> {
+  const book = await bidsIn(program, a.circle, validator);
   const permission = await permissionPda(book);
   return instruction(program, new Data(OPCODES.seal), [
     ws(a.payer),
     r(await configPda(program)),
     w(a.circle),
-    r(book),
+    w(book),
     w(await livePda(program, a.circle)),
     r(SYSTEM_PROGRAM_ID),
     w(MAGIC_VAULT_ID),
@@ -268,33 +270,33 @@ export async function payDue(program: Address, a: { actor: Actor; circle: Addres
   ]);
 }
 
-async function bidAccounts(program: Address, actor: Actor, circle: Address) {
-  return [rs(actor.signer), r(circle), w(await bookPda(program, circle)), sessionOf(actor)];
+async function bidAccounts(program: Address, actor: Actor, circle: Address, validator: Validator) {
+  return [rs(actor.signer), r(circle), w(await bidsIn(program, circle, validator)), sessionOf(actor), r(await configPda(program))];
 }
 
 /** 18. Rollup, commit and reveal circles: stores the commitment of a bid (`commitment` in `math.ts`). */
-export async function placeBid(program: Address, a: { actor: Actor; circle: Address; seat: number; commit: Uint8Array }): Promise<Instruction> {
+export async function placeBid(program: Address, a: { actor: Actor; circle: Address; seat: number; commit: Uint8Array }, validator?: Validator): Promise<Instruction> {
   if (a.commit.length !== 32) throw new Error("the commitment is 32 bytes");
-  return instruction(program, new Data(OPCODES.placeBid).u8(a.seat).raw(a.commit), [...(await bidAccounts(program, a.actor, a.circle)), r(await configPda(program))]);
+  return instruction(program, new Data(OPCODES.placeBid).u8(a.seat).raw(a.commit), await bidAccounts(program, a.actor, a.circle, validator));
 }
 
 /** 18. Rollup, Tee circles: stores a plain discount in the sealed book. */
 export async function placeBidPlain(program: Address, a: { actor: Actor; circle: Address; seat: number; discountBps: number }, validator?: Validator): Promise<Instruction> {
-  const permission = rollup(validator) ? [r(await permissionPda(await bookPda(program, a.circle)))] : [];
-  return instruction(program, new Data(OPCODES.placeBid).u8(a.seat).u16(a.discountBps), [...(await bidAccounts(program, a.actor, a.circle)), r(await configPda(program)), ...permission]);
+  const permission = rollup(validator) ? [r(await permissionPda(await bidsPda(program, a.circle)))] : [];
+  return instruction(program, new Data(OPCODES.placeBid).u8(a.seat).u16(a.discountBps), [...(await bidAccounts(program, a.actor, a.circle, validator)), ...permission]);
 }
 
 /** 19. Rollup, commit and reveal circles, in the last quarter of the window. */
-export async function revealBid(program: Address, a: { actor: Actor; circle: Address; seat: number; discountBps: number; salt: Uint8Array }): Promise<Instruction> {
+export async function revealBid(program: Address, a: { actor: Actor; circle: Address; seat: number; discountBps: number; salt: Uint8Array }, validator?: Validator): Promise<Instruction> {
   if (a.salt.length !== 32) throw new Error("the salt is 32 bytes");
-  return instruction(program, new Data(OPCODES.revealBid).u8(a.seat).u16(a.discountBps).raw(a.salt), await bidAccounts(program, a.actor, a.circle));
+  return instruction(program, new Data(OPCODES.revealBid).u8(a.seat).u16(a.discountBps).raw(a.salt), await bidAccounts(program, a.actor, a.circle, validator));
 }
 
 /** 20. Rollup, no signer: opens the round when it is time, settles it when its window is over. */
 export async function tick(program: Address, a: { circle: Address }, validator?: Validator): Promise<Instruction> {
   return instruction(program, new Data(OPCODES.tick), [
     w(a.circle),
-    w(await bookPda(program, a.circle)),
+    w(await bidsIn(program, a.circle, validator)),
     r(await configPda(program)),
     r(await refPda(program)),
     w(await livePda(program, a.circle)),
@@ -318,7 +320,7 @@ export async function requestWithdrawal(program: Address, a: { actor: Actor; cir
 
 /** 22. Rollup, anyone, after the last round: closes the ledger and returns the circle to mainnet. */
 export async function finish(program: Address, a: { circle: Address }, validator?: Validator): Promise<Instruction> {
-  return instruction(program, new Data(OPCODES.finish), [w(a.circle), w(await bookPda(program, a.circle)), r(await configPda(program)), ...(await commitTail(validator))]);
+  return instruction(program, new Data(OPCODES.finish), [w(a.circle), w(await bidsIn(program, a.circle, validator)), r(await configPda(program)), ...(await commitTail(validator))]);
 }
 
 /** 23. Mainnet, anyone: pays what the committed circle owes `wallet` in token `k`. Safe to send again. */
@@ -358,7 +360,7 @@ export const cancel = async (program: Address, a: { circle: Address }): Promise<
 export async function schedule(program: Address, a: { circle: Address }): Promise<Instruction> {
   return instruction(program, new Data(OPCODES.schedule), [
     w(a.circle),
-    r(await bookPda(program, a.circle)),
+    r(await bidsPda(program, a.circle)),
     r(await configPda(program)),
     r(await refPda(program)),
     r(await livePda(program, a.circle)),

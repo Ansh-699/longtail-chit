@@ -371,7 +371,7 @@ fn bids_are_committed_then_revealed() {
     data.extend_from_slice(&3_000u16.to_le_bytes());
     data.extend_from_slice(&salt(0));
     data.push(0);
-    let accounts = vec![rs(m[0]), r(c), w(book(&c)), r(SYSTEM)];
+    let accounts = vec![rs(m[0]), r(c), w(book(&c)), r(SYSTEM), r(config())];
     assert_err(
         world.env.send(world.env.ix(data, accounts), &[&members[0]]),
         KitError::InvalidInstruction,

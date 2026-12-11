@@ -100,8 +100,14 @@ impl Chit {
     pub fn circle(&self, organiser: &Pubkey, id: u64) -> Pubkey {
         self.pda(&[CIRCLE_SEED, organiser, &id.to_le_bytes()])
     }
+    /// The mainnet book: never delegated, it holds the bids in local mode.
     pub fn book(&self, circle: &Pubkey) -> Pubkey {
         self.pda(&[BOOK_SEED, circle])
+    }
+    /// Where the open round's bids are: the rollup's ephemeral book, which
+    /// no commit can take to mainnet, or the mainnet book in local mode.
+    pub fn bids(&self, circle: &Pubkey) -> Pubkey {
+        self.pda(&[chit::state::bids_seed(self.rollup()), circle])
     }
     pub fn live(&self, circle: &Pubkey) -> Pubkey {
         self.pda(&[LIVE_SEED, circle])
@@ -177,11 +183,9 @@ impl Chit {
 
     /// 9. Send it with a 400,000 unit compute limit.
     pub fn activate(&self, payer: &Pubkey, circle: &Pubkey) -> Instruction {
-        let book = self.book(circle);
-        let mut accounts = vec![ws(*payer), r(self.config()), w(*circle), w(book), r(SYSTEM)];
+        let mut accounts = vec![ws(*payer), r(self.config()), w(*circle), r(SYSTEM)];
         if self.rollup() {
             accounts.extend(self.delegation_tail(circle));
-            accounts.extend(self.delegation_tail(&book));
         }
         self.ix(vec![opcode::ACTIVATE], accounts)
     }
@@ -281,7 +285,7 @@ impl Chit {
     /// which creates it: the rollup refuses a transaction that lists a
     /// non-delegated account writable and leaves it as it was.
     pub fn seal(&self, payer: &Pubkey, circle: &Pubkey, tee: bool) -> Instruction {
-        let book = self.book(circle);
+        let book = self.bids(circle);
         let permission = self.permission(&book);
         self.ix(
             vec![opcode::SEAL],
@@ -289,7 +293,7 @@ impl Chit {
                 ws(*payer),
                 r(self.config()),
                 w(*circle),
-                r(book),
+                w(book),
                 w(self.live(circle)),
                 r(SYSTEM),
                 w(EPHEMERAL_VAULT_ID.to_bytes()),
@@ -318,8 +322,9 @@ impl Chit {
         vec![
             rs(*signer),
             r(*circle),
-            w(self.book(circle)),
+            w(self.bids(circle)),
             r(session.unwrap_or(SYSTEM)),
+            r(self.config()),
         ]
     }
 
@@ -334,9 +339,7 @@ impl Chit {
     ) -> Instruction {
         let mut data = vec![opcode::PLACE_BID, seat];
         data.extend_from_slice(commit);
-        let mut accounts = self.bid_accounts(signer, session, circle);
-        accounts.push(r(self.config()));
-        self.ix(data, accounts)
+        self.ix(data, self.bid_accounts(signer, session, circle))
     }
 
     /// 18, Tee circles.
@@ -351,9 +354,8 @@ impl Chit {
         let mut data = vec![opcode::PLACE_BID, seat];
         data.extend_from_slice(&discount_bps.to_le_bytes());
         let mut accounts = self.bid_accounts(signer, session, circle);
-        accounts.push(r(self.config()));
         if self.rollup() {
-            accounts.push(r(self.permission(&self.book(circle))));
+            accounts.push(r(self.permission(&self.bids(circle))));
         }
         self.ix(data, accounts)
     }
@@ -378,7 +380,7 @@ impl Chit {
     pub fn tick(&self, circle: &Pubkey) -> Instruction {
         let mut accounts = vec![
             w(*circle),
-            w(self.book(circle)),
+            w(self.bids(circle)),
             r(self.config()),
             r(self.reference()),
             w(self.live(circle)),
@@ -389,7 +391,7 @@ impl Chit {
 
     /// 22.
     pub fn finish(&self, circle: &Pubkey) -> Instruction {
-        let mut accounts = vec![w(*circle), w(self.book(circle)), r(self.config())];
+        let mut accounts = vec![w(*circle), w(self.bids(circle)), r(self.config())];
         accounts.extend(self.commit_tail());
         self.ix(vec![opcode::FINISH], accounts)
     }
@@ -400,7 +402,7 @@ impl Chit {
             vec![opcode::SCHEDULE],
             vec![
                 w(*circle),
-                r(self.book(circle)),
+                r(self.bids(circle)),
                 r(self.config()),
                 r(self.reference()),
                 r(self.live(circle)),
@@ -515,7 +517,9 @@ pub(crate) mod tests {
         assert_eq!(chit.receipt(&circle, &organiser), key(&p["receipt"]));
         assert_eq!(chit.vault(&circle, &usdc), key(&p["vault"]));
         assert_eq!(chit.crank(&circle), key(&p["crank"]));
-        assert_eq!(chit.permission(&chit.book(&circle)), key(&p["permission"]));
+        assert_eq!(chit.bids(&circle), key(&p["bids"]));
+        assert_eq!(chit.permission(&chit.bids(&circle)), key(&p["permission"]));
+        assert_eq!(Chit::new([0; 32]).bids(&circle), key(&p["book"]));
     }
 
     #[test]
@@ -594,6 +598,36 @@ pub(crate) mod tests {
                 &key(&tee["circle"]),
                 number(&tee["seat"]) as u8,
                 number(&tee["discountBps"]) as u16,
+            ),
+        );
+        same(&f, "sealLocal", local.seal(&admin, &local_circle, false));
+        let local_bid = &l["bid"];
+        let (local_seat, local_bps) = (
+            number(&local_bid["seat"]) as u8,
+            number(&local_bid["discountBps"]) as u16,
+        );
+        let bidder = key(&l["bidder"]);
+        same(
+            &f,
+            "placeBidLocal",
+            local.place_bid(
+                &bidder,
+                None,
+                &local_circle,
+                local_seat,
+                &array(&local_bid["commit"]),
+            ),
+        );
+        same(
+            &f,
+            "revealBidLocal",
+            local.reveal_bid(
+                &bidder,
+                None,
+                &local_circle,
+                local_seat,
+                local_bps,
+                &array(&local_bid["salt"]),
             ),
         );
         same(&f, "tick", chit.tick(&circle));

@@ -103,11 +103,14 @@ describe("what the app sends", () => {
     const view = (await chain.readCircle((await world()).rpcs, config, circle, organiser))!;
     const salt = chit.fromHex(inputs.bid.salt);
     const { steps, pending } = await chain.bidSteps(config, view, session, inputs.bid.seat, inputs.bid.discountBps, salt);
-    expect(plain(steps[0].instructions[0])).toEqual(plain(await chit.placeBid(PROGRAM, { actor: session, circle, seat: 0, commit: chit.fromHex(inputs.bid.commit) })));
+    // In the rollup the bid goes into the rollup's ephemeral book, as the program recorded it.
+    expect(plain(steps[0].instructions[0])).toEqual(plain(await chit.placeBid(PROGRAM, { actor: session, circle, seat: 0, commit: chit.fromHex(inputs.bid.commit) }, config.validator)));
+    expect(steps[0].instructions[0].accounts?.[2]?.address).toBe(pdas.bids);
     expect(dataOf(steps[0].instructions[0])).toBe(recorded("placeBid").data);
     expect(pending).toEqual({ round: 3, seat: 0, discountBps: 1_200, salt: inputs.bid.salt });
     const reveal = await chain.revealSteps(config, view, session, pending!);
     expect(dataOf(reveal[0].instructions[0])).toBe(recorded("revealBid").data);
+    expect(reveal[0].instructions[0].accounts?.map((a) => a.address)).toEqual(recorded("revealBid").accounts.map(([key]: [string]) => key));
     expect([steps[0].layer, reveal[0].layer]).toEqual(["rollup", "rollup"]);
   });
 
@@ -118,7 +121,7 @@ describe("what the app sends", () => {
     // The sealed book serves no wallet, so the phone's copy is the only one the member can see.
     expect(pending).toEqual({ round: view.circle.round, seat: 1, discountBps: 700, salt: null });
     await expect(chain.revealSteps(config, tee, owner, pending)).rejects.toThrow("nothing to reveal");
-    expect(steps[0].instructions[0].accounts?.at(-1)?.address).toBe(await chit.permissionPda(address(pdas.book)));
+    expect(steps[0].instructions[0].accounts?.at(-1)?.address).toBe(await chit.permissionPda(address(pdas.bids)));
     // Local mode: the same bid without it.
     const flat = await chain.bidSteps(local, { ...tee, delegated: false }, owner, 1, 700, new Uint8Array(32));
     expect(flat.steps[0].instructions[0].accounts?.length).toBe(5);

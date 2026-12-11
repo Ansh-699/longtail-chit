@@ -863,25 +863,6 @@ fn activation_starts_the_clock_of_round_one() {
     assert_err(world.activate(&c), Error::NotEligible);
     world.start(&c, [3; 32]).unwrap();
     world.env.set_time(world.now() + 77);
-    // Another circle's book.
-    let other = {
-        let organiser = world.member(0);
-        world
-            .create_circle(&organiser, &terms(2, world.now()), USDC)
-            .unwrap();
-        circle_pda(&organiser.pubkey(), 2)
-    };
-    let accounts = vec![
-        ws(world.admin()),
-        r(config()),
-        w(c),
-        w(book(&other)),
-        r(SYSTEM),
-    ];
-    assert_err(
-        world.env.send_payer(world.env.ix(vec![ACTIVATE], accounts)),
-        KitError::InvalidAccount,
-    );
 
     world.activate(&c).unwrap();
     let circle = world.circle(&c);

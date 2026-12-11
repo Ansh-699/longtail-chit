@@ -32,10 +32,10 @@ for (const [i, member] of members.entries()) {
 }
 await send(o, l1, "start (asks the VRF for the draw)", [await chit.start(o.program, { payer: payer.address, circle, seed: crypto.getRandomValues(new Uint8Array(32)) }, v)], payer);
 await until(o, "the VRF callback drew the order", () => circleOn(l1, circle), (c) => c?.state.status === chit.STATUS.drawn);
-await send(o, l1, "activate (delegates the circle and its book)", [await chit.activate(o.program, { payer: payer.address, circle }, v)], payer);
+await send(o, l1, "activate (delegates the circle)", [await chit.activate(o.program, { payer: payer.address, circle }, v)], payer);
 
 // The rollup: seal, schedule the crank, credit, and let rounds run.
-await send(o, er, "seal", [await chit.seal(o.program, { payer: payer.address, circle, sealing: terms.sealing })], payer);
+await send(o, er, "seal", [await chit.seal(o.program, { payer: payer.address, circle, sealing: terms.sealing }, v)], payer);
 if (v) await send(o, er, "schedule (the crank that ticks)", [await chit.schedule(o.program, { circle })], payer);
 for (const member of members) await send(o, er, "credit", [await chit.credit(o.program, { circle, wallet: member.address })], payer);
 for (let round = 1; round <= members.length; round++) {
@@ -46,12 +46,12 @@ for (let round = 1; round <= members.length; round++) {
     await send(o, er, `round ${round}: sealed bid by seat ${seat}`, [await chit.placeBidPlain(o.program, { actor: owner(bidder), circle, seat, discountBps: 500 }, v)], payer, [bidder]);
   } else {
     const salt = crypto.getRandomValues(new Uint8Array(32));
-    await send(o, er, `round ${round}: commit by seat ${seat}`, [await chit.placeBid(o.program, { actor: owner(bidder), circle, seat, commit: await chit.commitment(500, salt, seat) })], payer, [bidder]);
+    await send(o, er, `round ${round}: commit by seat ${seat}`, [await chit.placeBid(o.program, { actor: owner(bidder), circle, seat, commit: await chit.commitment(500, salt, seat) }, v)], payer, [bidder]);
     // Reveals are taken in the last quarter of the window.
     const opened = o.send ? (await circleOn(er, circle)).state : null;
     const revealsAt = opened ? Number(opened.roundOpenAt) + Number(opened.window) - Math.floor(Number(opened.window) / 4) : 0;
     await until(o, "the reveal window", async () => Math.floor(Date.now() / 1000), (t) => t >= revealsAt + 1, 90);
-    await send(o, er, `round ${round}: reveal`, [await chit.revealBid(o.program, { actor: owner(bidder), circle, seat, discountBps: 500, salt })], payer, [bidder]);
+    await send(o, er, `round ${round}: reveal`, [await chit.revealBid(o.program, { actor: owner(bidder), circle, seat, discountBps: 500, salt }, v)], payer, [bidder]);
   }
   await until(o, `round ${round} settled`, () => circleOn(er, circle), (c) => c?.state.round > round || c?.state.phase === chit.PHASE.done);
 }

@@ -69,6 +69,10 @@ pub fn circle_pda(organiser: &Address, id: u64) -> Address {
 pub fn book(circle: &Address) -> Address {
     pda(&[BOOK_SEED, circle.as_ref()])
 }
+/// The rollup's book of bids, an ephemeral account `seal` makes.
+pub fn bids(circle: &Address) -> Address {
+    pda(&[BIDS_SEED, circle.as_ref()])
+}
 pub fn live(circle: &Address) -> Address {
     pda(&[LIVE_SEED, circle.as_ref()])
 }
@@ -411,8 +415,18 @@ impl World {
     pub fn circle(&self, c: &Address) -> Box<Circle> {
         Box::new(self.env.get::<Circle>(c))
     }
+    /// Where the circle's bids go: the rollup's ephemeral book in rollup
+    /// mode, the mainnet book in local mode.
+    pub fn book_of(&self, c: &Address) -> Address {
+        if self.rollup() {
+            bids(c)
+        } else {
+            book(c)
+        }
+    }
+    /// The book the bids are in.
     pub fn book(&self, c: &Address) -> Book {
-        self.env.get::<Book>(&book(c))
+        self.env.get::<Book>(&self.book_of(c))
     }
     pub fn live(&self, c: &Address) -> Live {
         self.env.get::<Live>(&live(c))
@@ -540,11 +554,10 @@ impl World {
     }
 
     pub fn activate(&mut self, c: &Address) -> Sent {
-        let mut accounts = vec![ws(self.admin()), r(config()), w(*c), w(book(c)), r(SYSTEM)];
+        let mut accounts = vec![ws(self.admin()), r(config()), w(*c), r(SYSTEM)];
         let mut instructions = vec![];
         if self.rollup() {
             accounts.extend(self.env.delegation_tail(c));
-            accounts.extend(self.env.delegation_tail(&book(c)));
             instructions.push(compute_limit(400_000));
         }
         instructions.push(self.env.ix(vec![ACTIVATE], accounts));
@@ -696,12 +709,15 @@ impl World {
         if self.rollup() && !self.env.exists(&live(c)) {
             self.env.stage_ephemeral(live(c), size_of::<Live>());
         }
-        let permission = permission_address(&book(c));
+        if self.rollup() && !self.env.exists(&bids(c)) {
+            self.env.stage_ephemeral(bids(c), size_of::<Book>());
+        }
+        let permission = permission_address(&self.book_of(c));
         let accounts = vec![
             ws(self.admin()),
             r(config()),
             w(*c),
-            r(book(c)),
+            w(self.book_of(c)),
             w(live(c)),
             r(SYSTEM),
             w(MAGIC_VAULT),
@@ -717,7 +733,13 @@ impl World {
     }
 
     pub fn tick_ix(&self, c: &Address) -> Instruction {
-        let mut accounts = vec![w(*c), w(book(c)), r(config()), r(reference()), w(live(c))];
+        let mut accounts = vec![
+            w(*c),
+            w(self.book_of(c)),
+            r(config()),
+            r(reference()),
+            w(live(c)),
+        ];
         accounts.extend(self.commit_tail());
         self.env.ix(vec![TICK], accounts)
     }
@@ -727,7 +749,7 @@ impl World {
     }
 
     pub fn finish(&mut self, c: &Address) -> Sent {
-        let mut accounts = vec![w(*c), w(book(c)), r(config())];
+        let mut accounts = vec![w(*c), w(self.book_of(c)), r(config())];
         accounts.extend(self.commit_tail());
         self.env.send_payer(self.env.ix(vec![FINISH], accounts))
     }
@@ -735,7 +757,7 @@ impl World {
     pub fn schedule(&mut self, c: &Address) -> Sent {
         let accounts = vec![
             w(*c),
-            r(book(c)),
+            r(self.book_of(c)),
             r(config()),
             r(reference()),
             r(live(c)),
@@ -783,7 +805,7 @@ impl World {
         vec![
             rs(*signer),
             r(*c),
-            w(book(c)),
+            w(self.book_of(c)),
             r(session.unwrap_or(SYSTEM)),
             r(config()),
         ]
@@ -823,8 +845,7 @@ impl World {
         let mut data = vec![REVEAL_BID, seat];
         data.extend_from_slice(&discount_bps.to_le_bytes());
         data.extend_from_slice(&salt);
-        let mut accounts = self.bid_accounts(&signer.pubkey(), c, session);
-        accounts.pop();
+        let accounts = self.bid_accounts(&signer.pubkey(), c, session);
         self.env.send(self.env.ix(data, accounts), &[signer])
     }
 
@@ -846,7 +867,7 @@ impl World {
         data.extend_from_slice(&discount_bps.to_le_bytes());
         let mut accounts = self.bid_accounts(&signer.pubkey(), c, session);
         if self.rollup() {
-            accounts.push(r(permission_address(&book(c))));
+            accounts.push(r(permission_address(&self.book_of(c))));
         }
         self.env.send(self.env.ix(data, accounts), &[signer])
     }
