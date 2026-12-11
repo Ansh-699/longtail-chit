@@ -465,7 +465,7 @@ check(
   o.send && (await tokens(ataC)) === beforeC.tokens && (await paidC()) === beforeC.paid && (await tokens(vault)) === beforeC.vault,
   landed ? `the withdrawal itself reached mainnet ${latency.failedActionCommit} ms after the request` : "the withdrawal did not reach mainnet within 20 s",
 );
-check("the commit carrying the failed action still reached mainnet", landed, landed ? `C's withdrawn on mainnet ${beforeC.withdrawn} -> ${await withdrawnC()}` : `still ${await withdrawnC()}`);
+check("the commit carrying the failed action still reached mainnet", landed, landed ? `C's withdrawn on mainnet ${beforeC.withdrawn} -> ${await withdrawnC()}` : o.send ? `still ${await withdrawnC()}` : "");
 await snap("after C's withdrawal (its action failed)", { circle });
 // A retry while the account is still frozen (chitd sends pay every pass): refused, and its sender still pays the fee.
 const early = await onMainnet("pay C by hand while its account is frozen", [await chit.pay(program, { circle, wallet: C.address, mint: usdc, k: 0 })], admin).then(

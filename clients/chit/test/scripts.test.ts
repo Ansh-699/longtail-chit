@@ -7,8 +7,15 @@ import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
-// The scripts read these as defaults; a test run must not inherit them.
-const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !["L1_RPC_URL", "ER_RPC_URL", "VALIDATOR", "CHIT_PROGRAM_ID", "KEYPAIR"].includes(name)));
+// The scripts read these as defaults; a test run must not inherit them. The
+// endpoints are a local port nothing listens on, so a dry run that reads
+// the network fails here whether or not a validator runs on this machine.
+const nowhere = "http://127.0.0.1:9";
+const env = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !["L1_RPC_URL", "ER_RPC_URL", "VALIDATOR", "CHIT_PROGRAM_ID", "KEYPAIR"].includes(name))),
+  L1_RPC_URL: nowhere,
+  ER_RPC_URL: nowhere,
+};
 const run = async (script: string, ...args: string[]) => {
   try {
     const { stdout } = await promisify(execFile)("node", [`scripts/${script}`, ...args], { cwd: root, env });
