@@ -8,8 +8,10 @@ run. A mutation that no test notices is printed as SURVIVED.
     python3 scripts/mutate.py 36 41      # only these
 
 Needs the delegation program binary at target/deploy/dlp.so (see README).
-On 9 Dec 2026: 67 of 67 made a test fail."""
-import os, shutil, subprocess, sys, json
+On 9 Dec 2026: 67 of 67 made a test fail. On 11 Dec 2026 (round 4): 14 and 50,
+brought up to date with the code, and 67 to 69, new for the rollup's book of
+bids: 5 of 5."""
+import os, re, shutil, subprocess, sys, json
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COPY = REPO + "/target/mutation"
@@ -36,7 +38,7 @@ M = [
  ("custody.rs", "    let uncredited = if circle.status == STATUS_CLOSED {", "    let uncredited = if true {", "owed: uncredited paid while running"),
  ("round.rs", "let discount_bps = if last { 0 } else { discount_bps };", "let discount_bps = discount_bps;", "settle: discount in the last round"),
  ("round.rs", "(false, true) => parts.payout,", "(false, true) => share_of(parts.payout, holdback_bps),", "settle: forced payout not held"),
- ("round.rs", "    if now < closes_at(circle) {\n        return Ok(());\n    }\n    settle_round", "    settle_round", "tick: settles early"),
+ ("round.rs", "    if now < closes_at(circle) {\n        return Ok(());\n    }\n    // What the settlement takes", "    // What the settlement takes", "tick: settles early"),
  ("round.rs", "PHASE_SETTLED if now < opens_at(circle) => return Ok(()),", "PHASE_SETTLED if false => return Ok(()),", "tick: opens early"),
  ("round.rs", "    if amount > max_amount {\n        return Err(Error::InvalidAmount.into());\n    }\n", "", "pay_due: above the maximum"),
  ("round.rs", "    if seat.paid_round == round {\n        return Err(Error::NothingOwed.into());\n    }\n", "", "pay_due: pays twice"),
@@ -72,7 +74,7 @@ M = [
  ("circle.rs", "    if receipt.wallet != wallet.address().to_bytes() {\n        return Err(Error::Unauthorized.into());\n    }\n    let index = custody::member_seat(circle, receipt)?;\n    for", "    let index = custody::member_seat(circle, receipt)?;\n    for", "leave: someone else's seat"),
  ("circle.rs", "if circle.seat_of(&key).is_some() || (taken != [0; 32] && taken != key) {", "if false {", "guarantee: a member or a second guarantor"),
  ("circle.rs", "(!practice && mint_key != config.usdc_mint)", "false", "create_circle: any mint"),
- ("circle.rs", "    if circle.status != STATUS_DRAWN {\n        return Err(Error::NotEligible.into());\n    }\n    let book", "    let book", "activate: before the draw"),
+ ("circle.rs", "    if circle.status != STATUS_DRAWN {\n        return Err(Error::NotEligible.into());\n    }\n    circle.status = STATUS_ACTIVE;", "    circle.status = STATUS_ACTIVE;", "activate: before the draw"),
  ("circle.rs", "if !full && !(now > circle.fill_deadline && circle.seats >= MIN_SEATS) {", "if false {", "ready: any time"),
  ("circle.rs", "    if now()? <= circle.fill_deadline {\n        return Err(Error::TooEarly.into());\n    }\n", "", "cancel: before the deadline"),
  ("circle.rs", "    let index = circle.seat[..circle.seats_max as usize]\n        .iter()\n        .position(|seat| seat.status == SEAT_VACANT)\n        .ok_or(Error::CircleFull)?;\n    let tier", "    let index = circle.seat[..]\n        .iter()\n        .position(|seat| seat.status == SEAT_VACANT)\n        .ok_or(Error::CircleFull)?;\n    let tier", "join: past the last seat"),
@@ -89,6 +91,10 @@ M = [
  ("reference.rs", "if slot.flags & REF_REFUSE != 0 || !slot.px.is_fresh(now, MAX_REF_AGE) {", "if !slot.px.is_fresh(now, MAX_REF_AGE) {", "alt_value: a refused token"),
  ("custody.rs", "        ACTION_WITHDRAW,", "        crate::session::ACTION_PAY,", "withdraw: a pay-only session"),
  ("round.rs", "        ACTION_PAY,\n    )?;", "        crate::session::ACTION_BID,\n    )?;", "pay_due: a bid-only session"),
+ # Round 4: the book of bids is the rollup's ephemeral account.
+ ("sealed.rs", "    if *book_view.address() != book_address {\n        return Err(KitError::InvalidAccount.into());\n    }\n    let bb", "    let bb", "seal: any account as the rollup's book"),
+ ("sealed.rs", "        book.round = circle.round;\n", "", "seal: a book made again takes no bids that round"),
+ ("sealed.rs", "    let book = load_bids_mut(book_view, circle_view.address(), program_id, rollup)?;\n    let now = now()?;\n    if book.round != circle.round {\n        return Err(Error::RoundNotOpen.into());\n    }\n    let entry", "    let book = load_bids_mut(book_view, circle_view.address(), program_id, false)?;\n    let now = now()?;\n    if book.round != circle.round {\n        return Err(Error::RoundNotOpen.into());\n    }\n    let entry", "place_bid: the mainnet book in a rollup"),
 ]
 
 def sh(cmd, **kw):
@@ -103,7 +109,7 @@ def setup():
     shutil.copy(REPO + "/Cargo.lock", COPY + "/Cargo.lock")
     if os.path.exists(REPO + "/target/deploy/dlp.so"):
         shutil.copy(REPO + "/target/deploy/dlp.so", COPY + "/target/deploy/dlp.so")
-    top = open(REPO + "/Cargo.toml").read().replace('members = ["programs/chit", "services/chitd"]', 'members = ["programs/chit-mut"]')
+    top = re.sub(r"members = \[[^\]]*\]", 'members = ["programs/chit-mut"]', open(REPO + "/Cargo.toml").read())
     open(COPY + "/Cargo.toml", "w").write(top)
     p = COPY + "/programs/chit-mut/Cargo.toml"
     s = open(p).read().replace("../../../rollup-kit", KIT)
