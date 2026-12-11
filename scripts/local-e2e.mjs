@@ -403,10 +403,14 @@ check("the settlement reached mainnet by a commit", committed, `${latency.settle
 // A withdrawal: a rollup request whose commit carries an action that pays on mainnet.
 const ataA = atas[0];
 const beforeWithdraw = o.send ? await tokens(ataA) : 0n;
+/** What the rollup's own fee payer (the validator identity) spends on mainnet, for commits and their actions. */
+const validatorOnMainnet = () => (o.send ? lamportsOn(l1, validator) : 0n);
+const validatorBeforeA = await validatorOnMainnet();
 await snap("before request_withdrawal", { circle });
 await inRollup("request_withdrawal 5 USDC (commit with the pay action)", [await chit.requestWithdrawal(program, { actor: actorOf(A), circle, mint: usdc, k: 0, amount: 5n * USDC }, validator)], A);
 const paidByAction = await timed("withdrawalAction", "the pay action on mainnet", () => tokens(ataA), (t) => t === beforeWithdraw + 5n * USDC, 30);
 check("the post-commit action paid A's own token account on mainnet", paidByAction !== null, paidByAction === null ? "not within 30 s: the manual pay below covers it" : `${latency.withdrawalAction} ms after the request was confirmed in the rollup`);
+note(`the validator identity spent ${validatorBeforeA - (await validatorOnMainnet())} lamports on mainnet for A's commit and its action`);
 await snap("after request_withdrawal (a commit with an action)", { circle });
 await onMainnet("pay by hand (the retry of the action; anyone may send it)", [await chit.pay(program, { circle, wallet: A.address, mint: usdc, k: 0 })], admin);
 check("after the retry A holds exactly the 5 USDC once", o.send && (await tokens(ataA)) === beforeWithdraw + 5n * USDC, `${o.send ? await tokens(ataA) : ""}`);
@@ -435,7 +439,7 @@ const [ataC, receiptC] = [atas[2], await chit.receiptPda(program, circle, C.addr
 const paidC = async () => chit.decodeReceipt((await accountBytes(l1, receiptC)).data).paid[0];
 const withdrawnC = async () => (await circleOn(l1))?.state.seat[seatC].withdrawn[0] ?? null;
 await onMainnet("freeze C's token account (the mint's freeze authority)", [await freezing(C.address)], admin);
-const beforeC = o.send ? { tokens: await tokens(ataC), vault: await tokens(vault), paid: await paidC(), withdrawn: await withdrawnC() } : null;
+const beforeC = o.send ? { tokens: await tokens(ataC), vault: await tokens(vault), paid: await paidC(), withdrawn: await withdrawnC(), validator: await validatorOnMainnet() } : null;
 await snap("before C's withdrawal", { circle });
 await inRollup("request_withdrawal 1 USDC by C (its pay action meets a frozen account)", [await chit.requestWithdrawal(program, { actor: actorOf(C), circle, mint: usdc, k: 0, amount: USDC }, validator)], C);
 const landed = await timed("failedActionCommit", "C's withdrawal committed to mainnet", withdrawnC, (x) => x === beforeC.withdrawn + USDC, 20);
@@ -444,10 +448,15 @@ if (o.send) {
   // The action's transaction names C's receipt: list what mainnet has for it.
   const listed = await l1.getSignaturesForAddress(receiptC, { limit: 5 }).send();
   for (const entry of listed.filter((e) => e.err)) {
-    const tx = await l1.getTransaction(entry.signature, { encoding: "json", maxSupportedTransactionVersion: 0, commitment: "confirmed" }).send().catch(() => null);
+    let tx = null;
+    for (let i = 0; i < 20 && !tx; i++) {
+      tx = await l1.getTransaction(entry.signature, { encoding: "json", maxSupportedTransactionVersion: 0, commitment: "confirmed" }).send().catch((error) => ({ error: String(error.message).split("\n")[0] }));
+      if (!tx) await wait(100);
+    }
     const logs = (tx?.meta?.logMessages ?? []).filter((line) => /failed|error|frozen/i.test(line));
-    note(`failed on mainnet: ${entry.signature.slice(0, 12)}… ${JSON.stringify(entry.err, (_, v) => (typeof v === "bigint" ? Number(v) : v))}, fee ${tx?.meta?.fee} paid by ${tx?.transaction?.message?.accountKeys?.[0]}; ${logs.slice(-3).join(" | ")}`);
+    note(`failed on mainnet: ${entry.signature.slice(0, 12)}… ${JSON.stringify(entry.err, (_, v) => (typeof v === "bigint" ? Number(v) : v))}, fee ${tx?.meta?.fee} paid by ${tx?.transaction?.message?.accountKeys?.[0]}${tx?.error ? ` (getTransaction: ${tx.error})` : ""}; ${logs.slice(-3).join(" | ")}`);
   }
+  note(`the validator identity spent ${beforeC.validator - (await validatorOnMainnet())} lamports on mainnet for C's withdrawal: the failed attempt and the commit sent again without its action`);
   note(`mainnet lists ${listed.length} transactions naming C's receipt, ${listed.filter((e) => e.err).length} of them failed`);
 }
 check(
