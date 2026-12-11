@@ -42,3 +42,16 @@ export function fakeRpc(accounts: Map<string, FakeAccount>) {
   };
   return { rpc: rpc as unknown as Rpc<SolanaRpcApi>, calls };
 }
+
+/** Mainnet for a send: a blockhash read at `slot`, then one of `statuses` a poll (the last repeats); what the app sent itself. */
+export function sendRpc(statuses: unknown[], slot = 77n) {
+  const calls = { polls: 0, sent: [] as string[] };
+  const reply = (value: unknown) => ({ send: async () => value });
+  const rpc = {
+    getLatestBlockhash: () => reply({ context: { slot }, value: { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 100n } }),
+    getSignatureStatuses: () => reply({ value: [statuses[Math.min(calls.polls++, statuses.length - 1)] ?? null] }),
+    getTransaction: () => reply(null),
+    sendTransaction: (wire: string) => (calls.sent.push(wire), reply("5ent8yTheApp")),
+  };
+  return { rpc: rpc as unknown as Rpc<SolanaRpcApi>, calls };
+}

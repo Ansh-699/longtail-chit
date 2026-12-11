@@ -1,11 +1,11 @@
-import { address, type Instruction } from "@solana/kit";
+import { address, createKeyPairSignerFromPrivateKeyBytes, partiallySignTransaction, type Instruction, type Transaction } from "@solana/kit";
 import * as chit from "chit-client";
-import { DELEGATION_PROGRAM_ID, type Actor } from "rollup-kit-web";
+import { DELEGATION_PROGRAM_ID, keyPairSigner, transferInstruction, type Actor } from "rollup-kit-web";
 import { describe, expect, it } from "vitest";
 
 import * as chain from "../chain.ts";
 import { circleCard } from "../model.ts";
-import { fakeRpc, fixture, PROGRAM, sample, type FakeAccount } from "./helpers.ts";
+import { fakeRpc, fixture, PROGRAM, sample, sendRpc, type FakeAccount } from "./helpers.ts";
 
 const { inputs, pdas } = fixture;
 const config: chain.ChainConfig = { program: PROGRAM, validator: address(inputs.validator), usdcMint: address(inputs.usdcMint), practiceMint: address(inputs.practiceMint), cluster: "solana:devnet" };
@@ -150,6 +150,30 @@ describe("what the app sends", () => {
     expect((await at(chit.STATUS.active, null))[0].instructions[0].data?.[0]).toBe(chit.OPCODES.seal);
     expect(await at(chit.STATUS.active)).toEqual([]);
     expect(await at(chit.STATUS.closed)).toEqual([]);
+  });
+});
+
+describe("sending the steps", () => {
+  it("has the phone wallet sign and send mainnet steps, and the session key sign rollup ones", async () => {
+    const [phone, key] = await Promise.all([1, 2].map((n) => createKeyPairSignerFromPrivateKeyBytes(new Uint8Array(32).fill(n))));
+    const confirmed = { confirmationStatus: "confirmed", err: null };
+    const [l1, rollup] = [sendRpc([confirmed]), sendRpc([confirmed])];
+    const asked: Transaction[] = [];
+    const wallet = {
+      address: phone.address,
+      signAndSend: async (transaction: Transaction) => (asked.push(transaction), (await partiallySignTransaction([phone.keyPair], transaction)).signatures[phone.address]!),
+    };
+    const steps: chain.Step[] = [
+      { layer: "l1", label: "Join", instructions: [transferInstruction(phone.address, key.address, 1)] },
+      { layer: "rollup", label: "Bid", instructions: [transferInstruction(key.address, phone.address, 1)] },
+    ];
+    const signers = { wallet, session: keyPairSigner(key) };
+    await chain.run({ l1: l1.rpc, rollup: rollup.rpc }, config, signers, steps);
+    // The wallet sent the mainnet step itself; the session key's rollup step went out through the rollup.
+    expect([asked.length, l1.calls.sent.length, rollup.calls.sent.length]).toEqual([1, 0, 1]);
+    // Local mode has no rollup: both steps are mainnet transactions for the wallet.
+    await chain.run({ l1: l1.rpc, rollup: rollup.rpc }, local, signers, steps);
+    expect([asked.length, l1.calls.sent.length, rollup.calls.sent.length]).toEqual([3, 0, 1]);
   });
 });
 

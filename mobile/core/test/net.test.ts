@@ -16,8 +16,6 @@ import {
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
   verifySignature,
-  type Rpc,
-  type SolanaRpcApi,
   type Transaction,
 } from "@solana/kit";
 import { explain } from "chit-client";
@@ -28,7 +26,7 @@ import * as push from "../push.ts";
 import * as tee from "../tee.ts";
 import { METHOD_NOT_FOUND, sendWithWallet, signatureOf, SIWS, walletSigner, type PhoneWallet } from "../wallet.ts";
 import { pushMessage, sgtMessage, workerClient, WorkerError } from "../worker.ts";
-import { fixture, memoryStore } from "./helpers.ts";
+import { fixture, memoryStore, sendRpc } from "./helpers.ts";
 
 const wallet = address(fixture.inputs.organiser);
 const key = () => createKeyPairSignerFromPrivateKeyBytes(new Uint8Array(32).fill(9));
@@ -45,19 +43,6 @@ function fakeFetch(respond: (url: string, init?: RequestInit) => unknown) {
     return answer instanceof Response ? answer : new Response(JSON.stringify(answer));
   };
   return Object.assign(fetcher, { calls });
-}
-
-/** Mainnet for a send: a blockhash read at `slot`, then one of `statuses` a poll (the last repeats); what the app sent itself. */
-function sendRpc(statuses: unknown[], slot = 77n) {
-  const calls = { polls: 0, sent: [] as string[] };
-  const reply = (value: unknown) => ({ send: async () => value });
-  const rpc = {
-    getLatestBlockhash: () => reply({ context: { slot }, value: { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 100n } }),
-    getSignatureStatuses: () => reply({ value: [statuses[Math.min(calls.polls++, statuses.length - 1)] ?? null] }),
-    getTransaction: () => reply(null),
-    sendTransaction: (wire: string) => (calls.sent.push(wire), reply("5ent8yTheApp")),
-  };
-  return { rpc: rpc as unknown as Rpc<SolanaRpcApi>, calls };
 }
 
 async function verify(signer: string, message: string, signature: string): Promise<boolean> {
