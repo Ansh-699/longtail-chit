@@ -542,9 +542,20 @@ if (hydra && o.send) {
   check("the crank ran once an interval, not once a slot", ran.executed >= 1 && ran.executed <= due, `${ran.executed} runs by slot ${at}, ${due} due`);
 }
 await snap("before finish", hydra ? { circle, crank } : { circle });
-await inRollup("finish (commit and undelegate the circle)", [await chit.finish(program, { circle, sealNonce }, validator)], admin);
+// The circle's crank goes along, to be cancelled: its tick could only fail
+// once the circle is closed, and Hydra would retry it until it parked it.
+const crankBefore = hydra && o.send ? await crankOf() : null;
+const circleBefore2 = o.send ? await lamportsOn(er, circle) : 0n;
+await inRollup(`finish (${hydra ? "cancel the crank, " : ""}commit and undelegate the circle)`, [await chit.finish(program, { circle, sealNonce, crankNonce: o.send ? (await circleOn(er)).state.crankNonce : undefined }, validator)], admin);
 const back = await timed("undelegate", "the circle back on mainnet, closed", () => circleOn(l1), (c) => c.owner === program && c.state.status === STATUS.closed, 60);
 check("the circle is the program's again on mainnet", back, `${latency.undelegate} ms after finish was confirmed in the rollup`);
+if (hydra) {
+  const refund = crankBefore ? BigInt((crankBefore.size + 60) * 32) : 0n;
+  const crankAfter = o.send ? await accountBytes(er, crank) : null;
+  check("finish cancelled the crank, and its rent came back to mainnet with the circle", o.send && crankBefore && crankAfter === null && back?.lamports === circleBefore2 + refund, `crank ${crankBefore?.size} bytes, ${crankBefore?.executed} runs, then ${crankAfter ? "still there" : "gone"}; the circle held ${circleBefore2} in the rollup and ${back?.lamports} on mainnet, ${refund} the crank's rent`);
+  if (o.send) await wait(3_000);
+  check("nothing runs the crank after finish", o.send && (await accountBytes(er, crank)) === null);
+}
 await snap("after finish (a commit and undelegation)", { circle });
 note(`the circle holds ${back?.lamports} lamports on mainnet again; it held ${created?.lamports} when it was created there`);
 

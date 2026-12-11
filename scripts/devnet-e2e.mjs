@@ -64,7 +64,7 @@ for (let round = 1; round <= members.length; round++) {
 
 // A withdrawal with its post-commit action, then the end.
 await send(o, er, "request_withdrawal (commit with the pay action)", [await chit.requestWithdrawal(o.program, { actor: owner(payer), circle, mint, k: 0, amount: 1_000_000n }, v)], payer);
-await send(o, er, "finish (commit and undelegate)", [await chit.finish(o.program, { circle, sealNonce }, v)], payer);
+await send(o, er, "finish (commit and undelegate)", [await chit.finish(o.program, { circle, sealNonce, crankNonce: o.send ? (await circleOn(er, circle)).state.crankNonce : undefined }, v)], payer);
 await until(o, "the circle is back on mainnet, closed", () => circleOn(l1, circle), (c) => c?.owner === o.program && c.state.status === chit.STATUS.closed, 300);
 for (const member of members) await send(o, l1, "pay (anyone; safe to repeat)", [await chit.pay(o.program, { circle, wallet: member.address, mint, k: 0 })], payer);
 const vault = await chit.vaultPda(o.program, circle, mint);

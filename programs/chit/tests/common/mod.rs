@@ -833,10 +833,19 @@ impl World {
         self.env.send_payer(self.tick_ix(c))
     }
 
-    pub fn finish(&mut self, c: &Address) -> Sent {
+    /// `finish`; in rollup mode a circle with a crank sends it along, to be
+    /// cancelled.
+    pub fn finish_ix(&self, c: &Address) -> Instruction {
         let mut accounts = vec![w(*c), w(self.book_of(c)), r(config())];
         accounts.extend(self.commit_tail());
-        self.env.send_payer(self.env.ix(vec![FINISH], accounts))
+        if self.rollup() && self.circle(c).crank_nonce != [0; 8] {
+            accounts.extend([w(self.crank_of(c)), w(MAGIC_VAULT), r(HYDRA)]);
+        }
+        self.env.ix(vec![FINISH], accounts)
+    }
+
+    pub fn finish(&mut self, c: &Address) -> Sent {
+        self.env.send_payer(self.finish_ix(c))
     }
 
     /// `schedule` at a fresh nonce.

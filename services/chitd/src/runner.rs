@@ -317,7 +317,7 @@ impl Runner {
             ),
             Action::Credit { wallet } => ("credit", vec![chit.credit(circle, &wallet)]),
             Action::Tick => ("tick", vec![chit.tick(circle, &sealed)]),
-            Action::Finish => ("finish", vec![chit.finish(circle, &sealed)]),
+            Action::Finish => ("finish", vec![chit.finish(circle, &sealed, &crank)]),
         };
         let rpc = if action.in_rollup() {
             &self.rollup

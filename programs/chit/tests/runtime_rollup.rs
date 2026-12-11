@@ -1188,7 +1188,8 @@ fn schedule_creates_the_crank_that_ticks() {
     let calls = recorded_calls(&meta, &HYDRA);
     assert_eq!(calls.len(), 1);
     // Hydra `Create`: discriminator, seed (the crank seed ending with the
-    // nonce), authority (none), start slot (one interval from now),
+    // nonce), authority (the circle, which `finish` cancels it with), start
+    // slot (one interval from now),
     // interval (60 s of 50 ms slots), remaining (one tick a minute for four
     // rounds of 600 s, and 120 spare), tip, compute limit, then the one
     // scheduled instruction: account count, data length, program, metas
@@ -1197,7 +1198,7 @@ fn schedule_creates_the_crank_that_ticks() {
     assert_eq!(tick_seconds(400), 60);
     let mut expected = vec![0u8];
     expected.extend_from_slice(&crank::nonce_seed(CRANK_SEED, &nonce));
-    expected.extend_from_slice(&[0; 32]);
+    expected.extend_from_slice(c.as_ref());
     for value in [SLOT + 60 * 20, 60 * 20, 4 * 600 / 60 + 120, 0] {
         expected.extend_from_slice(&value.to_le_bytes());
     }
@@ -1278,6 +1279,101 @@ fn a_stale_reference_does_not_fail_the_cranks_tick() {
         .send_payer(crank_tick)
         .expect("the crank opens the round on a fresh value");
     assert_eq!(world.circle(&c).phase, PHASE_OPEN);
+}
+
+/// After `finish` the crank's `tick` can only fail (the circle is closed,
+/// and in a rollup no longer the rollup's to write), so Hydra runs it until
+/// it parks it after 10 failures in a row (rollup-kit `per::crank`); with
+/// no authority nobody could cancel it, and its rent stayed in it for good.
+/// The circle is the crank's authority and `finish` cancels it: Hydra
+/// closes it and refunds its rent to the circle, which goes back to
+/// mainnet with it.
+#[test]
+fn finish_cancels_the_crank_and_its_rent_comes_back() {
+    let (mut world, c, _) = running();
+    let meta = world.schedule(&c).expect("schedule");
+    let create = recorded_calls(&meta, &HYDRA)[0].data.clone();
+    assert_eq!(
+        &create[33..65],
+        c.as_ref(),
+        "the circle is the crank's authority"
+    );
+    let crank = world.crank_of(&c);
+    let len = u16::from_le_bytes([create[102], create[103]]) as usize;
+    let at = 136 + 33 * create[101] as usize;
+    let crank_tick = Instruction {
+        data: create[at..at + len].to_vec(),
+        ..world.tick_ix(&c)
+    };
+    for _ in 0..4 {
+        world.round(&c, &[]);
+    }
+    assert_eq!(world.circle(&c).phase, PHASE_DONE);
+    // Hydra holds the crank (the recorder made none).
+    world.env.install(crank, vec![1; 422], HYDRA);
+
+    // The crank must go along, and be the circle's.
+    let good = world.finish_ix(&c);
+    let mut short = good.clone();
+    short.accounts.truncate(6);
+    assert_err(
+        world.env.send_payer(short),
+        ProgramError::NotEnoughAccountKeys,
+    );
+    for (index, wrong, error) in [
+        (6, w(crank_at(&c, &[9; 8])), KitError::InvalidAccount),
+        (
+            7,
+            w(live_at(&SYSTEM, &[1; 8])),
+            KitError::MagicBlockInvalidAccount,
+        ),
+        (8, r(SYSTEM), KitError::MagicBlockInvalidAccount),
+    ] {
+        let mut bad = good.clone();
+        bad.accounts[index] = wrong;
+        assert_err(world.env.send_payer(bad), error);
+    }
+
+    let meta = world.finish(&c).expect("finish");
+    let calls = recorded_calls(&meta, &HYDRA);
+    assert_eq!(calls.len(), 1, "finish cancels the crank");
+    // Hydra's ephemeral `Cancel` (2): the circle signing as authority and
+    // taking the refund, the crank, the vault, the Magic program.
+    assert_eq!(calls[0].data, [2]);
+    assert_eq!(
+        seen(&calls[0]),
+        [
+            (c, true, true),
+            (crank, false, true),
+            (c, true, true),
+            (MAGIC_VAULT, false, true),
+            (MAGIC_PROGRAM, false, false),
+        ]
+    );
+    // Before the commit that hands the circle back.
+    let magic = magic_calls(&meta);
+    assert_eq!(magic.len(), 1);
+    assert_eq!(magic[0].undelegated(), [c]);
+    // Left running, the crank's `tick` could only fail from here on.
+    assert_err(world.env.send_payer(crank_tick), Error::NotActive);
+}
+
+#[test]
+fn a_finish_with_no_crank_cancels_nothing() {
+    let (mut world, c, _) = running();
+    for _ in 0..4 {
+        world.round(&c, &[]);
+    }
+    let meta = world.finish(&c).expect("finish");
+    assert!(recorded_calls(&meta, &HYDRA).is_empty());
+    // A crank made and gone (Hydra closed it): nothing to cancel either.
+    let (mut world, c, _) = running();
+    world.schedule(&c).unwrap();
+    for _ in 0..4 {
+        world.round(&c, &[]);
+    }
+    let meta = world.finish(&c).expect("finish");
+    assert!(recorded_calls(&meta, &HYDRA).is_empty());
 }
 
 #[test]

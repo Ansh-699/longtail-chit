@@ -341,9 +341,14 @@ export async function requestWithdrawal(program: Address, a: { actor: Actor; cir
   ]);
 }
 
-/** 22. Rollup, anyone, after the last round: closes the ledger and returns the circle to mainnet. */
-export async function finish(program: Address, a: { circle: Address; sealNonce: Uint8Array }, validator?: Validator): Promise<Instruction> {
-  return instruction(program, new Data(OPCODES.finish), [w(a.circle), w(await bidsIn(program, a.circle, a.sealNonce, validator)), r(await configPda(program)), ...(await commitTail(validator))]);
+/**
+ * 22. Rollup, anyone, after the last round: closes the ledger, cancels the
+ * circle's crank (`crankNonce`, when it has one: its rent comes back to the
+ * circle) and returns the circle to mainnet.
+ */
+export async function finish(program: Address, a: { circle: Address; sealNonce: Uint8Array; crankNonce?: Uint8Array }, validator?: Validator): Promise<Instruction> {
+  const crank = rollup(validator) && isNonce(a.crankNonce) ? [w(await crankPda(a.circle, a.crankNonce)), w(MAGIC_VAULT_ID), r(HYDRA_PROGRAM_ID)] : [];
+  return instruction(program, new Data(OPCODES.finish), [w(a.circle), w(await bidsIn(program, a.circle, a.sealNonce, validator)), r(await configPda(program)), ...(await commitTail(validator)), ...crank]);
 }
 
 /** 23. Mainnet, anyone: pays what the committed circle owes `wallet` in token `k`. Safe to send again. */

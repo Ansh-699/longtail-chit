@@ -424,9 +424,18 @@ impl Chit {
     }
 
     /// 22.
-    pub fn finish(&self, circle: &Pubkey, nonce: &Nonce) -> Instruction {
+    /// `crank` is the circle's `crank_nonce`: a circle with a crank sends
+    /// it along, to be cancelled and its rent returned to the circle.
+    pub fn finish(&self, circle: &Pubkey, nonce: &Nonce, crank: &Nonce) -> Instruction {
         let mut accounts = vec![w(*circle), w(self.bids(circle, nonce)), r(self.config())];
         accounts.extend(self.commit_tail());
+        if self.rollup() && *crank != [0; 8] {
+            accounts.extend([
+                w(self.crank(circle, crank)),
+                w(EPHEMERAL_VAULT_ID.to_bytes()),
+                r(crank::HYDRA_EPHEMERAL_PROGRAM_ID.to_bytes()),
+            ]);
+        }
         self.ix(vec![opcode::FINISH], accounts)
     }
 
@@ -704,8 +713,16 @@ pub(crate) mod tests {
         );
         same(&f, "tick", chit.tick(&circle, &nonce));
         same(&f, "tickLocal", local.tick(&local_circle, &local_nonce));
-        same(&f, "finish", chit.finish(&circle, &nonce));
-        same(&f, "finishLocal", local.finish(&local_circle, &local_nonce));
+        same(
+            &f,
+            "finish",
+            chit.finish(&circle, &nonce, &nonce_of(&i["crankNonce"])),
+        );
+        same(
+            &f,
+            "finishLocal",
+            local.finish(&local_circle, &local_nonce, &[0; 8]),
+        );
         same(
             &f,
             "schedule",

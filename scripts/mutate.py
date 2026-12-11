@@ -105,6 +105,9 @@ M = [
  ("reference.rs", "    sponsor.ref_nonce = nonce;\n", "", "init_ref: the sponsor forgets the nonce"),
  ("round.rs", "        if current.owned_by(&crank::HYDRA_EPHEMERAL_PROGRAM_ID) {\n            return Err(KitError::AlreadyInitialized.into());\n        }\n", "", "schedule: a second crank while one runs"),
  ("round.rs", "    circle.crank_nonce = nonce;\n    Ok(())\n}", "    Ok(())\n}", "schedule: the circle forgets the nonce"),
+ ("round.rs", "        circle_view.address().to_bytes(),\n        every as u64", "        [0; 32],\n        every as u64", "schedule: a crank nobody can cancel"),
+ ("round.rs", "            if crank_view.owned_by(&crank::HYDRA_EPHEMERAL_PROGRAM_ID) {", "            if false {", "finish: the crank left running"),
+ ("round.rs", "            if *crank_view.address() != crank::crank_address(circle_view.address(), &seed) {", "            if false {", "finish: any account as the crank"),
 ]
 
 def sh(cmd, **kw):

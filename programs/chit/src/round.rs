@@ -635,11 +635,17 @@ pub fn pay_due(program_id: &Address, accounts: &[AccountView], data: &mut Reader
 }
 
 /// 22 `finish` (rollup; anyone): `[circle (w), book (w), config]`, then in
-/// rollup mode the commit tail. `book` is where the bids go
+/// rollup mode the commit tail, and for a circle with a crank `[crank (w),
+/// magic_vault (w), hydra_program]`. `book` is where the bids go
 /// (`state::bids_seed`). After the last round: releases stakes and held
-/// payouts into what `pay` owes each member, empties the book, and commits
-/// and undelegates the circle. The book is not committed: in a rollup it
-/// is ephemeral and cannot be.
+/// payouts into what `pay` owes each member, empties the book, cancels the
+/// crank and commits and undelegates the circle. The book is not
+/// committed: in a rollup it is ephemeral and cannot be.
+///
+/// The crank's `tick` could only fail once the circle is closed, and Hydra
+/// would retry it until it parked it, its rent in it for good; the circle
+/// is its authority, so it is cancelled here and Hydra refunds its rent to
+/// the circle, which goes back to mainnet with it.
 pub fn finish(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
     let [circle_view, book_view, config, rest @ ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
@@ -662,6 +668,26 @@ pub fn finish(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
         let commit = Commit::parse(rest, circle_view, &config.validator)?;
         let (id, bump) = (circle.id.to_le_bytes(), [circle.bump]);
         let signer_seeds = circle_seeds(circle, &id, &bump);
+        if circle.crank_nonce != [0; 8] {
+            let [_, _, magic_program, crank_view, magic_vault, hydra_program, ..] = rest else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            let seed = crank::nonce_seed(CRANK_SEED, &circle.crank_nonce);
+            if *crank_view.address() != crank::crank_address(circle_view.address(), &seed) {
+                return Err(KitError::InvalidAccount.into());
+            }
+            // Gone already (Hydra closed it): nothing to cancel.
+            if crank_view.owned_by(&crank::HYDRA_EPHEMERAL_PROGRAM_ID) {
+                crank::cancel(
+                    circle_view,
+                    crank_view,
+                    magic_vault,
+                    magic_program,
+                    hydra_program,
+                    &[Signer::from(&signer_seeds)],
+                )?;
+            }
+        }
         commit.commit_and_undelegate(circle_view, None, &Signer::from(&signer_seeds))?;
     }
     Ok(())
@@ -748,7 +774,8 @@ pub fn schedule(
         magic_program,
         hydra_program,
         crank::nonce_seed(CRANK_SEED, &nonce),
-        [0; 32],
+        // The circle, so `finish` can cancel it and take its rent back.
+        circle_view.address().to_bytes(),
         every as u64 * SLOTS_PER_SECOND,
         ticks,
         crank::ScheduledIx {
