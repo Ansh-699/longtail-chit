@@ -10,7 +10,9 @@ run. A mutation that no test notices is printed as SURVIVED.
 Needs the delegation program binary at target/deploy/dlp.so (see README).
 On 9 Dec 2026: 67 of 67 made a test fail. On 11 Dec 2026 (round 4): 14 and 50,
 brought up to date with the code, and 67 to 69, new for the rollup's book of
-bids: 5 of 5. Round 5 (11 Dec): 69 brought up to date, 70 onward new."""
+bids: 5 of 5. Round 5 (11 Dec): 14, 21 and 69 brought up to date, 70 to 87
+new (the nonces, the crank's cancel, the unwind, the commit reserve): 21 of
+21."""
 import os, re, shutil, subprocess, sys, json
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
