@@ -36,6 +36,15 @@ const START_AGAIN_AFTER: Duration = Duration::from_secs(120);
 /// Nor a top-up of the same account: it reached a local rollup in about
 /// half a second, and a pass must not stack them while one is on its way.
 const TOP_UP_AGAIN_AFTER: Duration = Duration::from_secs(120);
+/// Nor a `pay` of the same receipt and token. A pay that cannot land (the
+/// member's token account frozen or closed; on a local rollup the token
+/// program refused it, AccountFrozen, and its sender still paid the 5,000
+/// lamport fee) would otherwise go out every pass, and nothing here waits
+/// to see it fail. The first pay of what a commit left owed goes out at once.
+// ponytail: keyed by receipt and token, not by amount, so a second payment
+// owed within this time of the last pay waits for it when its action was
+// dropped too; key by the amount owed if that delay matters.
+const PAY_AGAIN_AFTER: Duration = Duration::from_secs(600);
 
 pub struct Runner {
     pub l1: Rpc,
@@ -56,6 +65,7 @@ pub struct Runner {
     seen: HashMap<Pubkey, Box<Circle>>,
     started: HashMap<Pubkey, Instant>,
     topped: HashMap<Pubkey, Instant>,
+    paid: HashMap<(Pubkey, Pubkey, u8), Instant>,
     /// Bot commitments waiting for their reveal, by circle and bot.
     pending: HashMap<(Pubkey, Pubkey), Pending>,
 }
@@ -98,6 +108,7 @@ impl Runner {
             seen: HashMap::new(),
             started: HashMap::new(),
             topped: HashMap::new(),
+            paid: HashMap::new(),
             pending: HashMap::new(),
         }
     }
@@ -261,6 +272,15 @@ impl Runner {
                 }],
             ),
             Action::Pay { wallet, k } => {
+                let key = (*circle, wallet, k);
+                if self
+                    .paid
+                    .get(&key)
+                    .is_some_and(|at| at.elapsed() < PAY_AGAIN_AFTER)
+                {
+                    return Ok(());
+                }
+                self.paid.insert(key, Instant::now());
                 ("pay", vec![chit.pay(circle, &wallet, &mint[k as usize], k)])
             }
             Action::Record { seat, member } => {
