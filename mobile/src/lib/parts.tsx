@@ -24,7 +24,7 @@ export function Button({
       accessibilityState={{ disabled: !!disabled }}
       disabled={disabled}
       onPress={onPress}
-      style={[quiet ? ui.buttonQuiet : ui.button, disabled && { opacity: 0.45 }]}
+      style={({ pressed }) => [quiet ? ui.buttonQuiet : ui.button, { opacity: disabled ? 0.52 : pressed ? 0.75 : 1 }]}
     >
       <Text style={quiet ? ui.buttonQuietText : ui.buttonText}>{label}</Text>
     </Pressable>
@@ -52,20 +52,26 @@ export function Status() {
 }
 
 /** A bar from 0 to 1. */
-export function Bar({ value, label }: { value: number; label: string }) {
+export function Bar({ value, label, dark }: { value: number; label: string; dark?: boolean }) {
   const share = Math.max(0, Math.min(1, value))
   return (
     <View
       accessibilityRole="progressbar"
       accessibilityLabel={label}
       accessibilityValue={{ min: 0, max: 100, now: Math.round(share * 100) }}
-      style={{ height: 8, borderRadius: 4, backgroundColor: color.line, overflow: 'hidden', marginTop: 8 }}
+      style={{
+        height: 8,
+        borderRadius: 4,
+        backgroundColor: dark ? '#416258' : color.line,
+        overflow: 'hidden',
+        marginTop: 8,
+      }}
     >
       <View
         style={{
           width: `${share * 100}%`,
           height: 8,
-          backgroundColor: share === 0 ? color.bad : share < 1 ? color.warn : color.accent,
+          backgroundColor: dark ? color.lime : share === 0 ? color.bad : share < 1 ? color.warn : color.accent,
         }}
       />
     </View>

@@ -12,7 +12,7 @@ const root = fileURLToPath(new URL("../../../", import.meta.url));
 // the network fails here whether or not a validator runs on this machine.
 const nowhere = "http://127.0.0.1:9";
 const env = {
-  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !["L1_RPC_URL", "ER_RPC_URL", "VALIDATOR", "CHIT_PROGRAM_ID", "KEYPAIR"].includes(name))),
+  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !["L1_RPC_URL", "ER_RPC_URL", "VALIDATOR", "CHIT_PROGRAM_ID", "KEYPAIR", "TEE_RPC_URL", "TEE_LOGIN", "USDC_MINT", "PRACTICE_MINT"].includes(name))),
   L1_RPC_URL: nowhere,
   ER_RPC_URL: nowhere,
 };
@@ -122,4 +122,76 @@ describe("deploy.mjs", () => {
     expect(out).not.toContain("top up");
     expect(steps(out).map((line) => line.replace("[dry-run] ", ""))).toEqual(["init_config", "init_ref"]);
   });
+});
+
+describe("devnet rehearsal", () => {
+  it("initialises only Ref when the reporter has a separate key", async () => {
+    const { code, out } = await run("deploy.mjs", "--ref-only", "--validator", "mAGicPQYBMvcYveUZA5F5UNNwyHvfYh5xkLS2Fr1mev");
+    expect(code).toBe(0);
+    expect(steps(out)).toEqual(["[dry-run] init_ref"]);
+  });
+
+  it("funds fresh seats, runs Hydra, retries the failed action, and reconciles all balances", async () => {
+    const { code, out } = await run("devnet-e2e.mjs", "--keypair", "/nonexistent");
+    expect(code).toBe(0);
+    const plan = steps(out);
+    expect(plan.filter((step) => step.includes("join and deposit"))).toHaveLength(3);
+    expect(plan.filter((step) => step.includes(": reveal"))).toHaveLength(3);
+    for (const name of ["all deposits and stakes", "schedule (the crank", "freeze the fresh", "withdrawal committed", "failed payment", "thaw the practice", "retries paid exactly once", "every practice atom", "circle and vault are closed"]) {
+      expect(plan.join("\n")).toContain(name);
+    }
+    expect(out).toContain("Dry run complete: nothing was sent.");
+  }, 20_000);
+
+  it("checks bidder and outsider visibility separately in TEE mode", async () => {
+    const { code, out } = await run("devnet-e2e.mjs", "--sealing", "tee", "--tee", nowhere);
+    expect(code).toBe(0);
+    const labels = steps(out).join("\n");
+    for (const who of ["bidder", "outsider"]) {
+      expect(labels).toContain(who + " reads the public circle");
+      expect(labels).toContain(who + " cannot read the sealed book");
+    }
+    const bid = labels.indexOf("sealed bid by seat 1");
+    for (const who of ["bidder", "outsider"]) {
+      const before = labels.indexOf(who + " cannot read the sealed book before bidding");
+      expect(before).toBeGreaterThan(0);
+      expect(before).toBeLessThan(bid);
+      expect(labels.indexOf(who + " cannot read the sealed book after bidding")).toBeGreaterThan(bid);
+    }
+    expect(labels).toContain("the outsider cannot read the bid instructions");
+    expect(labels).toContain("permissionless tick by an outsider");
+    expect(labels).not.toContain(": reveal");
+    expect(out).toContain("Dry run complete: nothing was sent.");
+  }, 20_000);
+
+  it("reports a hidden TEE permission separately and rejects inconsistent or malformed reads", async () => {
+    const { stdout } = await promisify(execFile)("node", ["--input-type=module", "-e", `
+      import assert from "node:assert/strict";
+      import { checkPermission } from "./scripts/private-book.mjs";
+      import { accountBytes, chit } from "./scripts/lib.mjs";
+      const o = { send: true };
+      const book = "11111111111111111111111111111111";
+      const permission = { owner: chit.PERMISSION_PROGRAM_ID, data: new Uint8Array(68) };
+      permission.data[34] = 1;
+      checkPermission(o, book, null, null);
+      checkPermission(o, book, permission, permission);
+      assert.throws(() => checkPermission(o, book, permission, null), /CHECK FAILED/);
+      permission.data[34] = 0;
+      assert.throws(() => checkPermission(o, book, permission, permission), /CHECK FAILED/);
+      const missing = (value) => ({ getAccountInfo: () => ({ send: async () => ({ value }) }) });
+      assert.equal(await accountBytes(missing(null), book), null);
+      await assert.rejects(accountBytes(missing(undefined), book), /Malformed/);
+    `], { cwd: root, env });
+    expect(stdout).toContain("Its member count cannot be inspected.");
+    expect(stdout).toContain("CHECK OK");
+  });
+
+  it("refuses unsupported seat counts before building transactions", async () => {
+    for (const value of ["2", "3.5", "33"]) {
+      const { code, out } = await run("devnet-e2e.mjs", "--seats", value);
+      expect(code).not.toBe(0);
+      expect(out).toContain("--seats must be 3 to 32");
+      expect(steps(out)).toEqual([]);
+    }
+  }, 15_000);
 });

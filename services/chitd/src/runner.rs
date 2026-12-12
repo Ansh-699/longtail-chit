@@ -25,7 +25,7 @@ use rollup_kit::{
 use serde_json::{json, Value};
 
 use crate::{
-    bots::{bot_move, BotMove, Pending},
+    bots::{bot_move, draw, practice_terms, BotMove, DEPOSIT},
     ix::Chit,
     push,
     scheduler::{
@@ -69,8 +69,8 @@ pub struct Runner {
     started: HashMap<Pubkey, Instant>,
     topped: HashMap<Pubkey, Instant>,
     paid: HashMap<(Pubkey, Pubkey, u8), Instant>,
-    /// Bot commitments waiting for their reveal, by circle and bot.
-    pending: HashMap<(Pubkey, Pubkey), Pending>,
+    /// Tee books are unreadable, including to bidders.
+    sealed_bids: HashMap<(Pubkey, Pubkey), (Nonce, u8)>,
 }
 
 /// A creator's nonce for `seal` or `schedule`: random, never all zeros.
@@ -123,7 +123,7 @@ impl Runner {
             started: HashMap::new(),
             topped: HashMap::new(),
             paid: HashMap::new(),
-            pending: HashMap::new(),
+            sealed_bids: HashMap::new(),
         }
     }
 
@@ -337,14 +337,23 @@ impl Runner {
         circle: &Circle,
         receipts: &[Receipt],
     ) -> Result<()> {
-        if self.bots.is_empty() || !circle.practice() {
+        if self.bots.is_empty() || !practice_terms(circle) || circle.status > STATUS_ACTIVE {
             return Ok(());
         }
         let nonce = circle.seal_nonce;
-        let book: Option<Book> = match self.rollup.account(&self.chit.bids(address, &nonce)).await {
-            Ok(Some(data)) => read(&data),
-            _ => None,
+        let book: Option<Book> = if circle.status == STATUS_ACTIVE
+            && circle.phase == PHASE_OPEN
+            && circle.sealing == SEALING_COMMIT_REVEAL
+        {
+            self.rollup
+                .account(&self.chit.bids(address, &nonce))
+                .await?
+                .and_then(|data| read::<Book>(&data))
+                .filter(|book| book.round == circle.round && book.circle == *address)
+        } else {
+            None
         };
+        let mut vacancies = circle.seats_max.saturating_sub(circle.seats);
         let now = now_s() as i64;
         for index in 0..self.bots.len() {
             let wallet = self.bots[index].pubkey();
@@ -361,15 +370,31 @@ impl Runner {
                 entry.as_ref(),
                 &wallet,
                 deposited,
-                self.pending.get(&slot),
                 now,
-                rand::random(),
+                draw(&self.bots[index], address, circle),
             ) else {
                 continue;
             };
             let chit = self.chit;
             let (rpc, instruction) = match step {
-                BotMove::Join => (&self.l1, chit.join(&wallet, address, &circle.mint)),
+                BotMove::Join => {
+                    if vacancies == 0 {
+                        continue;
+                    }
+                    // Fund atomically, before anyone can start the full circle.
+                    self.send(
+                        &self.l1,
+                        &self.bots[index],
+                        &[
+                            chit.join(&wallet, address, &circle.mint),
+                            chit.deposit(&wallet, address, &circle.mint, 0, DEPOSIT),
+                        ],
+                    )
+                    .await?;
+                    vacancies -= 1;
+                    self.count("bot");
+                    continue;
+                }
                 BotMove::Deposit { amount } => (
                     &self.l1,
                     chit.deposit(&wallet, address, &circle.mint, 0, amount),
@@ -398,25 +423,13 @@ impl Runner {
                     chit.reveal_bid(&wallet, None, (address, &nonce), seat, discount_bps, &salt),
                 ),
             };
+            let sealed = matches!(step, BotMove::Bid { .. });
+            if sealed && self.sealed_bids.get(&slot) == Some(&(nonce, circle.round)) {
+                continue;
+            }
             self.send(rpc, &self.bots[index], &[instruction]).await?;
-            match step {
-                BotMove::Commit {
-                    discount_bps, salt, ..
-                } => {
-                    let pending = Pending {
-                        round: circle.round,
-                        discount_bps,
-                        salt,
-                        revealed: false,
-                    };
-                    self.pending.insert(slot, pending);
-                }
-                BotMove::Reveal { .. } => {
-                    if let Some(pending) = self.pending.get_mut(&slot) {
-                        pending.revealed = true;
-                    }
-                }
-                _ => {}
+            if sealed {
+                self.sealed_bids.insert(slot, (nonce, circle.round));
             }
             self.count("bot");
         }
@@ -439,6 +452,12 @@ impl Runner {
         };
         let delegated =
             info["value"]["owner"].as_str() == Some(&b58(&DELEGATION_PROGRAM_ID.to_bytes()));
+        if (!delegated && info["value"]["owner"].as_str() != Some(&b58(&self.chit.program)))
+            || self.chit.circle(&l1.organiser, l1.id) != address
+        {
+            self.known.remove(&address);
+            bail!("unexpected owner or circle address");
+        }
         let rollup_mode = self.rollup_mode();
         let rollup: Option<Circle> = if delegated {
             self.rollup
@@ -448,7 +467,9 @@ impl Runner {
         } else {
             None
         };
-        let running = if rollup_mode {
+        // Forming and drawn circles exist only on base. Bots must join
+        // there before the draw and delegation can happen.
+        let running = if rollup_mode && delegated {
             rollup.as_ref()
         } else {
             Some(&l1)
@@ -459,13 +480,13 @@ impl Runner {
             (circle.seal_nonce, circle.crank_nonce)
         });
         let (sealed, crank) = nonces;
-        let live: Option<Live> = match self
-            .rollup
-            .account(&self.chit.live(&address, &sealed))
-            .await?
-        {
-            Some(data) => read(&data),
-            None => None,
+        let live: Option<Live> = if sealed == [0; 8] || l1.status != STATUS_ACTIVE {
+            None
+        } else {
+            self.rollup
+                .account(&self.chit.live(&address, &sealed))
+                .await?
+                .and_then(|data| read(&data))
         };
         let crank_exists = rollup_mode
             && crank != [0; 8]
@@ -546,5 +567,97 @@ impl Runner {
         let mut status = self.status.lock().expect("status lock");
         status.errors += 1;
         status.last_error = Some(format!("{error:#}").chars().take(300).collect());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{routing::post, Json, Router};
+
+    #[tokio::test]
+    async fn four_bots_join_and_fund_on_base_before_delegation() {
+        let chit = Chit::new([1; 32]);
+        let address = chit.circle(&[2; 32], 1);
+        // SAFETY: Circle is a Layout of plain integers with no implicit padding.
+        let mut circle: Circle = unsafe { core::mem::zeroed() };
+        circle.disc = Circle::DISC;
+        circle.version = Circle::VERSION;
+        circle.organiser = [2; 32];
+        circle.id = 1;
+        circle.flags = CIRCLE_PRACTICE;
+        circle.alt_index = NO_ALT;
+        circle.seats = 1;
+        circle.seats_max = 5;
+        circle.stake = 5_000_000;
+        circle.contribution_units = 10_000_000;
+        circle.window = 40;
+        circle.period = 60;
+        circle.fill_deadline = now_s() as i64 + 600;
+        circle.mint = [9; 32];
+        // SAFETY: the initialized Layout above is read only for this encode.
+        let data = B64.encode(unsafe {
+            core::slice::from_raw_parts((&circle as *const Circle).cast::<u8>(), Circle::LEN)
+        });
+        let account = json!({"value": {"owner": b58(&chit.program), "data": [data, "base64"]}});
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let log = sent.clone();
+        let app = Router::new().route(
+            "/",
+            post(move |Json(req): Json<Value>| {
+                let account = account.clone();
+                let log = log.clone();
+                async move {
+                    let result = match req["method"].as_str().unwrap() {
+                        "getAccountInfo" => account,
+                        "getProgramAccounts" => json!([]),
+                        "getLatestBlockhash" => json!({"value": {"blockhash": b58(&[3; 32])}}),
+                        "sendTransaction" => {
+                            log.lock()
+                                .unwrap()
+                                .push(B64.decode(req["params"][0].as_str().unwrap()).unwrap());
+                            json!("sent")
+                        }
+                        _ => panic!("unexpected call"),
+                    };
+                    Json(json!({"result": result}))
+                }
+            }),
+        );
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let l1 = Rpc::new(&format!("http://{}", server.local_addr().unwrap())).unwrap();
+        let task = tokio::spawn(async move { axum::serve(server, app).await.unwrap() });
+        let bots: Vec<_> = (10..15).map(|i| Keypair::from_seed(&[i; 32])).collect();
+        let expected: Vec<_> = bots
+            .iter()
+            .take(4)
+            .map(|bot| {
+                let wallet = bot.pubkey();
+                sign_transaction(
+                    bot,
+                    &[
+                        chit.join(&wallet, &address, &circle.mint),
+                        chit.deposit(&wallet, &address, &circle.mint, 0, DEPOSIT),
+                    ],
+                    &[3; 32],
+                )
+                .unwrap()
+                .0
+            })
+            .collect();
+        let mut runner = Runner::new(
+            l1,
+            Rpc::new("http://127.0.0.1:0").unwrap(),
+            Keypair::from_seed(&[5; 32]),
+            chit,
+            bots,
+            None,
+            vec![address],
+            Arc::new(Mutex::new(SchedulerStatus::default())),
+            TopUpPolicy::default(),
+        );
+        runner.circle(address).await.unwrap();
+        assert_eq!(*sent.lock().unwrap(), expected);
+        task.abort();
     }
 }

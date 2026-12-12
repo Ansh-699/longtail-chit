@@ -1,2 +1,14 @@
 @import 'tailwindcss';
 @import 'uniwind';
+
+/* Keep the mobile preview readable on a desktop. */
+html,
+body {
+  background-color: #e5ede8;
+}
+#root {
+  width: 100%;
+  max-width: 540px;
+  margin-inline: auto;
+  background-color: #f6f8f5;
+}

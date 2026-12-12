@@ -49,6 +49,7 @@ const ref = shifted(fixture.samples.ref.hex, slots, BigInt(now - 30 - 1_000_000)
 
 const accounts = new Map<string, Uint8Array>([
   [pdas.circle, circle],
+  [pdas.sponsor, fromHex(fixture.samples.sponsor.hex)],
   [pdas.receipt, fromHex(fixture.samples.receipt.hex)],
   [pdas.record, fromHex(fixture.samples.record.hex)],
   [pdas.live, live],
@@ -57,6 +58,7 @@ const accounts = new Map<string, Uint8Array>([
 const toBase64 = (bytes: Uint8Array) => btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(''))
 
 /** Local mode, one layer: `getMultipleAccounts` from the map above. */
+export const offlineOnly = false
 export const l1 = {
   getMultipleAccounts: (keys: string[]) => ({
     send: async () => ({
@@ -71,11 +73,15 @@ export const l1 = {
 export const rollupRpc = (_url: string) => l1
 
 // The connected wallet is demo/wallet-ui.tsx's.
-const memory = new Map<string, string>([['chit.circles', JSON.stringify([pdas.circle])]])
+const memory = new Map<string, string>([
+  ['chit.circles.' + (bidding ? inputs.member1 : inputs.organiser), JSON.stringify([pdas.circle])],
+])
 export const store: SecureStore = {
-  getItem: async (key) => memory.get(key) ?? null,
-  setItem: async (key, value) => void memory.set(key, value),
-  deleteItem: async (key) => void memory.delete(key),
+  getItem: async (key) => (key.startsWith('chit.practice.') ? localStorage.getItem(key) : (memory.get(key) ?? null)),
+  setItem: async (key, value) =>
+    key.startsWith('chit.practice.') ? localStorage.setItem(key, value) : void memory.set(key, value),
+  deleteItem: async (key) =>
+    key.startsWith('chit.practice.') ? localStorage.removeItem(key) : void memory.delete(key),
 }
 
 export const sha256: Sha256 = async (bytes) =>
@@ -110,3 +116,8 @@ export const fetcher = async (_input: string, _init?: RequestInit) =>
   new Response(JSON.stringify({ error: 'the web demo has no Worker' }), { status: 503 })
 
 export type { Address }
+
+export const clearDue = async () => {}
+export const previewOnly = true
+export const clearReminders = async () => {}
+export const setReminder = async () => {}

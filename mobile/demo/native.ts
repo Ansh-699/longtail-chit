@@ -8,3 +8,10 @@ export const addNotificationResponseReceivedListener = () => ({ remove() {} })
 export const getPermissionsAsync = async () => ({ granted: false })
 export const requestPermissionsAsync = async () => ({ granted: false })
 export const getDevicePushTokenAsync = async () => ({ data: '' })
+
+export const registerWidgetTaskHandler = () => {}
+export const requestPinWidget = async () => false
+export const requestWidgetUpdate = async () => {}
+export const getWidgetInfo = async () => []
+export const FlexWidget = () => null
+export const TextWidget = () => null

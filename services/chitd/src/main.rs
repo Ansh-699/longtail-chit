@@ -3,7 +3,7 @@
 //! * reporter: CoinGecko prices into the rollup-only `Ref` account, every
 //!   slot in one feed-kit `Reporters` loop. A slot stops posting when its
 //!   source is stale; the program then opens no round.
-//! * scheduler: every 30 s, for every circle: credits, a tick when the
+//! * scheduler: every 30 s (2 s with practice bots), for every circle: credits, a tick when the
 //!   crank is late, payouts a post-commit action dropped, records.
 //! * bots: practice-circle members.
 //! * push: events for the Worker to deliver.
@@ -75,7 +75,7 @@ fn slot_offset(slot: u8) -> usize {
 /// every unit; the other token adds a pool call, and a token info call an
 /// hour. A failed poll leaves the old data, which ages until its reporter
 /// refuses it.
-async fn poll(client: Client, feed: SharedFeed, alt: Option<Alt>, every: Duration) {
+async fn poll(client: Client, feed: SharedFeed, alt: Option<Alt>, every: Duration, max_age: u64) {
     // Until the first answer the other token is refused.
     let mut info: Option<TokenInfo> = None;
     let mut info_at: Option<Instant> = None;
@@ -94,29 +94,26 @@ async fn poll(client: Client, feed: SharedFeed, alt: Option<Alt>, every: Duratio
                 .await;
             if let Ok(Some(pool)) = pools.map(|mut pools| pools.pop()) {
                 if info_at.is_none_or(|at| at.elapsed() >= TOKEN_INFO_EVERY) {
-                    // No answer keeps the last verdict.
-                    if let Ok(answer) = client.onchain_token_info("solana", &alt.mint).await {
-                        info = Some(answer);
-                        info_at = Some(Instant::now());
-                    }
+                    // A missed refresh means this token is refused until
+                    // its next scheduled check. Keep to the hourly budget.
+                    info = client.onchain_token_info("solana", &alt.mint).await.ok();
+                    info_at = Some(Instant::now());
                 }
-                let usdc_usd = feed
-                    .lock()
-                    .expect("feed lock")
-                    .units
-                    .map(|prices| prices.usdc[0]);
-                if let (Some(price), Some(usdc_usd)) = (
-                    reporter::sale_price_usd(&pool, &alt.mint, reporter::SALE_USD),
-                    usdc_usd,
-                ) {
-                    let value = reporter::alt_value(price, usdc_usd, alt.decimals);
+                if let Some(price) = reporter::sale_price_usd(&pool, &alt.mint, reporter::SALE_USD)
+                {
                     let flags =
                         reporter::alt_flags(reporter::refused(info.as_ref(), &pool, &alt.mint));
-                    feed.lock().expect("feed lock").alt = Some((value, now_s(), flags));
+                    feed.lock()
+                        .expect("feed lock")
+                        .update_alt(price, now_s(), alt.decimals, flags);
                 }
             } else {
                 tracing::warn!("alt pool: no data");
             }
+        }
+        feed.lock().expect("feed lock").expire(now_s(), max_age);
+        if info_at.is_some_and(|at| at.elapsed() >= TOKEN_INFO_EVERY) {
+            info = None;
         }
         tokio::time::sleep(every).await;
     }
@@ -179,17 +176,23 @@ async fn run(config: Config) -> Result<()> {
     budget.plan(&polls)?;
     let client = Client::new(plan, budget.clone())?;
     let feed: SharedFeed = Arc::new(Mutex::new(Feed::default()));
-    tokio::spawn(poll(client, feed.clone(), config.alt.clone(), every));
 
     // Every slot in one loop. The program refuses a value older than 300 s,
     // so a slot is posted again well before that.
     let reporter_config = ReporterConfig {
         post_when_age_s: env_number("POST_WHEN_AGE_S", 120)?,
         post_when_moved_bps: env_number("POST_WHEN_MOVED_BPS", 10)?,
-        source_max_age_s: env_number("SOURCE_MAX_AGE_S", 900)?,
+        source_max_age_s: env_number("SOURCE_MAX_AGE_S", 900)?.min(86_399),
         scale: 1e12,
         caps: REF_CAPS,
     };
+    tokio::spawn(poll(
+        client,
+        feed.clone(),
+        config.alt.clone(),
+        every,
+        reporter_config.source_max_age_s,
+    ));
     let max_silence_s = max_silence_s(reporter_config.post_when_age_s);
     let mut slots: Vec<u8> = Unit::ALL.iter().map(|unit| unit.slot()).collect();
     slots.extend(config.alt.iter().map(|alt| UNIT_SLOTS as u8 + alt.index));
@@ -232,6 +235,12 @@ async fn run(config: Config) -> Result<()> {
         .iter()
         .map(|text| Keypair::from_json(text).context("BOT_KEYPAIRS_JSON"))
         .collect::<Result<Vec<_>>>()?;
+    // A practice reveal window lasts only ten seconds.
+    let cadence = if bots.is_empty() {
+        SCHEDULER_EVERY
+    } else {
+        Duration::from_secs(2)
+    };
     let mut runner = Runner::new(
         Rpc::new(&config.l1_rpc_url)?,
         Rpc::new(&rollup_url)?,
@@ -243,13 +252,14 @@ async fn run(config: Config) -> Result<()> {
         scheduler_status.clone(),
         config.top_up,
     );
-    tokio::spawn(async move {
-        loop {
-            runner.pass().await;
-            tokio::time::sleep(SCHEDULER_EVERY).await;
-        }
-    });
-
+    if !config.report_only {
+        tokio::spawn(async move {
+            loop {
+                runner.pass().await;
+                tokio::time::sleep(cadence).await;
+            }
+        });
+    }
     let mode = if rollup_mode { "rollup" } else { "local" };
     let landed = statuses.clone();
     let router = feed_kit::status::router(

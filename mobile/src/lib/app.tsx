@@ -9,21 +9,38 @@
  * wallet signs Privy's sign-in message right after it connects.
  */
 import { useLoginWithSiws, usePrivy } from '@privy-io/expo'
-import type { Address, Instruction, Transaction } from '@solana/kit'
-import { useQuery } from '@tanstack/react-query'
+import { isAddress, type Address, type Instruction, type Transaction } from '@solana/kit'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { fromUint8Array, useMobileWallet } from '@wallet-ui/react-native-kit'
+import { closeSession } from 'chit-client'
 import { keyPairSigner, noSigner, type SessionKey } from 'rollup-kit-web'
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
-import { readCircle, readRecord, rollupActor, run, type Rpcs, type Step } from '../../core/chain.ts'
+import { readCircle, readRecord, rollupActor, run, walletReceipts, type Rpcs, type Step } from '../../core/chain.ts'
 import { enablePush } from '../../core/push.ts'
 import { ensureSession, forgetSession, loadSession } from '../../core/session.ts'
 import { teeLogin, teeRpcUrl, tokenFresh, type TeeToken } from '../../core/tee.ts'
 import { signatureOf, SIWS, walletSigner } from '../../core/wallet.ts'
 import { workerClient } from '../../core/worker.ts'
-import { chainConfig, extra, fetcher, l1, notifications, rollupRpc, store, untilActive } from './platform.ts'
+import {
+  chainConfig,
+  clearDue,
+  clearReminders,
+  extra,
+  fetcher,
+  l1,
+  notifications,
+  rollupRpc,
+  store,
+  untilActive,
+} from './platform.ts'
 
-const CIRCLES_KEY = 'chit.circles'
+const CIRCLES_KEY = 'chit.circles.'
+const listFor = async (owner: Address) => {
+  const data: unknown = JSON.parse((await store.getItem(CIRCLES_KEY + owner)) ?? '[]')
+  if (!Array.isArray(data)) throw Error('Saved circles could not be loaded. Reopen a circle using its invite link.')
+  return data.filter((value): value is Address => typeof value === 'string' && isAddress(value))
+}
 const now = () => Math.floor(Date.now() / 1000)
 
 interface App {
@@ -40,9 +57,12 @@ interface App {
   /** Sends `steps`; rollup steps are signed by `session`, the stored one unless given (a new one from `sessionFor`). */
   act(steps: Step[], session?: SessionKey): Promise<boolean>
   remember(circle: Address): Promise<void>
+  restoreCircles(): Promise<number>
+  revoke(key: Address): Promise<boolean>
   signText(text: string): Promise<Uint8Array>
   turnOnPush(): Promise<boolean>
   worker: ReturnType<typeof workerClient>
+  attempt(action: () => Promise<unknown>): void
   clearError(): void
 }
 
@@ -60,23 +80,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [stored, setSession] = useState<SessionKey | null>(null)
   // The stored session counts only for the wallet now connected.
   const session = stored && stored.owner === address ? stored : null
-  const [circles, setCircles] = useState<Address[]>([])
+  const client = useQueryClient()
+  const { data: circles = [], error: listError } = useQuery({
+    queryKey: ['circles', address],
+    queryFn: () => listFor(address!),
+    enabled: !!address,
+    retry: false,
+  })
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const signInPending = useRef(false)
+  const running = useRef(false)
   const token = useRef<TeeToken | null>(null)
   const tokenKey = useRef<string | null>(null)
   const privy = usePrivy()
   const { generateMessage, login: loginWithSiws } = useLoginWithSiws()
   const worker = useMemo(() => workerClient(extra.workerUrl, fetcher), [])
 
-  useEffect(() => {
-    void (async () => setCircles(JSON.parse((await store.getItem(CIRCLES_KEY)) ?? '[]')))()
-  }, [])
-
   // The wallet's session key, whenever the wallet changes (it is restored at launch).
   useEffect(() => {
-    if (address) void loadSession(store, chainConfig.program, address, now()).then(setSession)
+    let active = true
+    if (address)
+      void loadSession(store, chainConfig.program, address, now())
+        .then((key) => {
+          if (active) setSession(key)
+        })
+        .catch(() => {
+          if (active) setError('Could not read your session on this phone.')
+        })
+    return () => {
+      active = false
+    }
   }, [address])
 
   const login = useCallback(async () => {
@@ -118,15 +152,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(async () => {
     if (wallet) await forgetSession(store, wallet.address)
+    await clearDue()
+    await clearReminders()
     await privy.logout()
     await disconnect()
     setSession(null)
     token.current = null
+    tokenKey.current = null
   }, [wallet, privy, disconnect])
 
   const sessionFor = useCallback(async () => {
     if (!wallet) throw new Error('Connect your wallet first.')
-    const result = await ensureSession(store, chainConfig.program, wallet.address, now())
+    const result = await ensureSession(store, chainConfig.program, wallet.address, now(), l1)
     setSession(result.session)
     return result
   }, [wallet])
@@ -178,7 +215,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           },
           session: (using ?? session) ? keyPairSigner((using ?? session)!.key) : noSigner,
         }
-        await run(await rpcs(using), chainConfig, signers, steps, (step) => setBusy(step.label))
+        const endpoints = steps.some((s) => s.layer === 'rollup') ? await rpcs(using) : { l1, rollup: l1 }
+        await run(endpoints, chainConfig, signers, steps, (step) => setBusy(step.label))
         return true
       } catch (e) {
         setError(e instanceof Error ? e.message : 'That did not go through.')
@@ -192,12 +230,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const remember = useCallback(
     async (circle: Address) => {
-      const next = circles.includes(circle) ? circles : [...circles, circle]
-      setCircles(next)
-      await store.setItem(CIRCLES_KEY, JSON.stringify(next))
+      if (!address) return
+      try {
+        const previous = await listFor(address)
+        const next = previous.includes(circle) ? previous : [...previous, circle]
+        await store.setItem(CIRCLES_KEY + address, JSON.stringify(next))
+        client.setQueryData(['circles', address], next)
+      } catch {
+        // A completed join must never look like a failed transaction.
+        setError('Could not save this circle on the phone. Keep the invite link to reopen it.')
+      }
     },
-    [circles],
+    [address, client],
   )
+
+  const restoreCircles = async () => {
+    if (!address) throw Error('Connect your wallet first.')
+    const found = await walletReceipts(l1, chainConfig.program, address)
+    const previous = await listFor(address).catch(() => circles)
+    const next = Array.from(new Set([...previous, ...found]))
+    if (!found.length) return 0
+    await store.setItem(CIRCLES_KEY + address, JSON.stringify(next))
+    client.setQueryData(['circles', address], next)
+    return found.length
+  }
+
+  const revoke = async (key: Address) => {
+    if (!address) return false
+    const instruction = await closeSession(chainConfig.program, { owner: address, key })
+    const ok = await act([{ layer: 'l1', label: 'Revoke one-tap key', instructions: [instruction] }])
+    if (ok && key === session?.key.address) {
+      setSession(null)
+      token.current = null
+      tokenKey.current = null
+      await forgetSession(store, address)
+    }
+    return ok
+  }
 
   const signText = useCallback(
     async (text: string) => {
@@ -219,16 +288,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     session,
     circles,
     busy,
-    error,
+    error: error ?? listError?.message ?? null,
     login,
     logout,
     sessionFor,
     rpcs,
     act,
     remember,
+    restoreCircles,
+    revoke,
     signText,
     turnOnPush,
     worker,
+    attempt: (action) => {
+      if (running.current || busy) return
+      running.current = true
+      setBusy('Preparing')
+      setError(null)
+      void action()
+        .catch((e) => setError(e instanceof Error ? e.message : 'Could not prepare this action.'))
+        .finally(() => {
+          running.current = false
+          setBusy(null)
+        })
+    },
     clearError: () => setError(null),
   }
   return <Context.Provider value={value}>{children}</Context.Provider>
@@ -236,22 +319,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
 /** A circle, read again every few seconds while the screen is open; on a failed read the last one stays. */
 export function useCircle(address: Address | null, everyMs = 4_000) {
-  const { wallet, rpcs } = useApp()
+  const { wallet, rpcs, session } = useApp()
   const query = useQuery({
-    queryKey: ['circle', address, wallet?.address ?? null],
+    queryKey: ['circle', address, wallet?.address ?? null, session?.key.address ?? null],
     queryFn: async () => readCircle(await rpcs(), chainConfig, address!, wallet?.address ?? null),
     enabled: !!address,
     refetchInterval: everyMs,
   })
-  return { view: query.data ?? null, missing: query.data === null, refresh: () => void query.refetch() }
+  return {
+    view: query.data ?? null,
+    missing: query.data === null,
+    failed: query.isError,
+    refresh: () => void query.refetch(),
+  }
 }
 
 /** The wallet's repayment record (mainnet): `null` until it has one. */
 export function useRecord() {
-  const { wallet, rpcs } = useApp()
+  const { wallet } = useApp()
   return useQuery({
     queryKey: ['record', wallet?.address ?? null],
-    queryFn: async () => readRecord(await rpcs(), chainConfig, wallet!.address),
+    queryFn: async () => readRecord({ l1, rollup: l1 }, chainConfig, wallet!.address),
     enabled: !!wallet,
   })
 }

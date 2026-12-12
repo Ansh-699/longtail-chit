@@ -1,56 +1,93 @@
-/** Record: the wallet's repayment history across circles. */
+/** Repayment history across circles, from the connected wallet's record. */
 import React, { useState } from 'react'
-import { Text, View } from 'react-native'
+import { ScrollView, Text, View } from 'react-native'
 
 import { useApp, useRecord } from '../../lib/app.tsx'
 import { Button, Status } from '../../lib/parts.tsx'
+import { previewOnly } from '../../lib/platform.ts'
 import { color, ui } from '../../lib/theme.ts'
 import { recordSummary } from '../../../core/model.ts'
 
 export default function RecordTab() {
-  const { wallet, worker, signText } = useApp()
-  const { data: record = null, refetch } = useRecord()
-  const [note, setNote] = useState<string | null>(null)
+  const { wallet, worker, signText, attempt, busy } = useApp()
+  const { data: record = null, refetch, isPending, isError } = useRecord()
+  const [note, setNote] = useState('')
   if (!wallet)
     return (
       <View style={ui.screen}>
         <Text style={ui.muted}>Connect your wallet to see your record.</Text>
       </View>
     )
+  if (isPending)
+    return (
+      <View style={ui.screen}>
+        <Text style={ui.muted}>Checking your record…</Text>
+      </View>
+    )
+  if (isError)
+    return (
+      <View style={ui.screen}>
+        <Button label="Retry loading record" onPress={() => void refetch()} />
+      </View>
+    )
   const summary = recordSummary(record)
   const verify = async () => {
-    setNote(null)
-    try {
-      await worker.verifySeeker(wallet.address, signText)
-      setNote('Verified. You can join circles now.')
-      await refetch()
-    } catch (e) {
-      setNote(e instanceof Error ? e.message : 'Verification failed.')
-    }
+    setNote('')
+    await worker.verifySeeker(wallet.address, signText)
+    const result = await refetch()
+    setNote(
+      recordSummary(result.data ?? null).verified
+        ? 'Genesis Token verified.'
+        : 'Verification sent. Waiting for your record to update.',
+    )
   }
   return (
-    <View style={ui.screen}>
+    <ScrollView style={ui.screen} contentContainerStyle={ui.content}>
       <Status />
-      <View style={ui.card}>
-        <Text style={ui.title}>
+      <View style={ui.hero}>
+        <Text style={[ui.light, { color: color.lime }]}>
+          {previewOnly ? 'Sample repayment history' : 'Repayment history'}
+        </Text>
+        <Text style={ui.figure}>
           {summary.onTimeShare === null ? 'No rounds yet' : `${Math.round(summary.onTimeShare * 100)}% on time`}
         </Text>
-        {summary.lines.map((line) => (
-          <Text key={line} style={[ui.text, { marginTop: 6 }]}>
-            {line}
-          </Text>
-        ))}
+        <Text style={ui.light}>{summary.lines[0]}</Text>
       </View>
-      {!summary.verified && (
-        <View style={ui.card}>
-          <Text style={ui.text}>
-            Real circles admit wallets with a verified Seeker Genesis Token: one person, one seat.
-          </Text>
-          <View style={{ height: 10 }} />
-          <Button label="Verify my Seeker" onPress={() => void verify()} />
+      {record && (
+        <View style={[ui.card, { gap: 14 }]}>
+          <Text style={ui.title}>Contributions</Text>
+          {(
+            [
+              ['Paid on time', record.roundsOnTime],
+              ['Paid late', record.roundsLate],
+              ['Covered by security', record.covered],
+              ['Defaults', record.defaults],
+            ] as const
+          ).map(([label, count]) => (
+            <View key={label} style={[ui.row, ui.rule]}>
+              <Text style={ui.text}>{label}</Text>
+              <Text style={ui.number}>{count}</Text>
+            </View>
+          ))}
+          <Text style={ui.muted}>Covered rounds used a stake, a held payout or a guarantee.</Text>
         </View>
       )}
-      {note && <Text style={{ color: note.startsWith('Verified') ? color.accent : color.bad }}>{note}</Text>}
-    </View>
+      <View style={[ui.card, { gap: 12 }]}>
+        <Text style={ui.title}>{summary.verified ? 'Verified Seeker' : 'Verify your Seeker'}</Text>
+        <Text style={ui.text}>
+          {summary.canJoin
+            ? 'This record is eligible to join real circles.'
+            : record?.defaults
+              ? 'A default on this record prevents joining real circles.'
+              : 'Real circles require a verified Seeker Genesis Token.'}
+        </Text>
+        {!previewOnly && !summary.verified && (
+          <Button disabled={!!busy} label="Verify my Seeker" onPress={() => attempt(verify)} />
+        )}
+        {!!note && <Text style={ui.muted}>{note}</Text>}
+        {!previewOnly && <Button quiet label="Refresh record" onPress={() => void refetch()} />}
+      </View>
+      <Text style={ui.muted}>Practice circles leave your record unchanged.</Text>
+    </ScrollView>
   )
 }

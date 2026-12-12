@@ -58,15 +58,21 @@ pnpm install            # this folder is its own pnpm root (pnpm-workspace.yaml)
 pnpm typecheck
 pnpm lint:check && pnpm format:check
 pnpm export:android     # the Android JavaScript bundle, in dist/android
-pnpm demo:web           # the screens on fixture accounts, http://127.0.0.1:8799
+pnpm demo:web           # screens on fixtures and offline practice at http://127.0.0.1:8799/practice
 pnpm android            # a development build on a device (needs the Android SDK)
 pnpm build:preview      # an APK through EAS (needs an Expo account)
 ```
 
 From the repository root: `pnpm test:mobile` (the logic, on the workspace's install), `pnpm test:mobile:app` (the same tests on this install) and `bash scripts/bundle-scan.sh mobile/dist/android`.
 
-A build reads its cluster, program, validator, endpoints, mints and Privy ids from `extra` in `app.json`, set per EAS profile; `google-services.json` comes from an EAS file secret.
+From the repository root, `pnpm test:browser` verifies practice in Chrome at 320, 390 and 1280 pixels, including auctions, shared settings, draws, reload and replay. See the [browser test guide](../README.md#browser-regression-test) for options.
+
+The demo defaults to a five-seat offline auction at [/practice](http://127.0.0.1:8799/practice). Place a bid, wait one minute or settle the round immediately, then inspect each payout under **Rounds** and check **Members** for winners. Choose three or five members, 5, 10, 25 or 100 credits per member, and either an auction or a random draw. Enter `CHIT-3-25-DRAW` at [/join](http://127.0.0.1:8799/join) to try a three-round draw. A code shares the setup only. Each person plays separately with bots. Refreshing restores progress. This simulation has no network, wallet or funds. Android also opens practice when program, mint or Privy identifiers are missing.
+
+A connected build reads its cluster, program, validator, public endpoints, mints and Privy app and client IDs from `extra` in `app.json`. Set `rollupLogin` to match the validator. For push, `app.config.js` reads the Firebase client file from the EAS file variable `GOOGLE_SERVICES_JSON`. The widget task handler in `src/widgets/NextDue.tsx` reads the chosen schedule from secure storage and opens the app when tapped. It stores no quotes.
+
+The app uses two local file dependencies. Keep `../clients/chit` and the built `../../rollup-kit` available when installing from `mobile/`. A cloud build must include the sibling kit or fetch its pinned revision before installing. A checkout containing only this repo lacks that dependency. See the [runbook](../docs/runbook.md) for configured practice funding.
 
 ## Not verified
 
-No APK has been built (no Android SDK here; EAS needs the owner's Expo account), so nothing has run on a device: Mobile Wallet Adapter, Privy's sign-in, the session key on Hermes, the camera, notifications and the widget. The widget is not registered with a task handler. In Privy's dashboard, Solana wallet login and Solana embedded wallets are still off, and `in.ansht.chit` must be added as an allowed native app id.
+No APK has been built (no Android SDK here; EAS needs the owner's Expo account), so nothing has run on a device: Mobile Wallet Adapter, Privy's sign-in, the session key on Hermes, the camera, notifications and the widget. In Privy's dashboard, Solana wallet login and Solana embedded wallets are still off, and `in.ansht.chit` must be added as an allowed native app id.

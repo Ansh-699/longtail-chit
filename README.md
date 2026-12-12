@@ -1,12 +1,32 @@
 # Chit
 
-A savings circle for Android (Solana Seeker) whose rounds are sealed-bid auctions.
+A savings circle for Android (Solana Seeker) whose rounds are sealed-bid auctions. Built for the Long Tail Seeker track.
 
 Members pay a fixed contribution each period into a vault the program holds. Each round, members who want the pot bid a discount. The largest discount wins the pot less the discount, and the discount is shared among the others. Each seat wins once. A circle is denominated in a unit CoinGecko prices (dollars, rupees, naira, a gram of gold, bitcoin) and paid in USDC.
 
-It is the same arrangement as a chit fund, a tanda or an esusu, with three things a group chat cannot give: the money sits in a program and not with the organiser, no member can read another's bid, and every wallet leaves with a repayment record. What stays secret is the amount: that a member sent a bid is visible to anyone who lists their wallet's rollup transactions, so Chit does not promise to hide who bid or how many (see "Sealed bids" in [docs/architecture.md](docs/architecture.md)).
+The program holds the money and records repayment for real circles. Commit and reveal is the default. It keeps amounts hidden during bidding, then exposes the discounts that members reveal. Private rollup mode is experimental. Bid transactions can still identify who participated. See [sealed bids](docs/architecture.md).
 
-Nothing here has touched devnet or mainnet. What is proven is proven on this machine, and "What is verified and what is not" says by which command.
+[One-minute walkthrough](docs/chit.mp4) · [English captions](docs/chit.srt)
+
+The narrated video follows the default five-round auction in an earlier version of the interface.
+
+## Try a circle without a wallet
+
+After [setup](#setup), run `cd mobile && pnpm demo:web`. Open [Practice](http://127.0.0.1:8799/practice) and select **Start offline practice**. The default circle has five members. Bid up to 30%, wait one minute or choose **Settle round now**. Review each payout, held amount and dividend under **Rounds**. Open **Members** to check who has won. Each member wins once. The final balance shows how much you paid and received.
+
+**Customize or enter code** lets you choose three or five members, dues of 5, 10, 25 or 100 credits, and either an auction or a random draw. Try `CHIT-3-25-DRAW` under [Use a code](http://127.0.0.1:8799/join). Codes share settings only. Each player has a separate game with bots. Progress survives a refresh. **Practice again** starts a new circle with the same rules.
+
+Practice uses simulated credits and prepaid dues. It requires no wallet or network and leaves repayment records unchanged. An Android build with missing app or contract identifiers opens the same simulation. Configured devnet practice needs a funded wallet and `chitd` as described in the [runbook](docs/runbook.md).
+
+<img src="docs/screenshots/practice.png" width="270" alt="Practice bid with immediate payout, holdback and dividend"> <img src="docs/screenshots/setup.png" width="270" alt="Practice settings and shareable code"> <img src="docs/screenshots/draw.png" width="250" alt="Three-seat practice circle with a random draw">
+
+### Browser regression test
+
+With Chrome installed, run `pnpm test:browser` from the repository root after installing the workspace and mobile dependencies. Playwright blocks external requests and checks the sample circle, activity, repayment record, settings, five-seat auction, replay, invalid and valid practice codes, three-seat draw and restored balances at 320, 390 and 1280 pixels. The test starts a temporary demo server on port 8799 and stops it when finished. It uses the existing export in `mobile/dist/web` or builds it if missing.
+
+For an already running demo, use `SITE=http://127.0.0.1:8799 pnpm test:browser`. After a UI change, rebuild with `(cd mobile && CHIT_DEMO=1 pnpm exec expo export --platform web --output-dir dist/web)`. Set `CHIT_SCREENSHOTS=1` to refresh the screenshots. For Playwright Chromium use `pnpm exec playwright install chromium` and `CHROME_CHANNEL=chromium pnpm test:browser`.
+
+The program has run locally. Devnet, private TEE, release APK and Seeker hardware checks remain open.
 
 ## Screenshots
 
@@ -18,11 +38,11 @@ Fixture data, not a cluster: these are the app's real screens (`mobile/src/app`)
 
 ## The parts
 
-| Part | Path | State on 10 Dec 2026 |
+| Part | Path | Local status, 12 Dec 2026 |
 | --- | --- | --- |
 | Program (Pinocchio, `no_std`, on rollup-kit) | `programs/chit` | Built for SBF; every instruction runs in LiteSVM, the delegation paths against MagicBlock's real delegation program |
 | TypeScript client | `clients/chit` | Reproduces the program's fixtures byte for byte |
-| Service `chitd` (Rust, on feed-kit) | `services/chitd` | Decisions unit-tested; its CoinGecko calls checked live; the RPC loops compiled only |
+| Service `chitd` (Rust, on feed-kit) | `services/chitd` | Unit tests and mock RPC coverage for four funded practice joins. CoinGecko calls checked live. Cluster operation remains unverified |
 | Worker (Cloudflare) | `worker` | Handlers tested; every route answered on a local workerd; never deployed |
 | App logic | `mobile/core` | Type-checked and tested without Expo, on the workspace's install and on the app's, both `@solana/kit` 8.6.0 |
 | App (Expo Router, Android) | `mobile/` | Started from Solana Mobile's official `expo-kit-pinocchio` template; installed, type-checked, linted, its Android JavaScript bundle built and scanned for keys; screens rendered on the web for the screenshots; no APK, never on a device |
@@ -37,6 +57,12 @@ npx solana-mobile@latest create chit-mobile --template expo-kit-pinocchio
 ```
 
 The template's files were taken from that commit unchanged except for the CLI's own rename ("Chit" for the template's name), and committed on their own before anything else. Then the template's example Pinocchio program, `hello_world` (`mobile/program`, with its Codama client, its `codama` devDependencies, its `program:*` scripts and the counter screen that called it), was removed: Chit's program is `programs/chit`, built and tested at the repository root, and the app reaches it through `clients/chit`. Chit's screens and logic were then ported onto the template, inside its providers and on its dependency versions. [mobile/README.md](mobile/README.md) lists what came from the template, what from the Privy sample, what was removed and what was added.
+
+## Connected Android features
+
+The connected app keeps circles separate for each wallet. **Find circles on Solana** restores circles from that wallet’s receipts. **Settings** lists one-tap keys, their expiry and actions to revoke them or recover rent. Both lists require a Solana RPC that supports filtered `getProgramAccounts` requests. The app can register push notifications, save a local reminder and pin the next due date to the home screen.
+
+A circle shows the withdrawal amount awaiting a commit separately from what is available to **Collect**. After final payouts, members can recover receipt rent and the organiser can close the circle to recover its rent. See [wallet recovery](docs/runbook.md#wallet-recovery).
 
 ## How it works
 
@@ -67,7 +93,7 @@ More in [docs/architecture.md](docs/architecture.md); costs in [docs/cost.md](do
 
 ## Setup
 
-Needs Rust (stable), the Solana CLI 4.x (for `cargo-build-sbf`; this ran on 4.4.1 with platform-tools v1.57), Node 24.10 or newer and pnpm 10. Chit depends on [rollup-kit](../rollup-kit) by path: clone both repositories into the same folder, so that `rollup-kit` sits beside `chit`.
+Needs Rust (stable), the Solana CLI 4.x (for `cargo-build-sbf`; this ran on 4.4.1 with platform-tools v1.57), Node 24.10 or newer and pnpm 10. Chit depends on [rollup-kit](../rollup-kit) by path: clone both repositories into the same folder, so that `rollup-kit` sits beside `chit`. CI pins the sibling checkout at `4c217c6103290fd692b6999d3050cae23ed1667e`.
 
 ```sh
 export CARGO_INCREMENTAL=0
@@ -82,12 +108,12 @@ cargo build-sbf --manifest-path programs/chit/Cargo.toml --features bpf-entrypoi
 REQUIRE_REAL_DLP=1 cargo test -p chit --features runtime-tests  # 134 in all, against the built chit.so
 
 # 3. The service
-cargo test -p chitd                                             # 39, and 2 live ones ignored
+cargo test -p chitd                                             # 41, and 2 live ones ignored
 
 # 4. TypeScript: the client, the Worker, the app's logic
 pnpm install
 pnpm -r typecheck
-pnpm -r test                                                    # client 59, Worker 44 (+2 live, skipped), app logic 53
+pnpm -r test                                                    # client 64, Worker 44 (+2 live, skipped), app logic 69
 
 # 5. The Worker on a local workerd (no key needed: the keyless API answers /v1/units)
 pnpm --filter chit-worker dev                                   # http://127.0.0.1:8787/v1/units
@@ -97,7 +123,7 @@ pnpm --filter chit-worker dev                                   # http://127.0.0
 #    app's own @solana/kit 8
 (cd mobile && pnpm install && pnpm typecheck && pnpm lint:check && pnpm format:check && pnpm export:android)
 bash scripts/bundle-scan.sh mobile/dist/android
-pnpm test:mobile:app                                            # 53, on mobile/node_modules
+pnpm test:mobile:app                                            # 69, on mobile/node_modules
 
 # 7. The web demo the screenshots come from
 (cd mobile && pnpm demo:web)                                    # http://127.0.0.1:8799/ and /circle/<address>?bidding
@@ -105,6 +131,9 @@ pnpm test:mobile:app                                            # 53, on mobile/
 # 8. Scripts: dry runs print every transaction and send nothing
 node scripts/local-e2e.mjs
 node scripts/deploy.mjs
+node scripts/devnet-e2e.mjs
+node scripts/devnet-e2e.mjs --sealing tee
+node scripts/spike-sealed.mjs
 bash scripts/secret-scan.sh
 
 # 9. A whole circle on MagicBlock's validators run locally (10 GB free with LOCAL_ROLLUP_MINUTES=10; see docs/runbook.md)
@@ -180,7 +209,9 @@ It is built on [rollup-kit](../rollup-kit), a sibling repository written in the 
 
 ## What is verified and what is not
 
-Verified means a command ran here and passed on 11 Dec 2026, unless it says 9 or 10 Dec.
+On 12 Dec 2026 the program suite passed 134 tests against the built SBF with the real delegation program required. Service tests passed 41, client tests 64, Worker tests 44 and mobile logic 69 on each install. The service tests include a mock RPC receiving all four bots’ funded joins. Both devnet modes were dry runs. All four read-only CoinGecko integration tests passed, two in the service and two in the Worker. Headless Chrome completed both a five-seat auction and a three-seat draw with `pnpm test:browser`. It verified unique winners, exact totals, mid-bid recovery and replay in the web export and the extracted offline archive. Local Android JavaScript and demo web exports passed the bundle scan.
+
+The table below records earlier local checks on 11 Dec 2026 unless dated otherwise.
 
 | Claim | How it was checked |
 | --- | --- |
@@ -189,12 +220,12 @@ Verified means a command ran here and passed on 11 Dec 2026, unless it says 9 or
 | The vaults cover every claim across random histories, with late commits and rollup resets, and end empty | `--test runtime_property`: 10 seeds, 61 rounds settled, 26 forced wins, 4 defaults; 10 hostile forming histories (joins, leaves, guarantors whose members left, deposits, payouts and closes at any moment), 4 cancelled and 6 run to the end, every token back where it started; and 8 seeded histories stopped part way and unwound by `finish`, both vaults empty to the atom |
 | The rollup-mode paths are well-formed, the bids go only into the rollup's ephemeral book (never the mainnet one), a bid on a book that is not sealed is refused, a book the rollup lost is made again for the open round at a fresh nonce, `start` refuses any VRF queue but MagicBlock's default, and the crank's `tick` waits instead of failing on a stale reference or on a circle that cannot pay the settlement's commit (Hydra parks a crank after 10 failed runs in a row); a stranger who funds the addresses the rollup will make (the old fixed ones, or one at a nonce it saw) stops nothing: a funded nonce is refused with `AddressTaken` before anything is made; `finish` cancels the crank, its authority the circle; a stalled circle unwinds and goes back to mainnet, sealed or never sealed, and one whose book the rollup lost only once `seal` has made it again | `--test runtime_rollup`: 25 tests. Delegation against MagicBlock's real delegation program (with `REQUIRE_REAL_DLP=1`, so it cannot be skipped): the binary in `target/deploy` (sha256 `2d6b859d…1718`) and, run separately, the one shipped in `@magicblock-labs/ephemeral-validator` 2.0.3 (`54d0acd1…5212`), which is what the local rollup uses. Everything else against rollup-kit's mocks, each Magic call compared with the official crate's bytes |
 | `tick` fits a crank's 200,000 units and `pay` an action's 120,000, at 32 seats | `--test runtime_cu`: 3 tests; numbers in `docs/cost.md` |
-| The TypeScript client matches the program | `--test abi_fixtures` writes 39 accepted instructions (`seal` for each kind of circle, and local mode's bids into the mainnet book), 7 accounts, layouts, PDAs and maths vectors; `pnpm --filter chit-client test`: 59, including the scripts' dry runs; `chitd`'s builders are checked against the same file |
+| The TypeScript client matches the program | `--test abi_fixtures` writes 39 accepted instructions (`seal` for each kind of circle, and local mode's bids into the mainnet book), 7 accounts, layouts, PDAs and maths vectors; `pnpm --filter chit-client test`: 64, including the scripts' dry runs; `chitd`'s builders are checked against the same file |
 | The tests have teeth | `python3 scripts/mutate.py`: 89 one-line mutations of the program, each rebuilt and run against the suites. 67 of 67 made a test fail on 9 Dec; on 11 Dec the two whose lines had changed since (`tick` settling early, `activate` before the draw) were brought up to date and run again with three new ones for the book of bids (`seal` taking any account as the rollup's book, a book made again taking no bids, `place_bid` writing the mainnet book in a rollup): 5 of 5 made a test fail. The script had also stopped building its copy since `spikes/probe` joined the workspace; fixed. Round 5 (11 Dec): 18 new mutations of this round's checks (the nonces of `seal`, `init_ref` and `schedule`, the crank's cancel, the unwind and its day's floor, the record of an unwound circle, the commit reserve) and three older ones brought up to date: 21 of 21 made a test fail; in round 5's review one more (the unwind's shares by what each seat paid in) and one brought up to date: 2 of 2. `python3 scripts/mutate-chitd.py`: 12 mutations of `chitd`'s round-2 rules (top-ups, the pool side, unit prices, configuration, attribution); 12 of 12 made a test fail. The attribution test was checked the same way by hand: removing the credit from a screen, or from the widget, fails it |
 | `chitd`'s decisions, its top-up rule and its status | `cargo test -p chitd`: 39, on invented-value samples in the API's shape and on the program's own account bytes (round 5: `/healthz` holds while a still price waits for its next post, a stalled circle is unwound, sealed again first when the rollup lost its book, a circle is topped up before the crank waits for commit lamports) |
 | Every CoinGecko shape `chitd` and the Worker read | the live tests above: 4 of 4 passed with a key |
 | The Worker's handlers | `pnpm --filter chit-worker test`: 44 with a fake fetch, clock, KV and chain; and `pnpm --filter chit-worker dev` (wrangler 4.172.1, local workerd), where `curl` got the expected status from every route |
-| The app's logic, including what a bid keeps private, the phone's copy of every bid, attribution on every price screen, mainnet transactions through the wallet's sign-and-send (rollup-kit's `sendWithWallet`; sign-only only for a wallet without it), and rollup steps that carry the session key's signature alone, the key renewed first when it ran out and the private rollup logged in as that key (the app's provider rendered once with its wallet, Privy and platform faked, as a screen holds it; it needs the app's install) | `pnpm --filter chit-mobile-core test`: 53 on the workspace's install; `pnpm test:mobile:app`: the same 53 on the app's install (`chit-client` and `rollup-kit-web` resolved as the app bundles them), both `@solana/kit` 8.6.0, instructions still byte for byte the program's fixtures |
+| The app's logic, including what a bid keeps private, the phone's copy of every bid, attribution on every price screen, mainnet transactions through the wallet's sign-and-send (rollup-kit's `sendWithWallet`; sign-only only for a wallet without it), and rollup steps that carry the session key's signature alone, the key renewed first when it ran out and the private rollup logged in as that key (the app's provider rendered once with its wallet, Privy and platform faked, as a screen holds it; it needs the app's install) | `pnpm --filter chit-mobile-core test`: 59 on the workspace's install; `pnpm test:mobile:app`: the same 59 on the app's install (`chit-client` and `rollup-kit-web` resolved as the app bundles them), both `@solana/kit` 8.6.0, instructions still byte for byte the program's fixtures |
 | The app compiles and bundles | In `mobile/`: `pnpm install`, `pnpm typecheck` (0 errors), the template's `pnpm lint:check` (0 problems) and `pnpm format:check` (clean), `pnpm export:android` (3,976 modules, a 6 MB bundle; the app's install holds one `@solana/kit`, 8.6.0, with no override) and, on 10 Dec, the web demo's export (1,207 modules) |
 | No key in a client bundle | `bash scripts/bundle-scan.sh mobile/dist/android` (and `mobile/dist/web`): none of the 41 names in `.env.example`, no CoinGecko key, keypair array, base58 secret key, PEM key or service account key. The scan flags planted fakes of each shape |
 | No private material in the tree | `bash scripts/secret-scan.sh` |
@@ -213,8 +244,8 @@ Not verified, because it needs devnet, a key or a device:
 * The phone wallet's sign-and-send on a Seeker: what a real wallet answers, and whether one without `sign_and_send_transactions` answers "method not found" (-32601), as the protocol library would report it.
 * `chitd`'s loops (`runner.rs`, `main.rs`) against a cluster, its top-ups included; its login against the real private rollup endpoint.
 * The Worker deployed; Firebase; the two addresses that identify a Seeker Genesis Token (`worker/src/sgt.ts`), which are from memory of Solana Mobile's documentation and could not be checked without a cluster.
-* The Android app beyond its JavaScript: no APK (no Android SDK here; EAS needs an Expo account), no device. Mobile Wallet Adapter through `@wallet-ui/react-native-kit`, Privy's sign-in (Solana login and embedded wallets are still switched off in the Privy dashboard, and `in.ansht.chit` is not yet an allowed native app id), the session key on Hermes, the camera, notifications and the widget have never executed. The widget is not registered with a task handler.
-* `.github/workflows/ci.yml`: never run (no remote).
+* The Android app beyond its JavaScript: no APK (no Android SDK here; EAS needs an Expo account), no device. Mobile Wallet Adapter through `@wallet-ui/react-native-kit`, Privy's sign-in (Solana login and embedded wallets are still switched off in the Privy dashboard, and `in.ansht.chit` is not yet an allowed native app id), the session key on Hermes, the camera, notifications and the widget have never executed. The widget task handler and pin action are registered in code. Verification needs Android.
+
 
 Regulation: chit funds are regulated in India (state sanction, caps on the discount). This ships as a tool for private groups; take advice before any launch there.
 
@@ -229,9 +260,13 @@ services/chitd/    src/{main,config,ix,reporter,scheduler,runner,bots,push,tee,s
 worker/            src/{index,auth,coingecko,push,sgt}.ts  test/  wrangler.jsonc
 mobile/            the expo-kit-pinocchio template: src/app/ (routes)  src/lib/  src/widgets/  core/ (logic and its tests)
                    demo/ (the web demo)  metro.config.js  app.json  eas.json  README.md
-scripts/           {lib,deploy,local-e2e,devnet-e2e,spike-sealed,spike-autocommit}.mjs  mutate.py  mutate-chitd.py  secret-scan.sh  bundle-scan.sh
+scripts/           {browser,lib,deploy,local-e2e,devnet-e2e,private-book,spike-sealed,spike-autocommit}.mjs  mutate.py  mutate-chitd.py  secret-scan.sh  bundle-scan.sh
 spikes/probe/      not Chit: the small program spike-autocommit.mjs drives (does the rollup commit on its own?)
 docs/              architecture.md  cost.md  runbook.md  screenshots/
 ```
 
 Licence: Apache-2.0.
+
+### Private CI
+
+GitHub Actions checks out [rollup-kit](https://github.com/Ansh-699/rollup-kit) as a sibling directory at `4c217c6103290fd692b6999d3050cae23ed1667e`. The repository secret `ROLLUP_KIT_SSH_KEY` holds a dedicated read-only key. To reproduce locally, clone the kit beside this project, check out the pinned revision and run `pnpm install --frozen-lockfile` in the kit first.

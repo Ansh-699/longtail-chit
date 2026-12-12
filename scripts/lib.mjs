@@ -7,15 +7,30 @@
 import { address, generateKeyPairSigner } from "@solana/kit";
 import * as chit from "chit-client";
 import { ZERO_ADDRESS } from "rollup-kit-web";
-import { accountBytes, banner, loadSigner, options, rpcFor, send } from "rollup-kit-web/scripts";
+import { banner as kitBanner, loadSigner, login, options, rpcFor, send } from "rollup-kit-web/scripts";
 
-export { accountBytes, banner, chit, rpcFor, send };
+export { chit, rpcFor, send };
+
+// Avoid writing RPC credentials to CI logs.
+export function banner(o, title) {
+  const origin = (value) => new URL(value).origin;
+  kitBanner({ ...o, l1: origin(o.l1), er: origin(o.tee || o.er) }, title);
+}
+
+// Read at the same commitment as send(). A finalized read can lag an
+// entire practice reveal window or show the receipt before its last pay.
+export async function accountBytes(rpc, key) {
+  const { value } = await rpc.getAccountInfo(key, { encoding: "base64", commitment: "confirmed" }).send();
+  if (value === null) return null;
+  if (typeof value?.data?.[0] !== "string" || typeof value.owner !== "string") throw new Error("Malformed account response");
+  return { owner: value.owner, lamports: value.lamports, data: new Uint8Array(Buffer.from(value.data[0], "base64")) };
+}
 
 /** The id the program builds with when CHIT_PROGRAM_ID is unset: nobody holds its key. */
 export const PLACEHOLDER_PROGRAM = "7h3hrzrEgVWzhBs2f47uGQMG9bTJkVx5CeVsCSJxZggF";
 
 export function chitOptions(spec = {}) {
-  const o = options({ program: process.env.CHIT_PROGRAM_ID ?? PLACEHOLDER_PROGRAM, usdc: process.env.USDC_MINT, practice: process.env.PRACTICE_MINT, tee: process.env.TEE_RPC_URL, ...spec });
+  const o = options({ program: process.env.CHIT_PROGRAM_ID ?? PLACEHOLDER_PROGRAM, usdc: process.env.USDC_MINT, practice: process.env.PRACTICE_MINT, tee: process.env.TEE_LOGIN === "0" ? undefined : process.env.TEE_RPC_URL, ...spec });
   if (o.send && o.program === PLACEHOLDER_PROGRAM) throw new Error("--send needs the deployed program: set CHIT_PROGRAM_ID or --program");
   return { ...o, program: address(o.program), validatorAddress: o.validator ? address(o.validator) : null };
 }
@@ -54,3 +69,21 @@ export const circleOn = async (rpc, circle) => {
   const account = await accountBytes(rpc, circle);
   return account ? { owner: account.owner, state: chit.decodeCircle(account.data) } : null;
 };
+
+export const TEE_VALIDATOR = "MTEWGuqxUpYZGFJQcp8tLN7x5v9BSeoFHYWQQ3n3xzo";
+export const TEE_ENDPOINT = "https://devnet-tee.magicblock.app";
+
+/** Private RPC tokens are scoped to the signer. Dry runs never authenticate. */
+export async function rollupFor(o, signer) {
+  if (!o.validatorAddress) return rpcFor(o.l1);
+  if (!o.tee || !o.send) return rpcFor(o.tee || o.er);
+  const door = o.tee.replace(/\/+$/, "");
+  if (!LOCAL.test(door)) {
+    if (![TEE_ENDPOINT, "https://devnet-tee-as.magicblock.app"].includes(door)) throw new Error("Use the devnet TEE endpoint or a local door");
+    if (o.validatorAddress !== TEE_VALIDATOR ||
+        (await rpcFor(door).getIdentity().send()).identity !== o.validatorAddress) throw new Error("Unexpected devnet TEE identity");
+  }
+  return rpcFor(`${door}/?token=${encodeURIComponent(await login(door, signer))}`);
+}
+
+export { devnetOnly } from "rollup-kit-web/scripts";

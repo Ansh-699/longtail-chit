@@ -70,7 +70,8 @@ describe.skipIf(!installed)("the app's provider", () => {
       held = useApp();
       return null;
     };
-    renderToString(React.createElement(AppProvider, null, React.createElement(Screen)));
+    const { QueryClient, QueryClientProvider } = await import(/* @vite-ignore */ app("node_modules/@tanstack/react-query/build/modern/index.js").href);
+    renderToString(React.createElement(QueryClientProvider, { client: new QueryClient() }, React.createElement(AppProvider, null, React.createElement(Screen))));
     // The stored key ran out before the app started (or the member logged out), so none was loaded.
     expect(held.session).toBeNull();
     // What a screen's rollupAct does: renew, then send with the new key.

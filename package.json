@@ -19,6 +19,7 @@
     "typecheck": "pnpm -r typecheck",
     "check:secrets": "bash scripts/secret-scan.sh",
     "check:bundle": "bash scripts/bundle-scan.sh mobile/dist/android",
+    "test:browser": "node scripts/browser.mjs",
     "test:mobile": "pnpm --filter chit-mobile-core test",
     "test:mobile:app": "pnpm --filter chit-mobile-core test:app",
     "test": "pnpm run test:program && cargo test -p chitd && pnpm -r test",
@@ -30,5 +31,8 @@
     "@solana/kit": "8.6.0",
     "chit-client": "workspace:*",
     "rollup-kit-web": "file:../rollup-kit"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
   }
 }

@@ -1,7 +1,6 @@
 // Serves the demo web build (dist/web) on 127.0.0.1, every unknown path
 // answered with index.html so the app's routes load directly.
 //
-//   CHIT_DEMO=1 pnpm exec expo export --platform web --output-dir dist/web
 //   node demo/serve.mjs 8799
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
@@ -20,7 +19,13 @@ const types = {
 const port = Number(process.argv[2] ?? 8799)
 
 createServer(async (request, response) => {
-  const path = normalize(decodeURIComponent(new URL(request.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '')
+  let path
+  try {
+    path = normalize(decodeURIComponent(new URL(request.url, 'http://x').pathname))
+  } catch {
+    response.writeHead(400).end()
+    return
+  }
   for (const file of [join(root, path), join(root, 'index.html')]) {
     try {
       const body = await readFile(file)

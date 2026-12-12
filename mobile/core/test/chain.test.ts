@@ -92,6 +92,13 @@ describe("what the app sends", () => {
     expect(steps[0].layer).toBe("l1");
   });
 
+  it("creates, takes a seat, funds all five practice rounds and authorizes one session in a single signature", async () => {
+    const open = await chit.openSession(PROGRAM, { owner: organiser, key: session.signer, expiresAt: inputs.sessionExpiresAt });
+    const { steps } = await chain.createSteps(config, { organiser, terms: chain.practiceTerms(1_800_000_000, 1n), mint: config.practiceMint, deposit: 100_000_000n, openSession: open });
+    expect(steps.length).toBe(1);
+    expect(steps[0].instructions.map((ix) => ix.data?.[0])).toEqual([chit.OPCODES.createCircle, chit.OPCODES.join, chit.OPCODES.deposit, chit.OPCODES.openSession]);
+  });
+
   it("tops up on mainnet and credits in the rollup", async () => {
     const view = (await chain.readCircle((await world()).rpcs, config, circle, organiser))!;
     const steps = await chain.topUpSteps(config, view, { wallet: organiser, mint: config.usdcMint, k: 0, amount: 500_000_000n, openSession: null });
@@ -251,4 +258,44 @@ describe("terms", () => {
     expect(problem({ lateBps: 2_001 })).toContain("20%");
     expect(problem({ holdbackNewBps: 10_001 })).toContain("100%");
   });
+});
+
+it("routes recovery instructions to the correct layer and refuses a non-member record", async () => {
+  const view = (await chain.readCircle((await world()).rpcs, config, circle, organiser))!;
+  for (const name of ["cancel", "leave", "credit", "tick", "finish", "record", "closeReceipt"] as const) {
+    const step = await chain.circleStep(config, view, organiser, name);
+    expect(step.layer).toBe(["credit", "tick", "finish"].includes(name) ? "rollup" : "l1");
+    expect(step.instructions[0].data?.[0]).toBe(chit.OPCODES[name]);
+    expect(step.instructions[0].accounts?.some((a) => a.address === circle)).toBe(true);
+  }
+  await expect(chain.circleStep(config, view, address(inputs.guarantor), "record")).rejects.toThrow("No seat");
+});
+
+it("filters wallet receipts and session grants by signer, owner and canonical PDA", async () => {
+  const data = new Uint8Array(104);
+  data.set(new TextEncoder().encode("RKSESSN_"));
+  const { getAddressEncoder } = await import("@solana/kit");
+  data.set(getAddressEncoder().encode(organiser), 16);
+  data.set(getAddressEncoder().encode(session.signer), 48);
+  const rpc = (bytes: Uint8Array, key: string) => ({
+    getProgramAccounts: () => ({send: async () => [[key, PROGRAM], [key, member1], [circle, PROGRAM]].map(([pubkey, owner]) =>
+      ({pubkey, account: {owner, data: [Buffer.from(bytes).toString("base64"), "base64"]}}))}),
+  } as unknown as chain.Rpcs["l1"]);
+  const grants = rpc(data, pdas.session);
+  expect((await chain.walletGrants(grants, PROGRAM, organiser)).map(g=>g.key)).toEqual([session.signer]);
+  expect(await chain.walletGrants(grants, PROGRAM, member1)).toEqual([]);
+  const receipts = rpc(sample("receipt"), pdas.receipt);
+  expect(await chain.walletReceipts(receipts, PROGRAM, organiser)).toEqual([circle]);
+  expect(await chain.walletReceipts(receipts, PROGRAM, member1)).toEqual([]);
+});
+
+it("only the organiser can reclaim an undelegated, finished circle's rent", async () => {
+  const view = (await chain.readCircle((await world(false)).rpcs, config, circle, organiser))!;
+  await expect(chain.circleStep(config, view, organiser, "closeCircle")).rejects.toThrow("organiser");
+  const finished = {...view,circle:{...view.circle,status:chit.STATUS.closed}};
+  await expect(chain.circleStep(config, finished, member1, "closeCircle")).rejects.toThrow("organiser");
+  await expect(chain.circleStep(config, {...finished, delegated:true}, organiser, "closeCircle")).rejects.toThrow("organiser");
+  const step = await chain.circleStep(config, finished, organiser, "closeCircle");
+  expect(step.layer).toBe("l1");
+  expect(step.instructions[0].data?.[0]).toBe(chit.OPCODES.closeCircle);
 });

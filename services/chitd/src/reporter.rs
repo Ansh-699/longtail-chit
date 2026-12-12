@@ -169,8 +169,27 @@ pub fn alt_value(sale_price_usd: f64, usdc_usd: f64, alt_decimals: u32) -> f64 {
 #[derive(Default)]
 pub struct Feed {
     pub units: Option<UnitPrices>,
-    /// The other token: its value, when it was fetched, and its flags.
+    /// The other token, its oldest price input and its flags.
     pub alt: Option<(f64, u64, u8)>,
+}
+
+impl Feed {
+    /// A new pool snapshot does not refresh the USDC conversion rate.
+    pub fn update_alt(&mut self, price: f64, fetched_at: u64, decimals: u32, flags: u8) {
+        self.alt = self.units.map(|units| {
+            (
+                alt_value(price, units.usdc[0], decimals),
+                fetched_at.min(units.as_of),
+                flags,
+            )
+        });
+    }
+
+    pub fn expire(&mut self, now: u64, max_age: u64) {
+        let fresh = |at: u64| at <= now && now - at <= max_age;
+        self.units = self.units.filter(|p| fresh(p.as_of));
+        self.alt = self.alt.filter(|p| fresh(p.1));
+    }
 }
 
 pub type SharedFeed = Arc<Mutex<Feed>>;
@@ -363,6 +382,20 @@ mod tests {
         // A pool that does not hold the token is refused.
         assert!(refused(Some(&info), &pool, "Unrelated1111"));
         assert_eq!((alt_flags(true), alt_flags(false)), (REF_REFUSE, 0));
+    }
+
+    #[test]
+    fn a_pool_update_never_refreshes_the_conversion_or_retains_expired_prices() {
+        let mut feed = Feed::default();
+        let prices = prices_of(&sample()).unwrap();
+        let now = prices.as_of;
+        feed.units = Some(prices);
+        feed.update_alt(0.021, now + 850, 6, 0);
+        assert_eq!(reading(&feed, UNIT_SLOTS as u8).as_of, Some(now));
+        feed.expire(now + 901, 900);
+        assert!(feed.units.is_none() && feed.alt.is_none());
+        feed.update_alt(0.030, now + 902, 6, 0);
+        assert!(reading(&feed, UNIT_SLOTS as u8).degraded);
     }
 
     #[test]

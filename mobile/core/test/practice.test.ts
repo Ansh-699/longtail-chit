@@ -1,0 +1,49 @@
+import { expect, it } from "vitest";
+import { advance, begin, earnings, PERIOD, POT, SEATS, restorePractice, parsePracticeCode, practiceCode, DEFAULT, potOf, PRACTICE_DUES, PRACTICE_SEATS } from "../practice.ts";
+
+it("keeps a bid across restart, pays five different winners and returns every atom", () => {
+  const game = { ...begin(0), bid: 3_000 };
+  const restored = JSON.parse(JSON.stringify(game));
+  expect(advance(restored, PERIOD - 1)).toBe(restored);
+  const one = advance(restored, PERIOD);
+  expect(one.results).toEqual([{ winner: 0, discount: 3_000 }]);
+  expect(earnings(one.results)).toEqual({ total: 35_000_000n, held: 17_500_000n, available: 17_500_000n });
+  expect(advance(one, PERIOD + 1, true).results).toHaveLength(2);
+  const end = advance(one, 5 * PERIOD);
+  expect(end.results).toEqual(advance(game, 5 * PERIOD).results);
+  expect(new Set(end.results.map((row) => row.winner)).size).toBe(5);
+  expect(end.results[4].discount).toBe(0);
+  const payouts = SEATS.map((_, i) => earnings(end.results, i));
+  expect(payouts.every((p) => p.held === 0n)).toBe(true);
+  expect(payouts.reduce((sum, p) => sum + p.available, 0n)).toBe(5n * POT);
+});
+
+it("uses the draw for no bids and the earlier bid for a tie", () => {
+  const game = begin(0);
+  game.order = [4, 3, 2, 1, 0];
+  game.bots[0].fill(-1);
+  expect(advance(game, 60).results[0]).toEqual({ winner: 4, discount: 0 });
+  game.bots[0].fill(1_000);
+  expect(advance({ ...game, bid: 1_000 }, 60).results[0].winner).toBe(0);
+});
+
+it("shares only settings and conserves credits through every supported setup",()=>{
+  for(const seats of PRACTICE_SEATS)for(const credits of PRACTICE_DUES)for(const mode of ["draw","auction"] as const){
+    const setup={seats,credits,mode};
+    expect(parsePracticeCode(practiceCode(setup))).toEqual(setup);
+    const game=begin(100,setup);
+    const complete=restorePractice(JSON.stringify(advance(game,100+PERIOD*seats)));
+    const total=game.order.reduce((sum,i)=>sum+earnings(complete.results,i,setup).available,0n);
+    expect(total).toBe(potOf(setup)*BigInt(seats));
+    if(mode==="draw")expect(complete.results.map(r=>r.winner)).toEqual(game.order);
+  }
+  for(const input of ["CHIT-4-5-DRAW","CHIT-5-0-AUCTION","CHIT-5-10-X","chit://join?c=x"])expect(parsePracticeCode(input)).toBeNull();
+});
+
+it("restores a legacy circle and rejects malformed saves",()=>{
+  const game=begin(100);
+  expect(restorePractice(JSON.stringify({...game,setup:undefined})).setup).toEqual(DEFAULT);
+  for(const changes of [{order:[0,0,1,2,3]},{bots:[]},{bid:4000},{deadline:null},{results:[{winner:8,discount:0}]}]){
+    expect(()=>restorePractice(JSON.stringify({...game,...changes}))).toThrow();
+  }
+});

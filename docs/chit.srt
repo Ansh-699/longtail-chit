@@ -1,0 +1,92 @@
+1
+00:00:00,330 --> 00:00:02,298
+Five people pool their savings.
+
+2
+00:00:02,298 --> 00:00:04,457
+One member needs the money sooner.
+
+3
+00:00:04,457 --> 00:00:07,885
+What discount would they
+offer the others to go first?
+
+4
+00:00:10,330 --> 00:00:12,453
+Each person contributes ten credits.
+
+5
+00:00:12,453 --> 00:00:13,986
+The largest discount wins.
+
+6
+00:00:13,986 --> 00:00:16,640
+A ten percent offer
+leaves forty five credits
+
+7
+00:00:16,640 --> 00:00:19,470
+for the winner, with part
+held back until later.
+
+8
+00:00:20,330 --> 00:00:21,183
+Place the bid.
+
+9
+00:00:21,183 --> 00:00:24,717
+This exercise runs offline
+against four simulated members,
+
+10
+00:00:24,717 --> 00:00:27,094
+and remembers the offer after a reload.
+
+11
+00:00:27,094 --> 00:00:29,470
+No wallet or actual funds are involved.
+
+12
+00:00:30,330 --> 00:00:32,985
+Nia wins with a twenty
+six percent discount.
+
+13
+00:00:32,985 --> 00:00:37,391
+The thirteen credits she gives up are
+split among the other four members.
+
+14
+00:00:37,391 --> 00:00:39,201
+Each gets three and a quarter.
+
+15
+00:00:40,330 --> 00:00:41,549
+No one wins twice.
+
+16
+00:00:41,549 --> 00:00:44,325
+You collect the fourth pot at full value,
+
+17
+00:00:44,325 --> 00:00:47,100
+plus dividends from the first two rounds.
+
+18
+00:00:47,100 --> 00:00:49,470
+The fifth member wins the last pot.
+
+19
+00:00:50,330 --> 00:00:53,700
+You paid fifty and received
+fifty six, including dividends.
+
+20
+00:00:53,700 --> 00:00:55,300
+Those are simulated credits.
+
+21
+00:00:55,300 --> 00:00:59,470
+The Android app still needs a release
+build and verification on a Seeker.
+

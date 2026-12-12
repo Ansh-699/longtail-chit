@@ -7,9 +7,9 @@
  * signs (the wallet on mainnet, the session key in the rollup), and the
  * instructions, built by the checked client.
  */
-import { type Address, type Instruction, type Rpc, type SolanaRpcApi } from "@solana/kit";
+import { getBase64Encoder, type Address, type Instruction, type Rpc, type SolanaRpcApi } from "@solana/kit";
 import * as chit from "chit-client";
-import { actor, computeUnitLimit, DELEGATION_PROGRAM_ID, execute, fetchAccounts, newNonce, sendWithWallet, tryDecode, ZERO_ADDRESS, type Actor, type Executed, type SessionKey, type SigningWallet } from "rollup-kit-web";
+import { SESSION_SIZE, decodeSession, actor, computeUnitLimit, DELEGATION_PROGRAM_ID, execute, fetchAccounts, newNonce, sendWithWallet, tryDecode, ZERO_ADDRESS, type Actor, type Executed, type SessionKey, type SigningWallet } from "rollup-kit-web";
 
 import type { PendingBid } from "./session.ts";
 import { sender, type PhoneWallet } from "./wallet.ts";
@@ -51,8 +51,14 @@ export async function readCircle(rpcs: Rpcs, config: ChainConfig, circle: Addres
   const committed = tryDecode(main, chit.decodeCircle);
   if (!main || !committed) return null;
   const delegated = main.owner === DELEGATION_PROGRAM_ID;
+  if (main.owner !== config.program && !delegated) return null;
+  if (await chit.circlePda(config.program, committed.organiser, committed.id) !== circle) return null;
   const [running, sponsor] = await fetchAccounts(rpcs.rollup, [circle, await chit.sponsorPda(config.program)]);
-  const current = (delegated ? tryDecode(running, chit.decodeCircle) : null) ?? committed;
+  const copy = delegated && running?.owner === config.program ? tryDecode(running, chit.decodeCircle) : null;
+  if (copy && (copy.organiser !== committed.organiser || copy.id !== committed.id || copy.mint !== committed.mint)) {
+    throw Error("Circle identity changed between layers. Refresh to continue.");
+  }
+  const current = copy ?? committed;
   // `Live` is at the nonce the circle was sealed at, which the running copy
   // keeps; `Ref` at the nonce the sponsor keeps.
   const refNonce = tryDecode(sponsor, chit.decodeSponsor)?.refNonce ?? new Uint8Array(8);
@@ -65,13 +71,47 @@ export async function readCircle(rpcs: Rpcs, config: ChainConfig, circle: Addres
     live: tryDecode(live, chit.decodeLive),
     ref: tryDecode(ref, chit.decodeRef),
     refNonce,
-    receipt: tryDecode(receiptAccount, chit.decodeReceipt),
+    receipt: receiptAccount?.owner === config.program ? tryDecode(receiptAccount, chit.decodeReceipt) : null,
   };
 }
 
 export async function readRecord(rpcs: Rpcs, config: ChainConfig, wallet: Address): Promise<chit.Record_ | null> {
   const [account] = await fetchAccounts(rpcs.l1, [await chit.recordPda(config.program, wallet)]);
-  return tryDecode(account, chit.decodeRecord);
+  const record = account?.owner === config.program ? tryDecode(account, chit.decodeRecord) : null;
+  return record?.wallet === wallet ? record : null;
+}
+
+/** Restore a wallet's circles and manage all session grants, even those
+ * created on another device. Recheck PDA and owner after the RPC filter. */
+async function owned(rpc: Rpcs["l1"], program: Address, wallet: Address, size: number, offset: number) {
+  const rows = await rpc.getProgramAccounts(program, {
+    encoding: "base64",
+    filters: [
+      { dataSize: BigInt(size) },
+      { memcmp: { offset: BigInt(offset), bytes: wallet as never, encoding: "base58" } },
+    ],
+  }).send();
+  return rows.filter(row => row.account.owner === program)
+    .map(({ pubkey, account }) => ({ pubkey, bytes: new Uint8Array(getBase64Encoder().encode(account.data[0])) }));
+}
+
+export async function walletReceipts(rpc: Rpcs["l1"], program: Address, wallet: Address) {
+  const { size, fields } = chit.LAYOUTS.Receipt;
+  const circles: Address[] = [];
+  for (const {pubkey, bytes} of await owned(rpc, program, wallet, size, fields.wallet)) {
+    const receipt = tryDecode(bytes, chit.decodeReceipt);
+    if (receipt?.wallet === wallet && pubkey === await chit.receiptPda(program, receipt.circle, wallet)) circles.push(receipt.circle);
+  }
+  return circles;
+}
+
+export async function walletGrants(rpc: Rpcs["l1"], program: Address, wallet: Address) {
+  const grants: ReturnType<typeof decodeSession>[] = [];
+  for (const {pubkey, bytes} of await owned(rpc, program, wallet, SESSION_SIZE, 16)) {
+    const grant = tryDecode(bytes, decodeSession);
+    if (grant?.owner === wallet && pubkey === await chit.sessionPda(program, wallet, grant.key)) grants.push(grant);
+  }
+  return grants.sort((a,b) => Number(b.expiresAt - a.expiresAt));
 }
 
 export type Layer = "l1" | "rollup";
@@ -109,7 +149,7 @@ export function practiceTerms(now: number, id: bigint): chit.Terms {
 export function termsProblem(terms: chit.Terms, now: number): string | null {
   const c = chit.CONSTANTS;
   const [period, window, onTime] = [Number(terms.period), Number(terms.window), Number(terms.onTime)];
-  if (terms.seatsMax < c.minSeats || terms.seatsMax > c.maxSeats) return `A circle has ${c.minSeats} to ${c.maxSeats} seats.`;
+  if (!Number.isInteger(terms.seatsMax) || terms.seatsMax < c.minSeats || terms.seatsMax > c.maxSeats) return `A circle has ${c.minSeats} to ${c.maxSeats} seats.`;
   if (BigInt(terms.contributionUnits) <= 0n) return "The contribution must be more than zero.";
   if (period < c.minPeriod || period > c.maxPeriod) return "The period is too short or too long.";
   if (window < c.minWindow || window > period) return "The bidding window must fit inside the period.";
@@ -122,10 +162,10 @@ export function termsProblem(terms: chit.Terms, now: number): string | null {
 }
 
 /** Create a circle and take its first seat, with a session key: one mainnet transaction. */
-export async function createSteps(config: ChainConfig, a: { organiser: Address; terms: chit.Terms; mint: Address; openSession: Instruction | null }): Promise<{ circle: Address; steps: Step[] }> {
+export async function createSteps(config: ChainConfig, a: { organiser: Address; terms: chit.Terms; mint: Address; deposit?: bigint; openSession: Instruction | null }): Promise<{ circle: Address; steps: Step[] }> {
   const circle = await chit.circlePda(config.program, a.organiser, a.terms.id);
-  const instructions = [await chit.createCircle(config.program, { organiser: a.organiser, terms: a.terms, mint: a.mint }), await chit.join(config.program, { wallet: a.organiser, circle, mint: a.mint })];
-  if (a.openSession) instructions.push(a.openSession);
+  const [join] = await joinSteps(config, { wallet: a.organiser, circle, mint: a.mint, deposit: a.deposit ?? 0n, openSession: a.openSession });
+  const instructions = [await chit.createCircle(config.program, { organiser: a.organiser, terms: a.terms, mint: a.mint }), ...join.instructions];
   return { circle, steps: [{ layer: "l1", label: "Create the circle", instructions }] };
 }
 
@@ -238,4 +278,39 @@ export async function run(rpcs: Rpcs, config: ChainConfig, signers: Signers, ste
     done.push(await (rollup ? execute(rpcs.rollup, signers.session, step.instructions, options) : sendWithWallet(rpcs.l1, sender(signers.wallet), step.instructions, { ...options, signOnly: signers.wallet.signOnly })));
   }
   return done;
+}
+
+/** Manual recovery paths when an automated step is late. Never concatenate
+ * base and rollup instructions, even when they share a local RPC. */
+export type CircleAction = "leave" | "cancel" | "credit" | "tick" | "finish" | "record" | "closeReceipt" | "closeCircle";
+export async function circleStep(config: ChainConfig, view: CircleView, wallet: Address, action: CircleAction): Promise<Step> {
+  const { program } = config;
+  const { circle: c, address: circle } = view;
+  const validator = view.delegated ? config.validator : null;
+  const base = (label: string, ix: Instruction): Step => ({ layer: "l1", label, instructions: [ix] });
+  const rollup = (label: string, ix: Instruction): Step => ({ layer: "rollup", label, instructions: [ix] });
+  switch (action) {
+    case "leave":
+      return base("Leave and refund", await chit.leave(program, { wallet, circle, mint: c.mint, altMint: c.altIndex === chit.CONSTANTS.noAlt ? undefined : c.altMint }));
+    case "cancel":
+      return base("Cancel the unfilled circle", await chit.cancel(program, { circle }));
+    case "credit":
+      return rollup("Credit the deposit", await chit.credit(program, { wallet, circle }));
+    case "tick":
+      return rollup("Advance the round", await chit.tick(program, { circle, sealNonce: c.sealNonce, refNonce: view.refNonce }, validator));
+    case "finish":
+      return rollup("Finish the circle", await chit.finish(program, { circle, sealNonce: c.sealNonce, crankNonce: c.crankNonce }, validator));
+    case "record": {
+      const seat = chit.seatOf(c, wallet);
+      if (seat < 0) throw new Error("No seat to record for this wallet.");
+      return base("Update your record", await chit.record(program, { circle, member: wallet, seat }));
+    }
+    case "closeCircle":
+      if (view.delegated || c.organiser !== wallet || c.status < chit.STATUS.closed) throw Error("Only the organiser can close a finished circle on Solana.");
+      return base("Reclaim circle rent", await chit.closeCircle(program, {
+        organiser: wallet, circle, mint: c.mint, altMint: c.altIndex === chit.CONSTANTS.noAlt ? undefined : c.altMint, sealNonce: c.sealNonce,
+      }));
+    case "closeReceipt":
+      return base("Reclaim receipt rent", await chit.closeReceipt(program, { circle, wallet }));
+  }
 }

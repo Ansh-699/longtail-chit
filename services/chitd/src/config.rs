@@ -29,6 +29,7 @@ pub struct Config {
     pub validator: Pubkey,
     pub reporter_keypair_json: String,
     pub bot_keypairs_json: Vec<String>,
+    pub report_only: bool,
     /// The Worker that sends push messages: its URL and the service token.
     pub worker: Option<(String, String)>,
     pub alt: Option<Alt>,
@@ -140,6 +141,7 @@ impl Config {
             validator,
             reporter_keypair_json: need("REPORTER_KEYPAIR_JSON")?,
             bot_keypairs_json,
+            report_only: flag("CHIT_REPORT_ONLY", false)?,
             worker,
             alt,
             status_addr: get("STATUS_ADDR")
@@ -189,6 +191,12 @@ mod tests {
     fn local_mode_needs_one_endpoint_and_a_key() {
         let config = parse(&BASE).unwrap();
         assert_eq!(config.validator, [0; 32]);
+        assert!(!config.report_only);
+        assert!(
+            parse(&[BASE[0], BASE[1], ("CHIT_REPORT_ONLY", "1")])
+                .unwrap()
+                .report_only
+        );
         assert_eq!(
             (config.tee_rpc_url.as_str(), config.tee_login),
             ("http://l1", false)

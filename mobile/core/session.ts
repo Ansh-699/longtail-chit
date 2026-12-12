@@ -9,7 +9,7 @@
  */
 import { createKeyPairSignerFromPrivateKeyBytes, type Address, type Instruction } from "@solana/kit";
 import { CONSTANTS, fromHex, openSession, sessionPda, toHex } from "chit-client";
-import { sessionActive, type SessionKey } from "rollup-kit-web";
+import { decodeSession, fetchAccounts, sessionActive, tryDecode, type SessionKey } from "rollup-kit-web";
 
 export interface SecureStore {
   getItem(key: string): Promise<string | null>;
@@ -63,9 +63,20 @@ export async function newSession(store: SecureStore, program: Address, owner: Ad
 }
 
 /** The session to use, and the instruction to add to the next mainnet transaction when a new one is needed. */
-export async function ensureSession(store: SecureStore, program: Address, owner: Address, now: number): Promise<{ session: SessionKey; open: Instruction | null }> {
+export async function ensureSession(store: SecureStore, program: Address, owner: Address, now: number, rpc?: Parameters<typeof fetchAccounts>[0]): Promise<{ session: SessionKey; open: Instruction | null }> {
   const current = await loadSession(store, program, owner, now + RENEW_BEFORE_SECONDS);
-  return current ? { session: current, open: null } : newSession(store, program, owner, now);
+  if (!current) return newSession(store, program, owner, now);
+  // A rejected wallet prompt or a closed session leaves a local key with
+  // no grant. Check the PDA before trusting the stored expiration.
+  if (rpc) {
+    const [account] = await fetchAccounts(rpc, [current.pda]);
+    const grant = tryDecode(account, decodeSession);
+    if (account?.owner !== program || grant?.owner !== owner || grant.key !== current.key.address ||
+      grant.actions !== CONSTANTS.action.all || grant.expiresAt !== BigInt(current.expiresAt)) {
+      return newSession(store, program, owner, now);
+    }
+  }
+  return { session: current, open: null };
 }
 
 export const forgetSession = (store: SecureStore, owner: Address) => store.deleteItem(storeKey(owner));
@@ -84,20 +95,48 @@ export interface PendingBid {
   salt: string | null;
 }
 
-const bidKey = (circle: string) => `chit.bid.${circle}`;
+const bidKey = (circle: string, owner: Address) => `chit.bid.${owner}.${circle}`;
 
-export const saveBid = (store: SecureStore, circle: Address, bid: PendingBid) => store.setItem(bidKey(circle), JSON.stringify(bid));
+export const saveBid = (store: SecureStore, circle: Address, owner: Address, bid: PendingBid) => store.setItem(bidKey(circle, owner), JSON.stringify(bid));
 
 /** The stored bid of `circle` if it belongs to `round`; an older one is dropped. */
-export async function loadBid(store: SecureStore, circle: Address, round: number): Promise<PendingBid | null> {
-  const text = await store.getItem(bidKey(circle));
+export async function loadBid(store: SecureStore, circle: Address, owner: Address, round: number): Promise<PendingBid | null> {
+  const text = await store.getItem(bidKey(circle, owner));
   if (!text) return null;
   try {
     const bid = JSON.parse(text) as PendingBid;
     if (bid.round === round) return bid;
+    // A read from the committed layer can lag the accepted rollup bid.
+    if (bid.round > round) return null;
   } catch {
     // Unreadable: drop it.
   }
-  await store.deleteItem(bidKey(circle));
+  await store.deleteItem(bidKey(circle, owner));
   return null;
+}
+
+/** Keep a replacement separate from the last confirmed bid. A lost RPC
+ * reply can mean either bid is on chain, so preserve both reveal salts.
+ * A confirmed send replaces the older copy and clears the draft. */
+const draftKey = (circle: Address, owner: Address) => `chit.draft.${owner}.${circle}`;
+export const stageBid = (store: SecureStore, circle: Address, owner: Address, bid: PendingBid) =>
+  store.setItem(draftKey(circle, owner), JSON.stringify(bid));
+export async function stagedBid(store: SecureStore, circle: Address, owner: Address, round: number): Promise<PendingBid | null> {
+  const key = draftKey(circle, owner);
+  const text = await store.getItem(key);
+  if (!text) return null;
+  try {
+    const bid = JSON.parse(text) as PendingBid;
+    if (bid.round === round) return bid;
+    // A read from the committed layer can lag the accepted rollup bid.
+    if (bid.round > round) return null;
+  } catch {
+    // Discard just the unreadable draft. A confirmed bid stays intact.
+  }
+  await store.deleteItem(key);
+  return null;
+}
+export async function confirmBid(store: SecureStore, circle: Address, owner: Address, bid: PendingBid) {
+  await saveBid(store, circle, owner, bid);
+  await store.deleteItem(draftKey(circle, owner));
 }

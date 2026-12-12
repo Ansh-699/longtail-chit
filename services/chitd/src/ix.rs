@@ -104,7 +104,6 @@ impl Chit {
     pub fn record(&self, wallet: &Pubkey) -> Pubkey {
         self.pda(&[RECORD_SEED, wallet])
     }
-    #[cfg(test)]
     pub fn circle(&self, organiser: &Pubkey, id: u64) -> Pubkey {
         self.pda(&[CIRCLE_SEED, organiser, &id.to_le_bytes()])
     }

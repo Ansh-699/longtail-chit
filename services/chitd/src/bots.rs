@@ -7,7 +7,7 @@ use chit::{
     round::{closes_at, reveals_at},
     state::*,
 };
-use feed_kit::solana::Pubkey;
+use feed_kit::solana::{Keypair, Pubkey};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BotMove {
@@ -34,42 +34,53 @@ pub enum BotMove {
     },
 }
 
-/// A commitment the bot made this round and has to reveal.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Pending {
-    pub round: u8,
-    pub discount_bps: u16,
-    pub salt: [u8; 32],
-    pub revealed: bool,
+/// A private, repeatable draw. The same bot can recover its discount and
+/// salt after a restart without a database of bids. Scope it to one book
+/// and round, including when a rollup replaces the book mid-round.
+pub fn draw(bot: &Keypair, address: &Pubkey, circle: &Circle) -> [u8; 32] {
+    let mut message = b"chit/practice/v1".to_vec();
+    message.extend_from_slice(address);
+    message.extend_from_slice(&circle.seal_nonce);
+    message.push(circle.round);
+    bot.sign_message(&message)[..32].try_into().unwrap()
 }
 
-/// What the bot at `wallet` does next in `circle`, if anything. `deposited`
-/// is its receipt's token 0 total (0 without a receipt); `pending` its
-/// commitment of the current round; `roll` a random number, which decides
-/// whether and how much it bids.
+/// Practice bots pay only the fixed terms offered in the app, never an
+/// arbitrary stake or deposit chosen by a circle's organiser.
+pub fn practice_terms(circle: &Circle) -> bool {
+    circle.practice()
+        && circle.unit == 0
+        && circle.seats_max == 5
+        && circle.contribution_units == 10_000_000
+        && circle.stake == 5_000_000
+        && circle.period == 60
+        && circle.window == 40
+        && circle.mode == MODE_AUCTION
+        && circle.alt_index == NO_ALT
+}
+
+/// A bot's one payment at join covers all rounds with a margin.
+pub const DEPOSIT: u64 = 100_000_000;
+
 pub fn bot_move(
     circle: &Circle,
     book_entry: Option<&Entry>,
     wallet: &Pubkey,
     deposited: u64,
-    pending: Option<&Pending>,
     now: i64,
-    roll: u64,
+    salt: [u8; 32],
 ) -> Option<BotMove> {
-    if !circle.practice() {
+    if !practice_terms(circle) {
         return None;
     }
     let Some(index) = circle.seat_of(wallet) else {
-        let open = circle.status == STATUS_FORMING && circle.seats < circle.seats_max;
+        let open = circle.status == STATUS_FORMING
+            && circle.seats < circle.seats_max
+            && now <= circle.fill_deadline;
         return open.then_some(BotMove::Join);
     };
     let seat = &circle.seat[index];
-    // Fund every round up front: twice the contribution a round, in units
-    // (the practice unit is the dollar, so units are atoms), plus the stake.
-    let target = circle
-        .contribution_units
-        .saturating_mul(2 * u64::from(circle.seats_max))
-        .saturating_add(circle.stake);
+    let target = DEPOSIT + circle.stake;
     if circle.status <= STATUS_ACTIVE && deposited < target {
         return Some(BotMove::Deposit {
             amount: target - deposited,
@@ -86,33 +97,28 @@ pub fn bot_move(
         return None;
     }
     let seat_index = index as u8;
+    let roll = u64::from_le_bytes(salt[..8].try_into().unwrap());
+    let discount_bps = pick(circle, roll)?;
     if circle.sealing == SEALING_COMMIT_REVEAL {
-        return match pending.filter(|p| p.round == circle.round) {
-            Some(p) if !p.revealed && now >= reveals_at(circle) => Some(BotMove::Reveal {
+        let entry = book_entry?;
+        if now < reveals_at(circle) {
+            return (entry.at == 0).then_some(BotMove::Commit {
                 seat: seat_index,
-                discount_bps: p.discount_bps,
-                salt: p.salt,
-            }),
-            Some(_) => None,
-            None if now < reveals_at(circle) => pick(circle, roll).map(|discount_bps| {
-                let mut salt = [0u8; 32];
-                for (i, chunk) in salt.chunks_mut(8).enumerate() {
-                    chunk.copy_from_slice(&roll.rotate_left(13 * i as u32 + 1).to_le_bytes());
-                }
-                BotMove::Commit {
-                    seat: seat_index,
-                    discount_bps,
-                    salt,
-                }
-            }),
-            None => None,
-        };
+                discount_bps,
+                salt,
+            });
+        }
+        let expected = chit::sealed::commitment(discount_bps, &salt, seat_index);
+        return (entry.at != 0 && entry.commit == expected).then_some(BotMove::Reveal {
+            seat: seat_index,
+            discount_bps,
+            salt,
+        });
     }
-    // One plain bid a round.
     if book_entry.is_some_and(|entry| entry.at != 0) {
         return None;
     }
-    pick(circle, roll).map(|discount_bps| BotMove::Bid {
+    Some(BotMove::Bid {
         seat: seat_index,
         discount_bps,
     })
@@ -139,7 +145,10 @@ mod tests {
         circle.seats_max = 5;
         circle.seats = 1;
         circle.contribution_units = 10_000_000;
-        circle.stake = 1_000_000;
+        circle.stake = 5_000_000;
+        circle.period = 60;
+        circle.alt_index = NO_ALT;
+        circle.fill_deadline = 60;
         circle.max_discount_bps = 3_000;
         circle.window = 40;
         circle.seat[0].status = SEAT_ACTIVE;
@@ -160,33 +169,41 @@ mod tests {
         circle
     }
 
-    const FUNDED: u64 = 10_000_000 * 2 * 5 + 1_000_000;
+    const FUNDED: u64 = DEPOSIT + 5_000_000;
+
+    fn salt(roll: u64) -> [u8; 32] {
+        let mut bytes = [0; 32];
+        bytes[..8].copy_from_slice(&roll.to_le_bytes());
+        bytes
+    }
 
     #[test]
     fn a_bot_joins_and_funds_practice_circles_only() {
         let circle = practice(SEALING_TEE);
         assert_eq!(
-            bot_move(&circle, None, &BOT, 0, None, 0, 1),
+            bot_move(&circle, None, &BOT, 0, 0, salt(1)),
             Some(BotMove::Join)
         );
         let mut real = practice(SEALING_TEE);
         real.flags = 0;
-        assert_eq!(bot_move(&real, None, &BOT, 0, None, 0, 1), None);
+        assert_eq!(bot_move(&real, None, &BOT, 0, 0, salt(1)), None);
+        assert_eq!(bot_move(&circle, None, &BOT, 0, 61, salt(1)), None);
+        let mut expensive = practice(SEALING_TEE);
+        expensive.stake = u64::MAX;
+        assert_eq!(bot_move(&expensive, None, &BOT, 0, 1, salt(1)), None);
         let mut full = practice(SEALING_TEE);
         full.seats = 5;
-        assert_eq!(bot_move(&full, None, &BOT, 0, None, 0, 1), None);
+        assert_eq!(bot_move(&full, None, &BOT, 0, 0, salt(1)), None);
 
         // Seated with only its stake in: tops up to every round's worth.
         let mut joined = practice(SEALING_TEE);
         joined.seat[1].status = SEAT_ACTIVE;
         joined.seat[1].member = BOT;
         assert_eq!(
-            bot_move(&joined, None, &BOT, 1_000_000, None, 0, 1),
-            Some(BotMove::Deposit {
-                amount: FUNDED - 1_000_000
-            })
+            bot_move(&joined, None, &BOT, 5_000_000, 0, salt(1)),
+            Some(BotMove::Deposit { amount: DEPOSIT })
         );
-        assert_eq!(bot_move(&joined, None, &BOT, FUNDED, None, 0, 1), None);
+        assert_eq!(bot_move(&joined, None, &BOT, FUNDED, 0, salt(1)), None);
     }
 
     #[test]
@@ -194,18 +211,18 @@ mod tests {
         let circle = seated(SEALING_TEE);
         // Roll 4: bids (4 % 3 != 0) one basis point (4 / 3).
         assert_eq!(
-            bot_move(&circle, None, &BOT, FUNDED, None, 1_010, 4),
+            bot_move(&circle, None, &BOT, FUNDED, 1_010, salt(4)),
             Some(BotMove::Bid {
                 seat: 1,
                 discount_bps: 1
             })
         );
         // Roll 3 sits the round out.
-        assert_eq!(bot_move(&circle, None, &BOT, FUNDED, None, 1_010, 3), None);
+        assert_eq!(bot_move(&circle, None, &BOT, FUNDED, 1_010, salt(3)), None);
         // Never above the circle's maximum.
         for roll in 0..5_000u64 {
             if let Some(BotMove::Bid { discount_bps, .. }) =
-                bot_move(&circle, None, &BOT, FUNDED, None, 1_010, roll * 7_919)
+                bot_move(&circle, None, &BOT, FUNDED, 1_010, salt(roll * 7_919))
             {
                 assert!(discount_bps <= 3_000);
             }
@@ -217,65 +234,62 @@ mod tests {
             commit: [0; 32],
         };
         assert_eq!(
-            bot_move(&circle, Some(&placed), &BOT, FUNDED, None, 1_010, 4),
+            bot_move(&circle, Some(&placed), &BOT, FUNDED, 1_010, salt(4)),
             None
         );
-        assert_eq!(bot_move(&circle, None, &BOT, FUNDED, None, 1_040, 4), None);
+        assert_eq!(bot_move(&circle, None, &BOT, FUNDED, 1_040, salt(4)), None);
         let mut unpaid = seated(SEALING_TEE);
         unpaid.seat[1].paid_round = 0;
-        assert_eq!(bot_move(&unpaid, None, &BOT, FUNDED, None, 1_010, 4), None);
+        assert_eq!(bot_move(&unpaid, None, &BOT, FUNDED, 1_010, salt(4)), None);
         let mut won = seated(SEALING_TEE);
         won.seat[1].won = 1;
-        assert_eq!(bot_move(&won, None, &BOT, FUNDED, None, 1_010, 4), None);
+        assert_eq!(bot_move(&won, None, &BOT, FUNDED, 1_010, salt(4)), None);
         let mut lottery = seated(SEALING_TEE);
         lottery.mode = MODE_LOTTERY;
-        assert_eq!(bot_move(&lottery, None, &BOT, FUNDED, None, 1_010, 4), None);
+        assert_eq!(bot_move(&lottery, None, &BOT, FUNDED, 1_010, salt(4)), None);
     }
 
     #[test]
-    fn a_bot_commits_early_and_reveals_in_the_last_quarter() {
-        let circle = seated(SEALING_COMMIT_REVEAL);
-        // The window is 1,000..1,040 and reveals start at 1,030.
+    fn a_restarted_bot_reveals_only_its_own_live_commitment() {
+        let mut circle = seated(SEALING_COMMIT_REVEAL);
+        let address = [8; 32];
+        let key = Keypair::from_seed(&BOT);
+        let random = draw(&key, &address, &circle);
+        let mut entry = Entry::EMPTY;
         let Some(BotMove::Commit {
             seat,
             discount_bps,
             salt,
-        }) = bot_move(&circle, None, &BOT, FUNDED, None, 1_010, 4)
+        }) = bot_move(&circle, Some(&entry), &BOT, FUNDED, 1_010, random)
         else {
-            panic!("a commitment");
+            panic!("expected a commitment")
         };
-        assert_eq!((seat, discount_bps), (1, 1));
         assert_ne!(salt, [0; 32]);
-        // Too late to commit.
-        assert_eq!(bot_move(&circle, None, &BOT, FUNDED, None, 1_030, 4), None);
-        let mut pending = Pending {
-            round: 1,
-            discount_bps,
-            salt,
-            revealed: false,
-        };
         assert_eq!(
-            bot_move(&circle, None, &BOT, FUNDED, Some(&pending), 1_029, 4),
+            bot_move(&circle, Some(&entry), &BOT, FUNDED, 1_030, random),
+            None
+        );
+        entry.at = 1_010;
+        entry.commit = chit::sealed::commitment(discount_bps, &salt, seat);
+        let recovered = draw(&Keypair::from_seed(&BOT), &address, &circle);
+        assert_eq!(
+            bot_move(&circle, Some(&entry), &BOT, FUNDED, 1_029, recovered),
             None
         );
         assert_eq!(
-            bot_move(&circle, None, &BOT, FUNDED, Some(&pending), 1_030, 4),
+            bot_move(&circle, Some(&entry), &BOT, FUNDED, 1_030, recovered),
             Some(BotMove::Reveal {
                 seat,
                 discount_bps,
                 salt
             })
         );
-        pending.revealed = true;
+        entry.commit = [0; 32];
         assert_eq!(
-            bot_move(&circle, None, &BOT, FUNDED, Some(&pending), 1_031, 4),
+            bot_move(&circle, Some(&entry), &BOT, FUNDED, 1_031, recovered),
             None
         );
-        // A commitment from an earlier round is forgotten.
-        pending.round = 0;
-        assert!(matches!(
-            bot_move(&circle, None, &BOT, FUNDED, Some(&pending), 1_010, 4),
-            Some(BotMove::Commit { .. })
-        ));
+        circle.round += 1;
+        assert_ne!(draw(&key, &address, &circle), recovered);
     }
 }

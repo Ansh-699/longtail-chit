@@ -31,6 +31,7 @@ const STAND_INS = {
   '@privy-io/expo': 'demo/privy.tsx',
   '@wallet-ui/react-native-kit': 'demo/wallet-ui.tsx',
   'expo-notifications': 'demo/native.ts',
+  'react-native-android-widget': 'demo/native.ts',
   'react-native-quick-crypto': 'demo/native.ts',
 }
 if (demo)

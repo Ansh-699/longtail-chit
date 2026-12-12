@@ -3,7 +3,7 @@ import { CONSTANTS, OPCODES, sessionPda, toHex } from "chit-client";
 import { describe, expect, it } from "vitest";
 
 import * as session from "../session.ts";
-import { fixture, memoryStore, PROGRAM } from "./helpers.ts";
+import { fakeRpc, fixture, memoryStore, PROGRAM } from "./helpers.ts";
 
 const owner = address(fixture.inputs.organiser);
 const other = address(fixture.inputs.member1);
@@ -56,6 +56,16 @@ describe("the session key", () => {
     expect(renewed.open?.data?.[0]).toBe(OPCODES.openSession);
   });
 
+  it("reopens the grant after the wallet declined or closed the previous one", async () => {
+    const store = memoryStore();
+    const original = await session.newSession(store, PROGRAM, owner, NOW);
+    const rpc = fakeRpc(new Map());
+    const retry = await session.ensureSession(store, PROGRAM, owner, NOW + 10, rpc.rpc);
+    expect(rpc.calls).toEqual([[original.session.pda]]);
+    expect(retry.open?.data?.[0]).toBe(OPCODES.openSession);
+    expect(retry.session.pda).not.toBe(original.session.pda);
+  });
+
   it("treats a damaged store as no session", async () => {
     const store = memoryStore();
     store.map.set(`chit.session.${owner}`, "{not json");
@@ -74,13 +84,43 @@ describe("a member's own bid", () => {
   it("is kept, sealed or committed, for the round it belongs to and dropped after", async () => {
     const store = memoryStore();
     const sealed = { ...bid, salt: null };
-    await session.saveBid(store, circle, sealed);
-    expect(await session.loadBid(store, circle, 2)).toEqual(sealed);
-    await session.saveBid(store, circle, bid);
-    expect(await session.loadBid(store, circle, 2)).toEqual(bid);
-    expect(await session.loadBid(store, address(fixture.inputs.cancelled), 2)).toBeNull();
+    await session.saveBid(store, circle, owner, sealed);
+    expect(await session.loadBid(store, circle, owner, 2)).toEqual(sealed);
+    await session.saveBid(store, circle, owner, bid);
+    expect(await session.loadBid(store, circle, owner, 2)).toEqual(bid);
+    expect(await session.loadBid(store, address(fixture.inputs.cancelled), owner, 2)).toBeNull();
+    expect(await session.loadBid(store, circle, other, 2)).toBeNull();
     // Round 3 has opened: the old salt is useless.
-    expect(await session.loadBid(store, circle, 3)).toBeNull();
+    expect(await session.loadBid(store, circle, owner, 3)).toBeNull();
     expect(store.map.size).toBe(0);
   });
+});
+
+it("retains both possible salts after a replacement timed out, then promotes the confirmed one", async () => {
+  const store = memoryStore();
+  const circle = address(fixture.pdas.circle);
+  const first = { round: 2, seat: 1, discountBps: 900, salt: "ab".repeat(32) };
+  const draft = { ...first, discountBps: 1000, salt: "cd".repeat(32) };
+  await session.saveBid(store, circle, owner, first);
+  await session.stageBid(store, circle, owner, draft);
+  expect(await session.loadBid(store, circle, owner, 2)).toEqual(first);
+  expect(await session.stagedBid(store, circle, owner, 2)).toEqual(draft);
+  expect(await session.stagedBid(store, circle, other, 2)).toBeNull();
+  await session.confirmBid(store, circle, owner, draft);
+  expect(await session.loadBid(store, circle, owner, 2)).toEqual(draft);
+  expect(await session.stagedBid(store, circle, owner, 2)).toBeNull();
+});
+
+it("does not erase reveal salts when a read falls back to an older checkpoint", async () => {
+  const store = memoryStore();
+  const circle = address(fixture.pdas.circle);
+  const bid = { round: 3, seat: 1, discountBps: 1100, salt: "bf".repeat(32) };
+  await session.saveBid(store, circle, owner, bid);
+  await session.stageBid(store, circle, owner, bid);
+  for (const read of [session.loadBid, session.stagedBid]) {
+    expect(await read(store, circle, owner, 2)).toBeNull();
+    expect(await read(store, circle, owner, 3)).toEqual(bid);
+    expect(await read(store, circle, owner, 4)).toBeNull();
+  }
+  expect(store.map.size).toBe(0);
 });

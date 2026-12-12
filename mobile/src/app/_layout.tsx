@@ -10,7 +10,9 @@ import { useEffect } from 'react'
 import { routeFor } from '../../core/push.ts'
 import { NetworkProvider } from '../features/network/network-provider'
 import { AppProvider } from '../lib/app.tsx'
-import { extra } from '../lib/platform.ts'
+import { color } from '../lib/theme.ts'
+import { extra, offlineOnly, previewOnly } from '../lib/platform.ts'
+import PracticeCircle from '../lib/PracticeCircle.tsx'
 
 // One network: the cluster this build's program and mints live on (app.json `extra`, set per EAS profile).
 const networks = [
@@ -18,8 +20,15 @@ const networks = [
 ]
 export const identity: AppIdentity = { name: 'Chit', uri: 'https://chit.ansht.in', icon: 'favicon.png' }
 const queryClient = new QueryClient()
+// A QR invite or notification should open with a route back to the circle list.
+export const unstable_settings = { initialRouteName: '(tabs)' }
 
 export default function Layout() {
+  if (offlineOnly) return <PracticeCircle />
+  return <ConnectedLayout />
+}
+
+function ConnectedLayout() {
   const router = useRouter()
   // A tapped push message opens the circle it is about.
   useEffect(() => {
@@ -38,11 +47,18 @@ export default function Layout() {
           <MobileWalletProvider cluster={selectedNetwork} identity={identity}>
             <PrivyProvider appId={extra.privyAppId} clientId={extra.privyClientId}>
               <AppProvider>
-                <Stack>
+                <Stack
+                  screenOptions={{
+                    headerStyle: { backgroundColor: color.paper },
+                    headerTintColor: color.ink,
+                    headerShadowVisible: false,
+                    contentStyle: { backgroundColor: color.paper },
+                  }}
+                >
                   <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
                   <Stack.Screen name="circle/[id]" options={{ title: 'Circle' }} />
-                  <Stack.Screen name="create" options={{ title: 'New circle' }} />
-                  <Stack.Screen name="join" options={{ title: 'Join a circle' }} />
+                  <Stack.Screen name="create" options={{ title: previewOnly ? 'Practice settings' : 'New circle' }} />
+                  <Stack.Screen name="join" options={{ title: previewOnly ? 'Practice code' : 'Join a circle' }} />
                   <Stack.Screen name="practice" options={{ title: 'Practice' }} />
                 </Stack>
               </AppProvider>

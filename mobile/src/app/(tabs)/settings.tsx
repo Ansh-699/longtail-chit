@@ -1,59 +1,132 @@
-/** Settings: the wallet, the session key, push messages. */
+/** Settings: the wallet, one-tap grants and push messages. */
+import { useQuery } from '@tanstack/react-query'
+import { useRouter } from 'expo-router'
 import React, { useState } from 'react'
-import { Text, View } from 'react-native'
+import { ScrollView, Text, View } from 'react-native'
 
 import { useApp, useNow } from '../../lib/app.tsx'
 import { Attribution, Button, short, Status } from '../../lib/parts.tsx'
-import { extra } from '../../lib/platform.ts'
+import { chainConfig, extra, l1, previewOnly } from '../../lib/platform.ts'
 import { ui } from '../../lib/theme.ts'
 import { countdown } from '../../../core/model.ts'
+import { walletGrants } from '../../../core/chain.ts'
 
 export default function Settings() {
-  const { wallet, session, login, logout, turnOnPush } = useApp()
+  const { wallet, session, login, logout, turnOnPush, attempt, busy, revoke } = useApp()
+  const router = useRouter()
   const now = useNow()
-  const [push, setPush] = useState<string | null>(null)
+  const [push, setPush] = useState('')
+  const grants = useQuery({
+    queryKey: ['grants', wallet?.address, session?.key.address],
+    enabled: !!wallet && !previewOnly,
+    queryFn: () => walletGrants(l1, chainConfig.program, wallet!.address),
+    retry: false,
+  })
+  const current = grants.data?.some((g) => g.key === session?.key.address && g.expiresAt > BigInt(now))
+  if (previewOnly)
+    return (
+      <ScrollView style={ui.screen} contentContainerStyle={ui.content}>
+        <View style={ui.hero}>
+          <Text style={ui.light}>Device mode</Text>
+          <Text style={ui.figure}>Offline practice</Text>
+          <Text style={ui.light}>
+            The sample wallet and record are read-only. Only practice rounds are saved in this browser.
+          </Text>
+        </View>
+        <View style={[ui.card, { gap: 12 }]}>
+          <Text style={ui.title}>Practice settings</Text>
+          <Text style={ui.text}>
+            Choose the number of seats, contribution and payout order, or enter a friend’s code. An existing game
+            resumes first.
+          </Text>
+          <Button label="Open practice" onPress={() => router.push('/create' as never)} />
+        </View>
+        <Text style={ui.muted}>
+          A configured Android build adds wallet sign-in, one-tap keys, home screen widgets and round reminders.
+        </Text>
+        <Attribution />
+      </ScrollView>
+    )
   return (
-    <View style={ui.screen}>
+    <ScrollView style={ui.screen} contentContainerStyle={ui.content}>
       <Status />
-      <View style={ui.card}>
+      <View style={[ui.card, { gap: 10 }]}>
         <Text style={ui.title}>Wallet</Text>
-        <Text style={[ui.text, { marginVertical: 8 }]}>{wallet ? short(wallet.address) : 'Not connected'}</Text>
+        <Text selectable style={ui.text}>
+          {wallet ? wallet.address : 'Not connected'}
+        </Text>
         {wallet ? (
-          <Button label="Sign out" quiet onPress={() => void logout()} />
+          <>
+            <Text style={ui.muted}>Signing out clears the key on this phone. Revoke any grants separately below.</Text>
+            <Button label="Sign out" quiet disabled={!!busy} onPress={() => attempt(logout)} />
+          </>
         ) : (
-          <Button label="Connect wallet" onPress={() => void login()} />
+          <Button label="Connect wallet" disabled={!!busy} onPress={() => void login()} />
         )}
       </View>
-      <View style={ui.card}>
-        <Text style={ui.title}>One-tap key</Text>
-        <Text style={[ui.text, { marginVertical: 8 }]}>
-          {session
-            ? `Pays, bids and asks for withdrawals without a wallet prompt for another ${countdown(session.expiresAt - now)}. Withdrawals only ever reach your own wallet.`
-            : 'Created the next time your wallet signs for a circle.'}
-        </Text>
-      </View>
-      <View style={ui.card}>
+      {wallet && (
+        <View style={[ui.card, { gap: 10 }]}>
+          <Text style={ui.title}>One-tap keys</Text>
+          <Text style={ui.text}>
+            These keys can pay dues, bid and request withdrawals to your own wallet. Revoke a key on Solana to stop its
+            use and recover its rent.
+          </Text>
+          {grants.isError ? (
+            <Text style={ui.error}>Could not check the current grants.</Text>
+          ) : (
+            grants.data?.length === 0 && (
+              <Text style={ui.muted}>No grants. A key opens the next time you join a circle.</Text>
+            )
+          )}
+          {grants.data?.map(({ key, expiresAt }) => (
+            <View key={key} style={[ui.rule, { gap: 8 }]}>
+              <Text selectable style={ui.number}>
+                {key === session?.key.address ? 'This phone · ' : ''}
+                {short(key)}
+              </Text>
+              <Text style={ui.muted}>
+                {expiresAt > BigInt(now) ? 'Expires in ' + countdown(Number(expiresAt) - now) : 'Expired'}
+              </Text>
+              <Button
+                quiet
+                label={expiresAt > BigInt(now) ? 'Revoke key' : 'Recover rent'}
+                disabled={!!busy || grants.isError}
+                onPress={() =>
+                  attempt(async () => {
+                    if (await revoke(key)) await grants.refetch()
+                  })
+                }
+              />
+            </View>
+          ))}
+          <Button
+            quiet
+            disabled={grants.isFetching}
+            label={grants.isFetching ? 'Checking…' : 'Refresh keys'}
+            onPress={() => void grants.refetch()}
+          />
+        </View>
+      )}
+      <View style={[ui.card, { gap: 10 }]}>
         <Text style={ui.title}>Notifications</Text>
-        <Text style={[ui.text, { marginVertical: 8 }]}>Round opened, balance short, you won, a dividend arrived.</Text>
+        <Text style={ui.text}>Round opened, balance short, you won, a dividend arrived.</Text>
         <Button
           label="Turn on notifications"
           quiet
-          disabled={!session}
+          disabled={!current || grants.isError || !!busy}
           onPress={() =>
-            void turnOnPush()
-              .then((on) => setPush(on ? 'On for this phone.' : 'Not allowed in system settings.'))
-              .catch((e) => setPush(e instanceof Error ? e.message : 'Could not register.'))
+            attempt(async () =>
+              setPush((await turnOnPush()) ? 'On for this phone.' : 'Not allowed in system settings.'),
+            )
           }
         />
-        {push && <Text style={[ui.muted, { marginTop: 8 }]}>{push}</Text>}
-        {!session && (
-          <Text style={[ui.muted, { marginTop: 8 }]}>Join a circle first: the one-tap key registers this phone.</Text>
-        )}
+        {push && current && <Text style={ui.muted}>{push}</Text>}
+        {!current && <Text style={ui.muted}>An active one-tap key registers this phone.</Text>}
       </View>
       <Text style={ui.muted}>
         {extra.cluster === 'solana:devnet' ? 'Devnet build' : 'Mainnet'} · unit prices from CoinGecko
       </Text>
       <Attribution />
-    </View>
+    </ScrollView>
   )
 }

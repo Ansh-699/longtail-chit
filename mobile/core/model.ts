@@ -3,8 +3,8 @@
  * no clock of its own, no React. Amounts are atoms of a 6-decimal token
  * unless a name says otherwise.
  */
-import type { Address } from "@solana/kit";
-import { CONSTANTS, dueAmount, PHASE, previewBid, SEAT_STATUS, seatOf, STATUS, type BidPreview, type Circle, type Live, type Receipt, type Record_, type Ref, type Seat } from "chit-client";
+import { isAddress, type Address } from "@solana/kit";
+import { U64_MAX, CONSTANTS, dueAmount, PHASE, previewBid, SEAT_STATUS, seatOf, STATUS, type BidPreview, type Circle, type Live, type Receipt, type Record_, type Ref, type Seat } from "chit-client";
 
 /** Units a circle can be denominated in, by `Ref` slot (the Worker's `/v1/units` list). */
 export const UNITS = [
@@ -16,6 +16,16 @@ export const UNITS = [
 ] as const;
 
 export const unitOf = (slot: number) => UNITS.find((unit) => unit.slot === slot) ?? { slot, code: `#${slot}`, name: `Unit ${slot}`, symbol: "" };
+
+/** Parse exactly as six-decimal atoms. Never round money typed by the user. */
+export function parseAmount(text: string): bigint {
+  const match = /^(\d{1,14})(?:\.(\d{0,6}))?$/.exec(text.trim());
+  if (!match) return 0n;
+  const atoms = BigInt(match[1] + (match[2] ?? "").padEnd(6, "0"));
+  return atoms <= U64_MAX ? atoms : 0n;
+}
+
+export const paymentUnit = (circle: Circle) => circle.flags & CONSTANTS.circleFlags.practice ? "practice tokens" : "USDC";
 
 /** Atoms of a 6-decimal token as "1,234.56". */
 export function money(atoms: bigint): string {
@@ -63,10 +73,11 @@ export function stageOf(circle: Circle, now: number): Stage {
 }
 
 /** This round's contribution: fixed in `Live` once the round is open, else estimated from the unit's price. */
-export function dueNow(circle: Circle, live: Live | null, ref: Ref | null): { due: bigint | null; estimated: boolean } {
+export function dueNow(circle: Circle, live: Live | null, ref: Ref | null, now: number): { due: bigint | null; estimated: boolean } {
   if (live && live.round === circle.round && live.due > 0n) return { due: live.due, estimated: false };
   const slot = ref?.slots[circle.unit];
-  return { due: slot ? dueAmount(circle.contributionUnits, slot.value) : null, estimated: true };
+  const age = now - Number(slot?.publishTime);
+  return { due: slot && age >= 0 && age <= CONSTANTS.maxRefAge ? dueAmount(circle.contributionUnits, slot.value) : null, estimated: true };
 }
 
 export type ChipState = "vacant" | "unpaid" | "paid" | "won" | "defaulted";
@@ -110,13 +121,29 @@ export interface Balance {
 
 /** A member's token 0 position in a circle, from the seat and the mainnet receipt. */
 export function balanceOf(circle: Circle, seat: Seat, receipt: Receipt | null, due: bigint | null): Balance {
-  const arriving = receipt && receipt.deposited[0] > seat.credited[0] ? receipt.deposited[0] - seat.credited[0] : 0n;
-  const leaving = receipt && seat.withdrawn[0] > receipt.paid[0] ? seat.withdrawn[0] - receipt.paid[0] : 0n;
+  const uncredited = receipt && receipt.deposited[0] > seat.credited[0] ? receipt.deposited[0] - seat.credited[0] : 0n;
+  const arriving = circle.status >= STATUS.closed ? 0n : uncredited;
+  const owed = circle.status === STATUS.cancelled && receipt ? receipt.deposited[0] : seat.withdrawn[0] + uncredited - arriving;
+  const leaving = receipt && owed > receipt.paid[0] ? owed - receipt.paid[0] : 0n;
   const total = circle.rounds || circle.seatsMax;
   const paidThrough = circle.phase === PHASE.open ? seat.paidRound : circle.round - 1;
   const left = Math.max(0, total - Math.max(paidThrough, 0));
   const roundsCovered = due && due > 0n ? Math.min(left, Number((seat.bal[0] + arriving) / due)) : 0;
   return { free: seat.bal[0], held: seat.held[0], stake: seat.stake, arriving, leaving, roundsCovered, cover: left === 0 ? 1 : roundsCovered / left };
+}
+
+/** Only the committed layer can pay. Another request this round can be
+ * visible in the rollup while still waiting for the next commit. */
+export function collectible(committed: Circle, receipt: Receipt | null) {
+  if (!receipt) return 0n;
+  const seat = committed.seat[receipt.seat];
+  if (!seat) return 0n;
+  if (receipt.kind === CONSTANTS.receiptKind.guarantor) {
+    const refund = committed.status === STATUS.cancelled || seat.guarantor !== receipt.wallet;
+    const owed = refund ? receipt.deposited[0] : committed.status === STATUS.closed ? seat.guarantee : 0n;
+    return owed > receipt.paid[0] ? owed - receipt.paid[0] : 0n;
+  }
+  return seat.member === receipt.wallet ? balanceOf(committed, seat, receipt, null).leaving : 0n;
 }
 
 export interface CircleCard {
@@ -136,7 +163,7 @@ export interface CircleCard {
 export function circleCard(circle: Circle, live: Live | null, ref: Ref | null, receipt: Receipt | null, me: Address | null, now: number): CircleCard {
   const unit = unitOf(circle.unit);
   const stage = stageOf(circle, now);
-  const { due, estimated } = dueNow(circle, live, ref);
+  const { due, estimated } = dueNow(circle, live, ref, now);
   const times = roundTimes(circle);
   const index = me ? seatOf(circle, me) : -1;
   const balance = index >= 0 ? balanceOf(circle, circle.seat[index], receipt, due) : null;
@@ -144,7 +171,7 @@ export function circleCard(circle: Circle, live: Live | null, ref: Ref | null, r
     forming: ["Fills by", Number(circle.fillDeadline)],
     drawn: ["Starts", now],
     waiting: ["Round opens", times.opensAt],
-    open: ["Bidding closes", circle.sealing === CONSTANTS.sealing.commitReveal && circle.mode === CONSTANTS.mode.auction ? times.revealsAt : times.closesAt],
+    open: [circle.mode === CONSTANTS.mode.lottery ? "Draw settles" : "Bidding closes", circle.sealing === CONSTANTS.sealing.commitReveal && circle.mode === CONSTANTS.mode.auction ? times.revealsAt : times.closesAt],
     reveal: ["Round settles", times.closesAt],
     done: ["Finishing", now],
     closed: ["Finished", now],
@@ -160,9 +187,9 @@ export function circleCard(circle: Circle, live: Live | null, ref: Ref | null, r
     progress,
     countdownTo: target[stage][0],
     countdown: countdown(target[stage][1] - now),
-    dueText: due === null ? "Price not available" : `${estimated ? "About " : ""}${money(due)} USDC`,
+    dueText: due === null ? "Price not available" : `${estimated ? "About " : ""}${money(due)} ${paymentUnit(circle)}`,
     balance,
-    needsTopUp: unpaid && !!balance && balance.roundsCovered === 0,
+    needsTopUp: unpaid && due !== null && !!balance && balance.roundsCovered === 0,
   };
 }
 
@@ -208,6 +235,8 @@ export function bidPanel(circle: Circle, live: Live | null, index: number, disco
   if (!seat || seat.status !== SEAT_STATUS.active) reason = "This seat is not active.";
   else if (circle.mode !== CONSTANTS.mode.auction) reason = "This circle draws its winners; there is nothing to bid.";
   else if (seat.won !== 0) reason = `You won round ${seat.won}.`;
+  else if (circle.phase === PHASE.open && now >= roundTimes(circle).closesAt) reason = "This round is ready to settle.";
+  else if (circle.phase === PHASE.open && circle.round === circle.rounds) reason = "The last pot is paid without a discount.";
   else if (stage === "reveal") reason = "Bidding is over; bids are being revealed.";
   else if (stage !== "open") reason = "No round is open.";
   else if (seat.paidRound !== circle.round) reason = "Pay this round's contribution first.";
@@ -218,7 +247,7 @@ export function bidPanel(circle: Circle, live: Live | null, index: number, disco
   const last = circle.round >= circle.rounds;
   const holdbackBps = seat && seat.tier === CONSTANTS.tier.established ? circle.holdbackBps : circle.holdbackNewBps;
   const preview = pot > 0n && seat ? previewBid({ pot, discountBps: Math.min(discountBps, circle.maxDiscountBps), others: Math.max(0, active - 1), holdbackBps, last }) : null;
-  const summary = preview ? `You receive ${money(preview.now)} USDC now${preview.held > 0n ? ` and ${money(preview.held)} as you keep paying` : ""}; the others each get ${money(preview.share)}.` : null;
+  const summary = preview ? `You receive ${money(preview.now)} ${paymentUnit(circle)} now${preview.held > 0n ? ` and ${money(preview.held)} as you keep paying` : ""}; the others each get ${money(preview.share)}.` : null;
   return { canBid: reason === null, reason, maxDiscountBps: circle.maxDiscountBps, preview, summary };
 }
 
@@ -262,5 +291,56 @@ export function recordSummary(record: Record_ | null) {
 export const joinLink = (circle: Address) => `chit://join?c=${circle}`;
 export function parseJoinLink(link: string): Address | null {
   const match = /^chit:\/\/join\?c=([1-9A-HJ-NP-Za-km-z]{32,44})$/.exec(link.trim());
-  return match ? (match[1] as Address) : null;
+  return match && isAddress(match[1]) ? match[1] : null;
+}
+
+/** A first-time member has no private RPC session until join lands. The
+ * Worker supplies a fresh estimate for that transaction, like create. */
+export function estimate(prices: import("./worker.ts").Units | undefined, unit: number, amount: bigint, now: number): bigint | null {
+  if (!prices || !Number.isFinite(prices.asOf) || now < prices.asOf || now - prices.asOf > CONSTANTS.maxRefAge) return null;
+  const price = prices.units.find((row) => row.slot === unit)?.usdcPerUnit;
+  const value = Math.round(Number(amount) * (price ?? 0));
+  return amount <= BigInt(Number.MAX_SAFE_INTEGER) && Number.isSafeInteger(value) && value > 0 ? BigInt(value) : null;
+}
+
+/** Rules shared by the forms and the circle detail page. */
+export function roundActions(circle: Circle, live: Live | null, now: number, me: Address | null) {
+  const active = circle.status === STATUS.active;
+  const forming = circle.status === STATUS.forming;
+  const passed = now > Number(circle.fillDeadline);
+  const seat = me ? circle.seat[seatOf(circle, me)] : undefined;
+  const times = roundTimes(circle);
+  const open = active && circle.phase === PHASE.open;
+  const settled = active && circle.phase === PHASE.settled;
+  const done = active && circle.phase === PHASE.done;
+  const stalled = (open || settled) && now >= (open ? times.closesAt : times.opensAt) + Math.max(Number(circle.period), CONSTANTS.minStall);
+  const mayPay = open && now < times.closesAt && seat?.status === SEAT_STATUS.active && seat.paidRound !== circle.round && live?.round === circle.round;
+  const due = mayPay && live ? live.due : 0n;
+  const fee = now <= times.onTimeUntil ? 0n : due * BigInt(circle.lateBps) / 10_000n;
+  return {
+    draw: forming && (circle.seats === circle.seatsMax || (passed && circle.seats >= CONSTANTS.minSeats)),
+    cancel: forming && passed && circle.seats < CONSTANTS.minSeats,
+    join: forming && !seat && circle.seats < circle.seatsMax,
+    leave: forming && !!seat,
+    seal: active && !live && !done,
+    tick: live && ((settled && now >= times.opensAt) || (open && now >= times.closesAt)) ? (open ? "Settle round" : "Open round") : null,
+    finish: done || stalled,
+    stalled,
+    payment: due + fee,
+    fee,
+    record: circle.status === STATUS.closed && !!seat && !(circle.flags & CONSTANTS.circleFlags.practice) && !(seat.flags & CONSTANTS.seatFlags.recorded),
+    reveal: stageOf(circle, now) === "reveal" && now < times.closesAt,
+  };
+}
+
+/** Reminders contain only the round and its scheduled time. Never copy
+ * oracle data, bids, wallet balances or the private rollup token. */
+export function reminderFor(circle: Circle, now: number) {
+  if (circle.status !== STATUS.active || circle.phase === PHASE.done) return null;
+  const { opensAt, revealsAt, closesAt } = roundTimes(circle);
+  if (circle.phase === PHASE.settled) return opensAt > now ? { at: opensAt, text: `Round ${circle.round} is scheduled to open. Check your contribution.` } : null;
+  if (circle.mode === CONSTANTS.mode.auction && circle.sealing === CONSTANTS.sealing.commitReveal && revealsAt > now)
+    return { at: revealsAt, text: `Round ${circle.round} is ready for bid reveals. Open Chit before the window closes.` };
+  const at = closesAt - Math.min(900, Math.floor(Number(circle.window) / 8));
+  return at > now ? { at, text: `Round ${circle.round} closes soon. Check your circle.` } : null;
 }

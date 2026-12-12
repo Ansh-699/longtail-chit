@@ -5,9 +5,7 @@ on:
   push:
   pull_request:
 
-# Written for the pinned toolchain in toolchain/runtime.env. This workflow
-# has not run: the repository has no remote. rollup-kit is a sibling
-# checkout (path dependency) until it is pinned by git revision.
+# Use a repository-specific read-only key to fetch the pinned private dependency.
 jobs:
   rust:
     runs-on: ubuntu-24.04
@@ -20,6 +18,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/rollup-kit
+          ssh-key: ${{ secrets.ROLLUP_KIT_SSH_KEY }}
+          persist-credentials: false
+          ref: 4c217c6103290fd692b6999d3050cae23ed1667e
           path: rollup-kit
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
@@ -64,6 +65,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/rollup-kit
+          ssh-key: ${{ secrets.ROLLUP_KIT_SSH_KEY }}
+          persist-credentials: false
+          ref: 4c217c6103290fd692b6999d3050cae23ed1667e
           path: rollup-kit
       - uses: pnpm/action-setup@v4
         with:
@@ -92,6 +96,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/rollup-kit
+          ssh-key: ${{ secrets.ROLLUP_KIT_SSH_KEY }}
+          persist-credentials: false
+          ref: 4c217c6103290fd692b6999d3050cae23ed1667e
           path: rollup-kit
       - uses: pnpm/action-setup@v4
         with:
@@ -117,3 +124,6 @@ jobs:
       - name: The app's logic on the app's kit (8), as bundled
         working-directory: chit
         run: pnpm install --frozen-lockfile && pnpm test:mobile:app
+      - name: Practice circle through five rounds in Chrome
+        working-directory: chit
+        run: pnpm test:browser

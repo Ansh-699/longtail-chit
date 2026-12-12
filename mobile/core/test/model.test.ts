@@ -17,6 +17,19 @@ const opens = Number(circle.startAt) + Number(circle.period);
 const edit = (changes: Partial<Circle>): Circle => ({ ...circle, ...changes });
 
 describe("formatting", () => {
+  it("parses token amounts without floating-point rounding or wrapping a u64", () => {
+    expect(model.parseAmount("18446744073709.551615")).toBe((1n << 64n) - 1n);
+    expect(model.parseAmount("2.5")).toBe(2_500_000n);
+    for (const bad of ["18446744073709.551616", "1e99", "0.0000001", "3.1.1", "-1", "Infinity"]) expect(model.parseAmount(bad)).toBe(0n);
+  });
+
+  it("can price a first join before a session exists, with a fresh Worker price only", () => {
+    const prices = { asOf: 1200, units: [{slot: 1, code: "INR", name: "Rupees", usdcPerUnit: 0.012}], attribution: [] };
+    expect(model.estimate(prices, 1, 5_000_000_000n, 1250)).toBe(60_000_000n);
+    expect(model.estimate(prices, 1, 5_000_000_000n, 1700)).toBeNull();
+    expect(model.estimate(prices, 2, 5_000_000_000n, 1250)).toBeNull();
+  });
+
   it("writes token amounts, unit amounts and countdowns", () => {
     expect([100_000_000n, 59_000_000n, 1_234_567_890n, 5_000n, 4_999n, 0n, -2_500_000n].map(model.money)).toEqual(["100.00", "59.00", "1,234.57", "0.01", "0.00", "0.00", "-2.50"]);
     expect([100_000_000n, 5_000_000_000n, 1_500_000n, 1_000n, 0n].map(model.units)).toEqual(["100", "5,000", "1.5", "0.001", "0"]);
@@ -41,7 +54,9 @@ describe("a circle between rounds", () => {
   });
 
   it("makes the card of the Circles tab", () => {
-    const card = model.circleCard(circle, live, ref, receipt, organiser, opens - 90);
+    const fresh = { ...ref, slots: ref.slots.map((slot) => ({ ...slot, publishTime: BigInt(opens - 120) })) };
+    expect(model.dueNow(circle, live, ref, opens - 90).due).toBeNull();
+    const card = model.circleCard(circle, live, fresh, receipt, organiser, opens - 90);
     expect(card.title).toBe("100 USD a round");
     expect([card.stage, card.progress]).toEqual(["waiting", "Round 2 of 3"]);
     expect([card.countdownTo, card.countdown]).toEqual(["Round opens", "1m 30s"]);
@@ -76,6 +91,10 @@ describe("a circle between rounds", () => {
     // A deposit mainnet has and the rollup has not seen; a payout still on its way.
     const pending = model.balanceOf(circle, seat, { ...receipt, deposited: [receipt.deposited[0] + 7_000_000n, 0n], paid: [0n, 0n] }, 100_000_000n);
     expect([pending.arriving, pending.leaving]).toEqual([7_000_000n, 25_000_000n]);
+    const refunded = model.balanceOf(edit({status: STATUS.cancelled}), seat, receipt, null);
+    expect(refunded.leaving).toBe(receipt.deposited[0] - receipt.paid[0]);
+    const finished = model.balanceOf(edit({status: STATUS.closed}), seat, {...receipt, deposited: [seat.credited[0] + 1n, 0n]}, null);
+    expect([finished.arriving, finished.leaving]).toEqual([0n, 1n]);
     // Without a price nothing can be said about cover.
     expect(model.balanceOf(circle, seat, receipt, null).roundsCovered).toBe(0);
   });
@@ -165,4 +184,44 @@ describe("the record", () => {
     const none = model.recordSummary(null);
     expect([none.canJoin, none.verified, none.onTimeShare]).toEqual([false, false, null]);
   });
+});
+
+it("gates draws, refunds, settlement and recovery at program boundaries", () => {
+  const forming = edit({status:STATUS.forming, seats:2, seatsMax:5, fillDeadline:BigInt(opens)});
+  const actions = (c: Circle,t: number) => model.roundActions(c,live,t,organiser);
+  expect(actions(forming,opens)).toMatchObject({draw:false,cancel:false,leave:true,join:false});
+  expect(actions(forming,opens+1)).toMatchObject({draw:false,cancel:true});
+  expect(actions({...forming,seats:3}, opens+1)).toMatchObject({draw:true,cancel:false});
+  expect(actions(circle,opens-1).tick).toBeNull();
+  expect(actions(circle,opens).tick).toBe("Open round");
+  expect(actions(circle,opens+CONSTANTS.minStall)).toMatchObject({finish:true,stalled:true});
+  expect(actions(edit({phase:PHASE.done}),opens)).toMatchObject({finish:true,stalled:false});
+  expect(actions(edit({status:STATUS.closed, flags:0}),opens).record).toBe(true);
+  expect(actions(edit({status:STATUS.closed, flags:CONSTANTS.circleFlags.practice}),opens).record).toBe(false);
+});
+
+it("charges the exact late fee even after topping up, and only reminds ahead of a future action", () => {
+  const open = edit({phase:PHASE.open,roundOpenAt:BigInt(opens),lateBps:500,onTime:100n});
+  const current={...live,round:2,due:1_000_001n};
+  expect(model.roundActions(open,current,opens+100,organiser).payment).toBe(1_000_001n);
+  expect(model.roundActions(open,current,opens+101,organiser).payment).toBe(1_050_001n);
+  expect(model.roundActions(open,current,opens+400,organiser)).toMatchObject({tick:"Settle round",payment:0n,reveal:false});
+  expect(model.reminderFor(circle,opens-1)?.at).toBe(opens);
+  expect(model.reminderFor(open,opens+50)?.at).toBe(opens+300);
+  expect(model.reminderFor(open,opens+300)?.at).toBe(opens+350);
+  expect(model.reminderFor(open,opens+400)).toBeNull();
+});
+
+it("collects the committed amount only and accounts for a guarantor refund or shortfall", () => {
+  const rolled = edit({seat: circle.seat.map((seat, i) => i ? seat : {...seat, withdrawn: [seat.withdrawn[0] + 40n, 0n]})});
+  expect(model.balanceOf(rolled, rolled.seat[0], receipt, null).leaving).toBe(40n);
+  expect(model.collectible(circle, receipt)).toBe(0n);
+  expect(model.collectible(rolled, receipt)).toBe(40n);
+  const wallet = address(fixture.inputs.guarantor);
+  const guarantee = {...receipt, wallet, kind: CONSTANTS.receiptKind.guarantor};
+  const backed = edit({seat: circle.seat.map((seat,i)=>i?seat:{...seat,guarantor:wallet,guarantee: receipt.paid[0] + 20n})});
+  expect(model.collectible(backed, guarantee)).toBe(0n);
+  expect(model.collectible({...backed,status:STATUS.closed}, guarantee)).toBe(20n);
+  expect(model.collectible({...backed,status:STATUS.cancelled}, guarantee)).toBe(receipt.deposited[0] - receipt.paid[0]);
+  expect(model.collectible(edit({seat:circle.seat.map(seat=>({...seat,guarantor:member1}))}), guarantee)).toBe(receipt.deposited[0] - receipt.paid[0]);
 });

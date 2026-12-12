@@ -13,6 +13,7 @@ import type { Sha256 } from 'chit-client'
 import Constants from 'expo-constants'
 import * as Crypto from 'expo-crypto'
 import * as ExpoNotifications from 'expo-notifications'
+import { AndroidImportance } from 'expo-notifications'
 import * as ExpoSecureStore from 'expo-secure-store'
 import { AppState } from 'react-native'
 
@@ -74,17 +75,56 @@ interface Extra {
 }
 export const extra = Constants.expoConfig?.extra as Extra
 
+// No wallet or RPC providers mount until all deployment identifiers exist.
+export const offlineOnly =
+  !extra.programId || !extra.usdcMint || !extra.practiceMint || !extra.privyAppId || !extra.privyClientId
+const unavailable = '11111111111111111111111111111111'
 const optional = (value: string): Address | null => (value ? address(value) : null)
 
 /** The program and mints this build talks to (`app.json` `extra`, set per EAS profile). */
 export const chainConfig: ChainConfig = {
-  program: address(extra.programId),
+  program: address(extra.programId || unavailable),
   validator: optional(extra.validator),
-  usdcMint: address(extra.usdcMint),
-  practiceMint: address(extra.practiceMint),
+  usdcMint: address(extra.usdcMint || unavailable),
+  practiceMint: address(extra.practiceMint || unavailable),
   cluster: extra.cluster,
 }
 
 export const l1 = createSolanaRpc(extra.l1RpcUrl)
 export const rollupRpc = (url: string) => createSolanaRpc(url)
 export const fetcher = (input: string, init?: RequestInit) => fetch(input, init)
+
+export { clearDue } from '../widgets/NextDue.tsx'
+
+export const previewOnly: boolean = false
+
+const reminderPrefix = 'chit.next.'
+const channelId = 'chit-reminders'
+export async function setReminder(circle: Address, reminder: { at: number; text: string } | null) {
+  const identifier = reminderPrefix + circle
+  if (!reminder) return ExpoNotifications.cancelScheduledNotificationAsync(identifier)
+  await ExpoNotifications.setNotificationChannelAsync(channelId, {
+    name: 'Circle reminders',
+    importance: AndroidImportance.DEFAULT,
+  })
+  if (!(await notifications.requestPermission())) throw new Error('Allow Chit notifications in Android settings first.')
+  if (reminder.at <= Date.now() / 1000) throw new Error('This reminder time has passed. Refresh the schedule.')
+  await ExpoNotifications.scheduleNotificationAsync({
+    identifier,
+    content: { title: 'Chit', body: reminder.text, data: { circle } },
+    trigger: {
+      type: ExpoNotifications.SchedulableTriggerInputTypes.DATE,
+      date: new Date(reminder.at * 1000),
+      channelId,
+    },
+  })
+}
+
+export async function clearReminders() {
+  const pending = await ExpoNotifications.getAllScheduledNotificationsAsync()
+  await Promise.all(
+    pending
+      .filter((item) => item.identifier.startsWith(reminderPrefix))
+      .map((item) => ExpoNotifications.cancelScheduledNotificationAsync(item.identifier)),
+  )
+}
