@@ -1,6 +1,6 @@
 # Chit
 
-[Practice in your browser](https://chit.ansht.in) with simulated credits. Bids and outcomes stay on this device. [Cloudflare build and verification](deploy/cloudflare/README.md)
+[Practice in your browser](https://chit.ansht.in) with simulated credits. Bids and outcomes stay on this device. [Watch a practice bid and the first payout · 6 seconds](docs/preview.mp4?raw=1) · [Cloudflare build and verification](deploy/cloudflare/README.md)
 
 A savings circle for Android (Solana Seeker) whose rounds are sealed-bid auctions. Built for the Long Tail Seeker track.
 
