@@ -14,6 +14,8 @@ const types = {
   '.json': 'application/json',
   '.png': 'image/png',
   '.css': 'text/css',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain',
   '.ttf': 'font/ttf',
 }
 const port = Number(process.argv[2] ?? 8799)

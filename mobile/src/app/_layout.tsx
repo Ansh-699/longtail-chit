@@ -59,7 +59,7 @@ function ConnectedLayout() {
                   <Stack.Screen name="circle/[id]" options={{ title: 'Circle' }} />
                   <Stack.Screen name="create" options={{ title: previewOnly ? 'Practice settings' : 'New circle' }} />
                   <Stack.Screen name="join" options={{ title: previewOnly ? 'Practice code' : 'Join a circle' }} />
-                  <Stack.Screen name="practice" options={{ title: 'Practice' }} />
+                  <Stack.Screen name="practice" options={{ title: 'Practice', headerShown: !previewOnly }} />
                 </Stack>
               </AppProvider>
             </PrivyProvider>

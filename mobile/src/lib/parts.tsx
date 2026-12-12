@@ -11,11 +11,13 @@ export function Button({
   onPress,
   quiet,
   disabled,
+  icon,
 }: {
   label: string
   onPress: () => void
   quiet?: boolean
   disabled?: boolean
+  icon?: React.ReactElement
 }) {
   return (
     <Pressable
@@ -24,8 +26,13 @@ export function Button({
       accessibilityState={{ disabled: !!disabled }}
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [quiet ? ui.buttonQuiet : ui.button, { opacity: disabled ? 0.52 : pressed ? 0.75 : 1 }]}
+      style={({ pressed }) => [
+        quiet ? ui.buttonQuiet : ui.button,
+        icon && { flexDirection: 'row', gap: 9 },
+        { opacity: disabled ? 0.52 : pressed ? 0.75 : 1 },
+      ]}
     >
+      {icon}
       <Text style={quiet ? ui.buttonQuietText : ui.buttonText}>{label}</Text>
     </Pressable>
   )
@@ -62,7 +69,7 @@ export function Bar({ value, label, dark }: { value: number; label: string; dark
       style={{
         height: 8,
         borderRadius: 4,
-        backgroundColor: dark ? '#416258' : color.line,
+        backgroundColor: dark ? color.inkLine : color.line,
         overflow: 'hidden',
         marginTop: 8,
       }}

@@ -1,6 +1,7 @@
 import Slider from '@react-native-community/slider'
 import React, { useEffect, useRef, useState } from 'react'
 import { ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native'
+import Svg, { Path } from 'react-native-svg'
 import { SafeAreaView } from 'react-native-safe-area-context'
 
 import {
@@ -24,17 +25,125 @@ import {
 import { countdown } from '../../core/model.ts'
 import { Bar, Button } from './parts.tsx'
 import { Options, Seats, ShareCode } from './controls.tsx'
+import CircleScene from './CircleScene'
 import { store } from './platform.ts'
-import { color, ui } from './theme.ts'
+import { color, ui, seatsPalette } from './theme.ts'
 
 const KEY = 'chit.practice.v1'
 const clock = () => Math.floor(Date.now() / 1000)
+
+function PracticeHeader({ compact }: { compact: boolean }) {
+  return (
+    <View style={[ui.row, { paddingVertical: compact ? 14 : 20, borderBottomColor: color.line, borderBottomWidth: 1 }]}>
+      <View style={[ui.row, { gap: 8 }]}>
+        <Svg width={compact ? 34 : 42} height={compact ? 34 : 42} viewBox="0 0 42 42">
+          <Path d="M35 18A16 16 0 1 1 21 5" fill="none" stroke={color.accent} strokeWidth={8} strokeLinecap="round" />
+          <Path d="M33 0Q34 8 42 9Q34 10 33 18Q32 10 24 9Q32 8 33 0" fill="#FFB72E" />
+          <Path d="M14 21Q20 29 26 21" fill="none" stroke={color.accent} strokeWidth={3} strokeLinecap="round" />
+        </Svg>
+        <Text style={[ui.headline, { fontSize: compact ? 27 : 33, letterSpacing: -1.1 }]}>Chit</Text>
+      </View>
+      <View style={[ui.row, { gap: 16 }]}>
+        {!compact && <Text style={ui.muted}>Simulated credits only</Text>}
+        <View
+          style={[
+            ui.row,
+            { gap: 7, backgroundColor: color.tint, borderRadius: 40, paddingHorizontal: 14, paddingVertical: 8 },
+          ]}
+        >
+          <Svg
+            width={17}
+            height={17}
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke={color.accent}
+            strokeWidth={1.7}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <Path d="M10 1.5Q14 4 17 4V9Q17 15 10 18.5Q3 15 3 9V4Q6 4 10 1.5Z M7.2 9.6L9.3 11.6L13.2 7.8" />
+          </Svg>
+          <Text style={[ui.muted, { fontWeight: '600', color: '#5027BB' }]}>Offline practice</Text>
+        </View>
+      </View>
+    </View>
+  )
+}
+
+function CircleRules({ setup, wide }: { setup: Setup; wide: boolean }) {
+  const rules = [
+    {
+      title: 'Build the pot',
+      text: `Each member puts in ${setup.credits} credits per round. That makes ${setup.seats * setup.credits} credits in the pot.`,
+      path: 'M4 8A8 3 0 1 0 20 8A8 3 0 1 0 4 8M4 8V17A8 3 0 0 0 20 17V8M4 12.5A8 3 0 0 0 20 12.5',
+      ink: '#6F37D8',
+      fill: '#EEE6FF',
+    },
+    {
+      title: setup.mode === 'auction' ? 'Bid in private' : 'Draw the order',
+      text:
+        setup.mode === 'auction'
+          ? 'Offer the biggest discount to win early. The others split your discount.'
+          : 'The draw sets a random order. Each winner takes the full pot.',
+      path: 'M5 10H19V21H5ZM8 10V7A4 4 0 0 1 16 7V10M12 14V17',
+      ink: '#AB590A',
+      fill: '#FFF2CD',
+    },
+    {
+      title: 'Take turns',
+      text: `Each round lasts a minute. After ${setup.seats} rounds, everyone has won once.`,
+      path: 'M20 11A8 8 0 0 0 5 8M5 4V8H9M4 13A8 8 0 0 0 19 16M19 20V16H15',
+      ink: '#147965',
+      fill: '#D7F8EF',
+    },
+  ]
+  return (
+    <View style={[ui.card, { padding: wide ? 32 : 22, gap: wide ? 28 : 22 }]}>
+      <Text accessibilityRole="header" style={[ui.title, { fontSize: wide ? 27 : 23, lineHeight: 32 }]}>
+        How the circle works
+      </Text>
+      <View style={{ flexDirection: wide ? 'row' : 'column', gap: wide ? 32 : 24 }}>
+        {rules.map(({ title, text, path, ink, fill }) => (
+          <View key={title} style={[{ flexDirection: 'row', gap: 14 }, wide && { flex: 1 }]}>
+            <View
+              style={{
+                backgroundColor: fill,
+                width: 42,
+                height: 42,
+                borderRadius: 16,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Svg
+                width={24}
+                height={24}
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke={ink}
+                strokeWidth={1.8}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <Path d={path} />
+              </Svg>
+            </View>
+            <View style={{ flex: 1, gap: 5 }}>
+              <Text style={[ui.number, { fontSize: 18 }]}>{title}</Text>
+              <Text style={[ui.muted, { fontSize: 15, lineHeight: 22 }]}>{text}</Text>
+            </View>
+          </View>
+        ))}
+      </View>
+    </View>
+  )
+}
 
 function PracticeSetup({ setup, change }: { setup: Setup; change: (value: Setup) => void }) {
   const [code, setCode] = useState('')
   const [feedback, setFeedback] = useState('')
   return (
-    <View style={[ui.card, { gap: 10 }]}>
+    <View style={[ui.card, { gap: 10, padding: useWindowDimensions().width >= 860 ? 24 : 16 }]}>
       <Text style={ui.title}>Set up your circle</Text>
       <Text style={ui.muted}>Members, including you</Text>
       <Options
@@ -74,7 +183,8 @@ function PracticeSetup({ setup, change }: { setup: Setup; change: (value: Setup)
           setFeedback('')
           setCode(text)
         }}
-        placeholder="CHIT-5-10-AUCTION"
+        placeholder="Enter a practice code"
+        placeholderTextColor={color.muted}
       />
       <Button
         label="Apply code"
@@ -97,11 +207,15 @@ function PracticeSetup({ setup, change }: { setup: Setup; change: (value: Setup)
   )
 }
 
+function SeatMarker({ id }: { id: number }) {
+  return <View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: seatsPalette[id] }} />
+}
+
 function PracticeLedger({ game }: { game: Practice }) {
   const { setup, results } = game
   const [section, select] = useState<'Rounds' | 'Members'>('Rounds')
   return (
-    <View style={[ui.card, { gap: 12 }]}>
+    <View style={[ui.card, { gap: 12, padding: useWindowDimensions().width >= 860 ? 24 : 16 }]}>
       <Options
         label="Circle details"
         value={section}
@@ -123,9 +237,12 @@ function PracticeLedger({ game }: { game: Practice }) {
             return (
               <View key={i} style={[ui.rule, { gap: 4 }]}>
                 <View style={ui.row}>
-                  <Text style={ui.number}>
-                    {i + 1}. {SEATS[row.winner]} · {row.discount / 100}%
-                  </Text>
+                  <View style={ui.row}>
+                    <SeatMarker id={row.winner} />
+                    <Text style={ui.number}>
+                      {i + 1}. {SEATS[row.winner]} · {row.discount / 100}%
+                    </Text>
+                  </View>
                   <Text style={ui.number}>{credits(payout.payout)} payout</Text>
                 </View>
                 <Text style={ui.muted}>
@@ -146,10 +263,13 @@ function PracticeLedger({ game }: { game: Practice }) {
             return (
               <View key={name} style={[ui.row, ui.rule]}>
                 <View>
-                  <Text style={ui.number}>
-                    {name}
-                    {id ? ' · bot' : ''}
-                  </Text>
+                  <View style={[ui.row, { justifyContent: 'flex-start' }]}>
+                    <SeatMarker id={id} />
+                    <Text style={ui.number}>
+                      {name}
+                      {id ? ' · bot' : ''}
+                    </Text>
+                  </View>
                   <Text style={ui.muted}>
                     {won >= 0
                       ? `Won round ${won + 1}`
@@ -238,12 +358,64 @@ export default function PracticeCircle({ intent = 'start' }: { intent?: 'start' 
   const settings = (
     <Button
       quiet
+      icon={
+        <Svg
+          width={18}
+          height={18}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke={color.ink}
+          strokeWidth={1.8}
+          strokeLinecap="round"
+        >
+          <Path d="M3 7H7M13 7H21M3 17H12M18 17H21M7 7A3 3 0 1 0 13 7A3 3 0 1 0 7 7 M12 17A3 3 0 1 0 18 17A3 3 0 1 0 12 17" />
+        </Svg>
+      }
       label={custom ? 'Hide settings' : 'Customize or enter code'}
       onPress={() => {
         customize(!custom)
         scroll.current?.scrollTo({ y: 0 })
       }}
     />
+  )
+  const wide = width >= 860
+  const landing = !game && !custom
+  const fontSize = wide ? Math.min(82, width * 0.061) : Math.min(56, width * 0.13)
+  const winner = results.at(-1)?.winner
+  const actionBar = (
+    <View style={{ gap: 12, flexDirection: width >= 1070 && landing ? 'row' : 'column', flexWrap: 'wrap' }}>
+      <Button
+        label={game ? 'Practice again' : 'Start offline practice'}
+        onPress={start}
+        icon={
+          <Svg width={17} height={17} viewBox="0 0 18 18">
+            <Path d="M4 3Q4 1 6 2L16 8Q17.5 9 16 10L6 16Q4 17 4 15Z" fill="white" />
+          </Svg>
+        }
+      />
+      {game ? (
+        <Button
+          label="New settings"
+          quiet
+          onPress={() => {
+            setGame(null)
+            customize(true)
+          }}
+        />
+      ) : (
+        settings
+      )}
+    </View>
+  )
+  const scene = (
+    <View
+      style={[
+        { width: '100%', aspectRatio: 660 / 500, alignSelf: 'center' },
+        !wide && { maxWidth: landing ? 420 : 270 },
+      ]}
+    >
+      <CircleScene seats={setup.seats} winner={winner} />
+    </View>
   )
   return (
     <SafeAreaView
@@ -252,162 +424,231 @@ export default function PracticeCircle({ intent = 'start' }: { intent?: 'start' 
     >
       <ScrollView
         ref={scroll}
-        style={ui.screen}
+        style={{ flex: 1 }}
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={[ui.content, { maxWidth: 540, width: '100%', alignSelf: 'center' }]}
+        contentContainerStyle={{
+          width: '100%',
+          maxWidth: wide ? 1280 : 610,
+          paddingHorizontal: wide ? Math.min(50, width * 0.04) : 18,
+          paddingBottom: 36,
+          alignSelf: 'center',
+        }}
       >
-        <View style={[ui.row, { marginBottom: 16 }]}>
-          <Text style={ui.title}>Chit</Text>
-          <Text style={ui.muted}>Offline practice · simulated credits</Text>
-        </View>
+        <PracticeHeader compact={!wide} />
         {warning ? <Text style={ui.error}>{warning}</Text> : null}
         {!loaded ? (
           <Text style={ui.text}>Restoring practice…</Text>
         ) : (
           <>
-            <View style={ui.hero}>
-              <View style={ui.row}>
-                <View style={{ gap: 3, flex: 1 }}>
-                  <Text style={ui.light}>
-                    {!game
-                      ? `${setup.seats} members · ${setup.seats} rounds`
-                      : finished
-                        ? 'Circle complete · your total'
-                        : `Round ${round + 1} of ${setup.seats} · ${countdown(remaining)} left`}
+            {landing ? (
+              <View
+                style={{
+                  flexDirection: wide ? 'row' : 'column-reverse',
+                  alignItems: 'center',
+                  paddingTop: wide ? 42 : 0,
+                  paddingBottom: wide ? 54 : 28,
+                  gap: wide ? 0 : 6,
+                }}
+              >
+                <View style={[wide ? { width: '47%' } : { width: '100%' }, { gap: wide ? 24 : 17 }]}>
+                  <Text
+                    accessibilityRole="header"
+                    style={{
+                      fontSize,
+                      lineHeight: fontSize * 1.06,
+                      fontWeight: '700',
+                      color: color.ink,
+                      letterSpacing: -fontSize * 0.028,
+                    }}
+                  >
+                    {'Save together.\nTake turns.'}
                   </Text>
-                  <Text adjustsFontSizeToFit numberOfLines={1} style={[ui.figure, width < 350 && { fontSize: 26 }]}>
-                    {finished ? credits(total) : credits(pot) + ' pot'}
+                  <Text
+                    style={{ color: color.muted, fontSize: wide ? 20 : 17, lineHeight: wide ? 30 : 24, maxWidth: 465 }}
+                  >
+                    Try a savings circle with {setup.seats - 1} bots. You each put in {setup.credits} credits per round
+                    and win the pot once.
                   </Text>
+                  {actionBar}
+                  <Text style={ui.muted}>No wallet or real money needed.</Text>
                 </View>
-                <Seats dark count={setup.seats} wins={round} />
+                <View style={{ width: wide ? '53%' : '100%' }}>{scene}</View>
               </View>
-              {!game ? (
-                <Text style={ui.light}>
-                  You and {setup.seats - 1} bots each pay {setup.credits} credits per minute.{' '}
-                  {setup.mode === 'auction'
-                    ? 'Offer the biggest discount to win early. The others split the discount.'
-                    : 'The draw sets the payout order.'}{' '}
-                  Each member wins once.
-                </Text>
-              ) : finished ? (
-                <Text
-                  style={ui.light}
-                >{`You paid ${credits(pot)} and received ${credits(total)} including dividends. Net change ${credits(total - pot)}.`}</Text>
-              ) : (
-                <>
-                  <Text style={ui.light}>
-                    {credits(available)} available · {credits(held)} held back
-                  </Text>
-                  <Bar dark value={1 - remaining / PERIOD} label="Time elapsed this round" />
-                </>
-              )}
-            </View>
-            {!game && custom && <PracticeSetup setup={setup} change={change} />}
-            {(!game || finished) && (
-              <View style={{ gap: 8, marginBottom: 14 }}>
-                <Button label={game ? 'Practice again' : 'Start offline practice'} onPress={start} />
-                {game ? (
-                  <Button
-                    label="New settings"
-                    quiet
-                    onPress={() => {
-                      setGame(null)
-                      customize(true)
-                    }}
-                  />
-                ) : (
-                  settings
-                )}
-              </View>
-            )}
-            {game && !finished && (
-              <View style={[ui.card, { gap: 12 }]}>
-                {setup.mode === 'draw' ? (
-                  <Text style={ui.text}>
-                    {SEATS[game.order[round]]} will receive the full pot this round. Your turn is round{' '}
-                    {game.order.indexOf(0) + 1}.
-                  </Text>
-                ) : won || round === setup.seats - 1 ? (
-                  <Text style={ui.text}>
-                    {won
-                      ? 'You already won. Each prepaid round releases part of your holdback.'
-                      : 'The last pot is yours, with no discount or holdback.'}
-                  </Text>
-                ) : (
-                  <>
-                    <View style={ui.row}>
-                      <Text style={ui.title}>Your discount</Text>
-                      <Text style={[ui.title, { color: color.accent }]}>{discount / 100}%</Text>
-                    </View>
-                    <Slider
-                      accessibilityLabel="Practice discount"
-                      minimumValue={0}
-                      maximumValue={3000}
-                      step={100}
-                      value={discount}
-                      onValueChange={setDiscount}
-                      minimumTrackTintColor={color.accent}
-                      thumbTintColor={color.accent}
-                    />
-                    <View style={ui.row}>
-                      <Text style={ui.muted}>Take now if you win</Text>
-                      <Text style={ui.number}>{credits(bid.now)}</Text>
-                    </View>
-                    <View style={ui.row}>
-                      <Text style={ui.muted}>Released as you pay</Text>
-                      <Text style={ui.number}>{credits(bid.held)}</Text>
-                    </View>
-                    <View style={ui.row}>
-                      <Text style={ui.muted}>Each other member gets</Text>
-                      <Text style={ui.number}>{credits(bid.share)}</Text>
-                    </View>
-                    <Button
-                      label={game.bid === null ? 'Place practice bid' : 'Update bid'}
-                      disabled={remaining <= 0 || discount === game.bid}
-                      onPress={() => {
-                        if (clock() < game.deadline)
-                          setGame((current) => (current === game ? { ...game, bid: discount } : current))
-                      }}
-                    />
-                    {game.bid !== null && (
-                      <Text accessibilityLiveRegion="polite" style={[ui.muted, { textAlign: 'center' }]}>
-                        Your bid is {game.bid / 100}%
+            ) : (
+              <View
+                style={{
+                  flexDirection: wide ? 'row' : 'column',
+                  alignItems: 'flex-start',
+                  gap: wide ? 38 : 12,
+                  paddingTop: wide ? 36 : 16,
+                }}
+              >
+                <View style={[wide ? { flex: 1 } : { width: '100%' }, { gap: wide ? 16 : 12 }]}>
+                  {game ? (
+                    <>
+                      <View style={[ui.hero, { padding: wide ? 28 : 18, marginBottom: 0, gap: 8 }]}>
+                        <View style={[ui.row, { flexWrap: 'nowrap' }]}>
+                          <View style={{ gap: 4, flex: 1 }}>
+                            <Text style={[ui.light, { color: color.lime, fontWeight: '600' }]}>
+                              {finished
+                                ? 'Circle complete · your total'
+                                : `Round ${round + 1} of ${setup.seats} · ${countdown(remaining)} left`}
+                            </Text>
+                            <Text
+                              accessibilityRole="header"
+                              adjustsFontSizeToFit
+                              numberOfLines={1}
+                              style={[
+                                ui.figure,
+                                wide && { fontSize: 48, lineHeight: 58 },
+                                width < 350 && { fontSize: 26 },
+                              ]}
+                            >
+                              {finished ? credits(total) : credits(pot) + ' pot'}
+                            </Text>
+                          </View>
+                          <Seats dark count={setup.seats} wins={round} />
+                        </View>
+                        {finished ? (
+                          <Text
+                            style={ui.light}
+                          >{`You paid ${credits(pot)} and received ${credits(total)} including dividends. Net change ${credits(total - pot)}.`}</Text>
+                        ) : (
+                          <>
+                            <Text style={ui.light}>
+                              {credits(available)} available · {credits(held)} held back
+                            </Text>
+                            <Bar dark value={1 - remaining / PERIOD} label="Time elapsed this round" />
+                          </>
+                        )}
+                      </View>
+                      {scene}
+                      {winner !== undefined && (
+                        <View style={[ui.row, { justifyContent: 'center' }]}>
+                          <SeatMarker id={winner} />
+                          <Text accessibilityLiveRegion="polite" style={ui.number}>
+                            {SEATS[winner]} won round {round}
+                          </Text>
+                        </View>
+                      )}
+                      {finished && actionBar}
+                    </>
+                  ) : wide ? (
+                    <>
+                      <Text style={ui.headline}>Your practice circle</Text>
+                      <Text style={[ui.text, { color: color.muted }]}>
+                        {setup.seats} members · {setup.seats} rounds · {setup.seats * setup.credits} credits per pot
                       </Text>
-                    )}
-                  </>
-                )}
-                <Button
-                  label="Settle round now"
-                  quiet
-                  onPress={() => setGame((current) => (current === game ? advance(game, clock(), true) : current))}
-                />
+                      {scene}
+                    </>
+                  ) : null}
+                </View>
+                <View style={wide ? { flex: 1 } : { width: '100%' }}>
+                  {!game && (
+                    <>
+                      <PracticeSetup setup={setup} change={change} />
+                      {actionBar}
+                    </>
+                  )}
+                  {game && !finished && (
+                    <View style={[ui.card, { gap: wide ? 18 : 12, padding: wide ? 26 : 16 }]}>
+                      {setup.mode === 'draw' ? (
+                        <Text style={ui.text}>
+                          {SEATS[game.order[round]]} will receive the full pot this round. Your turn is round{' '}
+                          {game.order.indexOf(0) + 1}.
+                        </Text>
+                      ) : won || round === setup.seats - 1 ? (
+                        <Text style={ui.text}>
+                          {won
+                            ? 'You already won. Each prepaid round releases part of your holdback.'
+                            : 'The last pot is yours, with no discount or holdback.'}
+                        </Text>
+                      ) : (
+                        <>
+                          <View style={ui.row}>
+                            <Text style={ui.title}>Your discount</Text>
+                            <Text style={[ui.title, { color: color.accent }]}>{discount / 100}%</Text>
+                          </View>
+                          <Slider
+                            accessibilityLabel="Practice discount"
+                            minimumValue={0}
+                            maximumValue={3000}
+                            step={100}
+                            value={discount}
+                            onValueChange={setDiscount}
+                            minimumTrackTintColor={color.accent}
+                            maximumTrackTintColor={color.line}
+                            thumbTintColor={color.accent}
+                          />
+                          <View style={ui.row}>
+                            <Text style={ui.muted}>Take now if you win</Text>
+                            <Text style={ui.number}>{credits(bid.now)}</Text>
+                          </View>
+                          <View style={ui.row}>
+                            <Text style={ui.muted}>Released over later rounds</Text>
+                            <Text style={ui.number}>{credits(bid.held)}</Text>
+                          </View>
+                          <View style={ui.row}>
+                            <Text style={ui.muted}>Each other member gets</Text>
+                            <Text style={ui.number}>{credits(bid.share)}</Text>
+                          </View>
+                          <Button
+                            label={game.bid === null ? 'Place practice bid' : 'Update bid'}
+                            disabled={remaining <= 0 || discount === game.bid}
+                            onPress={() => {
+                              if (clock() < game.deadline)
+                                setGame((current) => (current === game ? { ...game, bid: discount } : current))
+                            }}
+                          />
+                          {game.bid !== null && (
+                            <Text accessibilityLiveRegion="polite" style={[ui.muted, { textAlign: 'center' }]}>
+                              Your bid is {game.bid / 100}%
+                            </Text>
+                          )}
+                        </>
+                      )}
+                      <Button
+                        label="Settle round now"
+                        quiet
+                        onPress={() =>
+                          setGame((current) => (current === game ? advance(game, clock(), true) : current))
+                        }
+                      />
+                    </View>
+                  )}
+                  {game && <PracticeLedger game={game} />}
+                  {game && !finished && (
+                    <View style={{ marginTop: 16, gap: 8 }}>
+                      {reset && <Text style={ui.text}>Discard all practice bids and results on this device?</Text>}
+                      <Button
+                        quiet
+                        label={reset ? 'Keep playing' : 'Change practice settings'}
+                        onPress={() => confirmReset(!reset)}
+                      />
+                      {reset && (
+                        <Button
+                          label="Discard and configure"
+                          onPress={() => {
+                            setGame(null)
+                            confirmReset(false)
+                            customize(true)
+                            scroll.current?.scrollTo({ y: 0 })
+                          }}
+                        />
+                      )}
+                    </View>
+                  )}
+                </View>
               </View>
             )}
-            {game && <PracticeLedger game={game} />}
-            <Text style={ui.muted}>
-              All dues are prepaid in this simulation. No wallet, real funds or repayment record.
+            {!game && (
+              <View style={!landing && { marginTop: 26 }}>
+                <CircleRules setup={setup} wide={wide} />
+              </View>
+            )}
+            <Text style={[ui.muted, { textAlign: 'center', marginTop: 16 }]}>
+              Practice uses prepaid, simulated credits. Your results stay on this device.
             </Text>
-            {game && !finished && (
-              <View style={{ marginTop: 16, gap: 8 }}>
-                {reset && <Text style={ui.text}>Discard all practice bids and results on this device?</Text>}
-                <Button
-                  quiet
-                  label={reset ? 'Keep playing' : 'Change practice settings'}
-                  onPress={() => confirmReset(!reset)}
-                />
-                {reset && (
-                  <Button
-                    label="Discard and configure"
-                    onPress={() => {
-                      setGame(null)
-                      confirmReset(false)
-                      customize(true)
-                      scroll.current?.scrollTo({ y: 0 })
-                    }}
-                  />
-                )}
-              </View>
-            )}
           </>
         )}
       </ScrollView>

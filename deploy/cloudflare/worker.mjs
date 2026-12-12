@@ -21,7 +21,7 @@ export default {
     const screen = screens.has(path) || /^\/circle\/[A-Za-z0-9_-]{1,64}$/.test(path);
     if (screen) {
       url.pathname = "/index.html";
-    } else if (/^\/(?:_expo\/static\/[\w.\/\[\]-]+\.(js|css)|assets\/[\w.@\/-]+\.png)$/.test(path) && !path.includes("..")) {
+    } else if (path === '/outfit-5.3.1.woff2' || path === '/Outfit-OFL.txt' || /^\/(?:_expo\/static\/[\w.\/\[\]-]+\.(js|css)|assets\/[\w.@\/-]+\.png)$/.test(path) && !path.includes("..")) {
       // Match the asset binding’s canonical URL for Expo and Next.js chunk names.
       url.pathname = path.split("/").map(encodeURIComponent).join("/");
     } else {

@@ -1,14 +1,35 @@
 @import 'tailwindcss';
 @import 'uniwind';
 
-/* Keep the mobile preview readable on a desktop. */
-html,
-body {
-  background-color: #e5ede8;
+@font-face {
+  font-family: Outfit;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/outfit-5.3.1.woff2') format('woff2');
 }
+html,
+body,
 #root {
-  width: 100%;
-  max-width: 540px;
-  margin-inline: auto;
-  background-color: #f6f8f5;
+  background-color: #fbf9ff;
+}
+#root :is([dir='auto'], input) {
+  font-family: Outfit, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+#root :focus-visible {
+  outline: 3px solid #7241f5;
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #root :is([role='button'], [role='radio'], button) {
+    transition:
+      transform 180ms ease,
+      box-shadow 180ms ease;
+  }
+  @media (hover: hover) {
+    #root :is([role='button'], [role='radio'], button):not([aria-disabled='true']):hover {
+      transform: translateY(-2px);
+      box-shadow: 0 5px 14px #4f247a1a;
+    }
+  }
 }

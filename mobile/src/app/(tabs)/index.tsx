@@ -101,7 +101,7 @@ function Card({ address }: { address: Address }) {
         </>
       )}
       {card.needsTopUp && <Text style={[ui.light, { color: color.lime }]}>Top up for the next contribution.</Text>}
-      <View style={[ui.row, ui.rule, { borderColor: '#416258' }]}>
+      <View style={[ui.row, ui.rule, { borderColor: color.inkLine }]}>
         <Text style={[ui.number, { color: color.card }]}>{finished ? card.countdownTo : 'View circle'}</Text>
         <Text style={[ui.title, { color: color.lime }]}>→</Text>
       </View>

@@ -12,11 +12,15 @@ The program holds the money and records repayment for real circles. Commit and r
 
 The narrated video follows the default five-round auction in an earlier version of the interface.
 
+![Five practice members around a shared pot of credits](docs/screenshots/practice-home.png)
+
 ## Try a circle without a wallet
 
 After [setup](#setup), run `cd mobile && pnpm demo:web`. Open [Practice](http://127.0.0.1:8799/practice) and select **Start offline practice**. The default circle has five members. Bid up to 30%, wait one minute or choose **Settle round now**. Review each payout, held amount and dividend under **Rounds**. Open **Members** to check who has won. Each member wins once. The final balance shows how much you paid and received.
 
 **Customize or enter code** lets you choose three or five members, dues of 5, 10, 25 or 100 credits, and either an auction or a random draw. Try `CHIT-3-25-DRAW` under [Use a code](http://127.0.0.1:8799/join). Codes share settings only. Each player has a separate game with bots. Progress survives a refresh. **Practice again** starts a new circle with the same rules.
+
+The browser scene shows one character per seat. After each round, the winner moves to the front and wears a crown. Use the pause button to stop movement. The scene starts paused if your device requests reduced motion. The Android app displays the seats and winner using native SVG.
 
 Practice uses simulated credits and prepaid dues. It requires no wallet or network and leaves repayment records unchanged. An Android build with missing app or contract identifiers opens the same simulation. Configured devnet practice needs a funded wallet and `chitd` as described in the [runbook](docs/runbook.md).
 
