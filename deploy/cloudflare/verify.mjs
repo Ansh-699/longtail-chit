@@ -1,0 +1,61 @@
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+// Speed Brain can decline speculative requests for pages marked no-store.
+const refusedPrefetch = r => r.status() === 503 && r.headers()["cf-speculation-refused"] !== undefined
+    && r.request().headers()["sec-purpose"] === "prefetch";
+const origin = process.argv[2] || "http://127.0.0.1:8925";
+const browser = await chromium.launch({channel:"chrome"});
+const errors = [];
+try {
+    const page = await browser.newPage({viewport:{width:390,height:850}, serviceWorkers:"block"});
+    page.setDefaultTimeout(60000);
+    page.on("pageerror",e=>errors.push(e.message));
+    page.on("console",m=>{ if(m.type()==="error")errors.push(m.text()) });
+    page.on("response",r=>{if(r.status()>=400 && !refusedPrefetch(r))errors.push(r.url())});
+    await page.route("**/*",r=>{
+      if(new URL(r.request().url()).origin===origin) return r.continue();
+      errors.push("Unexpected external URL: "+r.request().url());
+      return r.abort();
+    });
+    const click=name=>page.getByRole("button",{name,exact:true}).click();
+    const text=name=>page.getByText(name,{exact:true}).waitFor();
+    await page.goto(origin, {waitUntil:"networkidle"});
+    assert.equal(new URL(page.url()).pathname, "/practice");
+    await click("Start offline practice");
+    await click("Place practice bid");
+    await text("Your bid is 10%");
+    await page.reload({waitUntil:"networkidle"});
+    await text("Your bid is 10%");
+    for(let n=1;n<=5;n++){
+      await page.getByText("Round "+n+" of 5").waitFor();
+      await click("Settle round now");
+    }
+    await text("Circle complete · your total");
+    const winners=await page.getByText(/^[1-5]\. \w+ · \d+%$/).allTextContents();
+    assert.equal(new Set(winners.map(x=>x.split(" ")[1])).size,5);
+    const total = winners.reduce((amount, row) => {
+      const [, winner,, rate] = row.split(" ");
+      const discount = Number.parseInt(rate, 10) / 2;
+      return amount + (winner === "You" ? 50 - discount : discount / 4);
+    }, 0);
+    const credits = amount => amount.toFixed(3).replace(/0$/, "");
+    const report = `You paid 50.00 and received ${credits(total)} including dividends. Net change ${credits(total - 50)}.`;
+    await text(report);
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.goto(origin+"/practice/");
+    await text("Circle complete · your total");
+    await text(report);
+    for (const path of ["/record","/settings","/create","/join"]) {
+      await page.goto(origin+path);
+      await page.waitForFunction(()=>document.body.innerText.length>45);
+      assert.doesNotMatch(await page.locator("body").innerText(),/unmatched route|something went wrong/i);
+    }
+
+    assert.equal((await page.request.get(origin+"/.env")).status(),404);
+    assert.equal((await page.request.post(origin+"/")).status(),405);
+    assert.deepEqual(errors,[]);
+    console.log("PASS",origin,"mobile practice, deep links, browser isolation");
+} finally {
+    if(errors.length) console.error(errors.slice(0,5));
+    await browser.close();
+}

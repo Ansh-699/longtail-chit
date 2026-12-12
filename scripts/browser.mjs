@@ -79,7 +79,8 @@ try {
     const discount = Number.parseInt(percent, 10) / 2;
     return sum + (winner === "You" ? 50 - discount : discount / 4);
   }, 0);
-  await page.getByText(`You paid 50.00 and received ${total.toFixed(2)} including dividends. Net change ${(total - 50).toFixed(2)}.`, { exact: true }).waitFor();
+  const credits = amount => amount.toFixed(3).replace(/0$/, "");
+  await page.getByText(`You paid 50.00 and received ${credits(total)} including dividends. Net change ${credits(total - 50)}.`, { exact: true }).waitFor();
   await radio("Members");
   assert.equal(await page.getByText(/^Won round [1-5]$/).count(),5);
   await radio("Rounds");

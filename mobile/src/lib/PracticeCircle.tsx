@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import {
   advance,
   begin,
+  credits,
   DEFAULT,
   earnings,
   parsePracticeCode,
@@ -20,7 +21,7 @@ import {
   type Practice,
   type Setup,
 } from '../../core/practice.ts'
-import { countdown, money } from '../../core/model.ts'
+import { countdown } from '../../core/model.ts'
 import { Bar, Button } from './parts.tsx'
 import { Options, Seats, ShareCode } from './controls.tsx'
 import { store } from './platform.ts'
@@ -125,12 +126,12 @@ function PracticeLedger({ game }: { game: Practice }) {
                   <Text style={ui.number}>
                     {i + 1}. {SEATS[row.winner]} · {row.discount / 100}%
                   </Text>
-                  <Text style={ui.number}>{money(payout.payout)} payout</Text>
+                  <Text style={ui.number}>{credits(payout.payout)} payout</Text>
                 </View>
                 <Text style={ui.muted}>
                   {row.winner === 0
-                    ? `You received ${money(payout.now)} · ${money(payout.held)} held`
-                    : `Your dividend +${money(payout.share)} credits`}
+                    ? `You received ${credits(payout.now)} · ${credits(payout.held)} held`
+                    : `Your dividend +${credits(payout.share)} credits`}
                 </Text>
               </View>
             )
@@ -158,8 +159,8 @@ function PracticeLedger({ game }: { game: Practice }) {
                   </Text>
                 </View>
                 <View style={{ alignItems: 'flex-end' }}>
-                  <Text style={ui.number}>{money(receipts.available)} free</Text>
-                  <Text style={ui.muted}>{money(receipts.held)} held</Text>
+                  <Text style={ui.number}>{credits(receipts.available)} free</Text>
+                  <Text style={ui.muted}>{credits(receipts.held)} held</Text>
                 </View>
               </View>
             )
@@ -275,7 +276,7 @@ export default function PracticeCircle({ intent = 'start' }: { intent?: 'start' 
                         : `Round ${round + 1} of ${setup.seats} · ${countdown(remaining)} left`}
                   </Text>
                   <Text adjustsFontSizeToFit numberOfLines={1} style={[ui.figure, width < 350 && { fontSize: 26 }]}>
-                    {finished ? money(total) : money(pot) + ' pot'}
+                    {finished ? credits(total) : credits(pot) + ' pot'}
                   </Text>
                 </View>
                 <Seats dark count={setup.seats} wins={round} />
@@ -291,11 +292,11 @@ export default function PracticeCircle({ intent = 'start' }: { intent?: 'start' 
               ) : finished ? (
                 <Text
                   style={ui.light}
-                >{`You paid ${money(pot)} and received ${money(total)} including dividends. Net change ${money(total - pot)}.`}</Text>
+                >{`You paid ${credits(pot)} and received ${credits(total)} including dividends. Net change ${credits(total - pot)}.`}</Text>
               ) : (
                 <>
                   <Text style={ui.light}>
-                    {money(available)} available · {money(held)} held back
+                    {credits(available)} available · {credits(held)} held back
                   </Text>
                   <Bar dark value={1 - remaining / PERIOD} label="Time elapsed this round" />
                 </>
@@ -350,15 +351,15 @@ export default function PracticeCircle({ intent = 'start' }: { intent?: 'start' 
                     />
                     <View style={ui.row}>
                       <Text style={ui.muted}>Take now if you win</Text>
-                      <Text style={ui.number}>{money(bid.now)}</Text>
+                      <Text style={ui.number}>{credits(bid.now)}</Text>
                     </View>
                     <View style={ui.row}>
                       <Text style={ui.muted}>Released as you pay</Text>
-                      <Text style={ui.number}>{money(bid.held)}</Text>
+                      <Text style={ui.number}>{credits(bid.held)}</Text>
                     </View>
                     <View style={ui.row}>
                       <Text style={ui.muted}>Each other member gets</Text>
-                      <Text style={ui.number}>{money(bid.share)}</Text>
+                      <Text style={ui.number}>{credits(bid.share)}</Text>
                     </View>
                     <Button
                       label={game.bid === null ? 'Place practice bid' : 'Update bid'}

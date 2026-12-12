@@ -1,5 +1,7 @@
 # Chit
 
+[Practice in your browser](https://chit.ansht.in) with simulated credits. Bids and outcomes stay on this device. [Cloudflare build and verification](deploy/cloudflare/README.md)
+
 A savings circle for Android (Solana Seeker) whose rounds are sealed-bid auctions. Built for the Long Tail Seeker track.
 
 Members pay a fixed contribution each period into a vault the program holds. Each round, members who want the pot bid a discount. The largest discount wins the pot less the discount, and the discount is shared among the others. Each seat wins once. A circle is denominated in a unit CoinGecko prices (dollars, rupees, naira, a gram of gold, bitcoin) and paid in USDC.

@@ -1,6 +1,7 @@
 /** Offline only. Every seat starts with all dues prepaid. The client
  * computes payouts, holdbacks and dividends exactly as for a real circle. */
 import { previewBid } from "chit-client";
+import { money, units } from "./model.ts";
 
 export const SEATS = ["You", "Mira", "Kai", "Dev", "Nia"];
 export const DUE = 10_000_000n;
@@ -37,6 +38,12 @@ export function parsePracticeCode(input: string): Setup | null {
 }
 
 export const potOf = (setup: Setup) => BigInt(setup.seats * setup.credits) * 1_000_000n;
+
+/** Dividends and staged holdbacks can include fractions of a cent. */
+export function credits(atoms: bigint): string {
+  if (atoms % 10_000n === 0n) return money(atoms);
+  return atoms < 0n ? "-" + units(-atoms) : units(atoms);
+}
 
 export function begin(now: number, setup = DEFAULT): Practice {
   if (!supported(setup)) throw new Error("Invalid practice settings");

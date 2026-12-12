@@ -1,5 +1,10 @@
 import { expect, it } from "vitest";
-import { advance, begin, earnings, PERIOD, POT, SEATS, restorePractice, parsePracticeCode, practiceCode, DEFAULT, potOf, PRACTICE_DUES, PRACTICE_SEATS } from "../practice.ts";
+import { advance, begin, credits, earnings, PERIOD, POT, SEATS, restorePractice, parsePracticeCode, practiceCode, DEFAULT, potOf, PRACTICE_DUES, PRACTICE_SEATS } from "../practice.ts";
+
+it("displays the exact received credits and net change, including fractional dividends", () => {
+  const { total } = earnings([1000, 1200, 1300, 1400, 0].map((discount, winner) => ({ winner, discount })));
+  expect([POT, total, total - POT, 62_500n, 1n].map(credits)).toEqual(["50.00", "49.875", "-0.125", "0.0625", "0.000001"]);
+});
 
 it("keeps a bid across restart, pays five different winners and returns every atom", () => {
   const game = { ...begin(0), bid: 3_000 };
