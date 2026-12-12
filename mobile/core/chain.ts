@@ -177,6 +177,29 @@ export async function joinSteps(config: ChainConfig, a: { wallet: Address; circl
   return [{ layer: "l1", label: "Join the circle", instructions }];
 }
 
+/** First-time guarantees are separate wallet transactions. An existing
+ * receipt always requires opening the circle, even after a member left. */
+export function guaranteeTargets(config: ChainConfig, view: CircleView, wallet: Address) {
+  const c = view.committed;
+  const mint = c.flags & chit.CONSTANTS.circleFlags.practice ? config.practiceMint : config.usdcMint;
+  if (view.delegated || c.status !== chit.STATUS.forming || view.receipt || c.mint !== mint || mint === ZERO_ADDRESS ||
+    wallet === ZERO_ADDRESS || chit.seatOf(c, wallet) !== -1) return [];
+  return c.seat.slice(0, c.seatsMax).flatMap((s, seat) =>
+    s.status === chit.SEAT_STATUS.active && s.member !== ZERO_ADDRESS && s.guarantor === ZERO_ADDRESS
+      ? [{ seat, member: s.member }] : []);
+}
+
+export async function firstGuaranteeStep(config: ChainConfig, view: CircleView, wallet: Address,
+  a: { seat: number; member: Address; amount: bigint }): Promise<Step> {
+  if (a.amount <= 0n || a.amount > chit.U64_MAX - view.committed.guaranteed)
+    throw Error("Choose a positive guarantee within the circle’s token limit.");
+  if (!guaranteeTargets(config, view, wallet).some(t => t.seat === a.seat && t.member === a.member))
+    throw Error("This member is no longer available to guarantee. Check the invitation again.");
+  const ix = await chit.guarantee(config.program, { guarantor: wallet, circle: view.address, mint: view.committed.mint,
+    seat: a.seat, amount: a.amount, firstFor: a.member });
+  return { layer: "l1", label: "Confirm guarantee", instructions: [ix] };
+}
+
 /** Top up: a mainnet deposit, then a credit in the rollup (which needs no signature of the member). */
 export async function topUpSteps(config: ChainConfig, view: CircleView, a: { wallet: Address; mint: Address; k: number; amount: bigint; openSession: Instruction | null }): Promise<Step[]> {
   const instructions = [await chit.deposit(config.program, { wallet: a.wallet, circle: view.address, mint: a.mint, k: a.k, amount: a.amount })];

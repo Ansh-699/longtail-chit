@@ -447,7 +447,11 @@ fn build() -> Value {
     world.join(&m1, &c).unwrap();
     world.join(&m2, &c).unwrap();
     let guarantor = world.wallet(500 * ONE);
-    world.guarantee(&guarantor, &c, 1, 40 * ONE).unwrap();
+    world
+        .guarantee_for(&guarantor, &c, 1, 20 * ONE, Some(m1.pubkey()))
+        .unwrap();
+    rec!("firstGuarantee");
+    world.guarantee(&guarantor, &c, 1, 20 * ONE).unwrap();
     rec!("guarantee");
     world.leave(&m2, &c).unwrap();
     rec!("leave");
@@ -675,7 +679,7 @@ fn build() -> Value {
         "guarantor": guarantor.pubkey().to_string(),
         "sgtMint": key(&[0x51; 32]),
         "terms": terms_json(&t),
-        "guarantee": {"seat": 1, "amount": s(40 * ONE)},
+        "guarantee": {"seat": 1, "amount": s(20 * ONE)},
         "startSeed": hex(&start_seed),
         "deposit": {"k": 0, "amount": s(500 * ONE)},
         "sessionKey": sk.to_string(),

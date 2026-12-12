@@ -721,6 +721,41 @@ fn a_guarantor_stands_behind_one_seat() {
 }
 
 #[test]
+fn first_guarantee_requires_the_reviewed_member_and_an_empty_slot() {
+    let mut world = World::local();
+    let t = terms(1, world.now());
+    let member = world.member(200 * ONE);
+    let next = world.member(200 * ONE);
+    let guarantor = world.wallet(500 * ONE);
+    world.create_circle(&member, &t, USDC).unwrap();
+    let c = circle_pda(&member.pubkey(), 1);
+    world.join(&member, &c).unwrap();
+
+    // The seat changed hands while the wallet prompt was open.
+    world.leave(&member, &c).unwrap();
+    world.join(&next, &c).unwrap();
+    assert_err(
+        world.guarantee_for(&guarantor, &c, 0, 10 * ONE, Some(member.pubkey())),
+        Error::NotEligible,
+    );
+    assert_eq!(world.vault_balance(&c, 0), STAKE);
+
+    world
+        .guarantee_for(&guarantor, &c, 0, 10 * ONE, Some(next.pubkey()))
+        .unwrap();
+    assert_err(
+        world.guarantee_for(&guarantor, &c, 0, 10 * ONE, Some(next.pubkey())),
+        Error::NotEligible,
+    );
+    assert_eq!(world.vault_balance(&c, 0), STAKE + 10 * ONE);
+    assert_eq!(
+        world.receipt(&c, &guarantor.pubkey()).deposited,
+        [10 * ONE, 0]
+    );
+    world.assert_solvent(&c, &[next.pubkey(), guarantor.pubkey()]);
+}
+
+#[test]
 fn a_guarantor_is_refunded_when_its_member_leaves() {
     let mut world = World::local();
     let t = terms(1, world.now());

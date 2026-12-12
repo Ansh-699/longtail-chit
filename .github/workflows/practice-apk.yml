@@ -1,0 +1,73 @@
+name: Chit practice APK
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/practice-apk.yml"
+      - "mobile/**"
+      - "clients/chit/**"
+
+permissions:
+  contents: read
+concurrency:
+  group: practice-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  practice:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CI: "1"
+      EXPO_NO_TELEMETRY: "1"
+      CHIT_PRACTICE_APK: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: chit
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/rollup-kit
+          ref: 4c217c6103290fd692b6999d3050cae23ed1667e
+          ssh-key: ${{ secrets.ROLLUP_KIT_SSH_KEY }}
+          persist-credentials: false
+          path: rollup-kit
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: chit/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Generate the native project
+        run: |
+          (cd rollup-kit && pnpm install --frozen-lockfile)
+          cd chit/mobile
+          pnpm install --frozen-lockfile
+          pnpm exec expo prebuild --platform android --no-install
+      - name: Bundle offline practice for ARM64 phones using the template test key
+        working-directory: chit/mobile/android
+        env:
+          NODE_ENV: production
+        run: |
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon --max-workers=2
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/chit-practice-arm64.apk"
+      - name: Verify package, signature and embedded JavaScript
+        run: |
+          tools=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" verify --verbose chit-practice-arm64.apk
+          "$tools/aapt" dump badging chit-practice-arm64.apk > package-info
+          grep -F "package: name='in.ansht.chit.practice'" package-info
+          unzip -p chit-practice-arm64.apk assets/index.android.bundle > "$RUNNER_TEMP/chit.bundle"
+          test -s "$RUNNER_TEMP/chit.bundle"
+          sha256sum chit-practice-arm64.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chit-practice-arm64
+          path: chit-practice-arm64.apk
+          if-no-files-found: error
+          retention-days: 14

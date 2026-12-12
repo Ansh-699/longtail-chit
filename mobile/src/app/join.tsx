@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { isAddress, type Address } from '@solana/kit'
-import { CONSTANTS, MODE, seatOf } from 'chit-client'
+import { CONSTANTS, MODE, seatOf, U64_MAX } from 'chit-client'
 import { CameraView, useCameraPermissions } from 'expo-camera'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import React, { useState } from 'react'
@@ -11,11 +11,13 @@ import { Attribution, Button, Status, short } from '../lib/parts.tsx'
 import { chainConfig, previewOnly } from '../lib/platform.ts'
 import PracticeCircle from '../lib/PracticeCircle.tsx'
 import { ui } from '../lib/theme.ts'
-import { joinSteps } from '../../core/chain.ts'
+import { firstGuaranteeStep, guaranteeTargets, joinSteps, type CircleView } from '../../core/chain.ts'
+import { Options } from '../lib/controls.tsx'
 import {
   dueNow,
   estimate,
   paymentUnit,
+  parseAmount,
   parseJoinLink,
   recordSummary,
   roundActions,
@@ -27,12 +29,119 @@ export default function Join() {
   return previewOnly ? <PracticeCircle intent="join" /> : <JoinCircle />
 }
 
+function Guarantee({
+  view,
+  wallet,
+  failed,
+  done,
+  cancel,
+  refresh,
+}: {
+  view: CircleView
+  wallet: Address
+  failed: boolean
+  done: () => Promise<void>
+  cancel: () => void
+  refresh: () => void
+}) {
+  const app = useApp()
+  const [choice, setChoice] = useState<{ member: Address; seat: number } | null>(null)
+  const [value, setValue] = useState('')
+  const [review, setReview] = useState(false)
+  const targets = guaranteeTargets(chainConfig, view, wallet)
+  if (!targets.length)
+    return (
+      <View style={[ui.card, { gap: 10 }]}>
+        <Text style={ui.text}>No seats are currently available to guarantee.</Text>
+        <Button quiet label="Back to invitation" onPress={cancel} />
+      </View>
+    )
+  const disabled = !!app.busy || failed
+  const selected = targets.find((t) => t.seat === choice?.seat && t.member === choice.member)
+  const amount = parseAmount(value)
+  const valid = amount > 0n && amount <= U64_MAX - view.committed.guaranteed
+  const token = paymentUnit(view.committed)
+  const fund = async () => {
+    if (!review || !selected || !valid || disabled || app.wallet?.address !== wallet) return
+    setReview(false)
+    const step = await firstGuaranteeStep(chainConfig, view, wallet, { ...selected, amount })
+    if (await app.act([step])) await done()
+    else refresh()
+  }
+  return (
+    <View style={[ui.card, { gap: 12 }]}>
+      <Text style={ui.title}>Guarantee a member</Text>
+      <Text style={ui.text}>
+        You cover unpaid contributions and late fees after the member’s stake and held payout run out. You cannot join
+        this circle, win the pot or earn interest.
+      </Text>
+      <Text style={ui.muted}>Choose a seat and check the full wallet address with the member.</Text>
+      {!review || !selected ? (
+        <>
+          <Options
+            label="Member to guarantee"
+            value={selected?.member ?? ''}
+            items={targets.map((t) => ({ value: t.member, label: `Seat ${t.seat + 1} · ${short(t.member)}` }))}
+            onChange={(member) => {
+              setChoice(targets.find((t) => t.member === member) ?? null)
+              setReview(false)
+            }}
+          />
+          {choice && !selected && <Text style={ui.error}>This seat changed. Choose a member again.</Text>}
+          {selected && (
+            <Text selectable style={ui.text}>
+              {selected.member}
+            </Text>
+          )}
+          <Text style={ui.muted}>Maximum amount at risk in {token}</Text>
+          <TextInput
+            accessibilityLabel={`Guarantee amount in ${token}`}
+            keyboardType="decimal-pad"
+            placeholder="0.00"
+            value={value}
+            onChangeText={setValue}
+            style={ui.input}
+          />
+          {!!value && !valid && (
+            <Text style={ui.error}>Use a positive amount within the token limit, up to six decimal places.</Text>
+          )}
+          <Button label="Review guarantee" disabled={disabled || !selected || !valid} onPress={() => setReview(true)} />
+          <Button label="Cancel guarantee" quiet disabled={disabled} onPress={cancel} />
+        </>
+      ) : (
+        <>
+          <Text style={ui.number}>
+            Seat {selected.seat + 1} · {units(amount)} {token}
+          </Text>
+          <Text selectable style={ui.text}>
+            {selected.member}
+          </Text>
+          <Text style={ui.error}>
+            You could lose the full {units(amount)} {token}. The member owes you no repayment through Chit.
+          </Text>
+          <Text style={ui.text}>
+            Your wallet sends these funds to the circle vault now. You cannot withdraw early. Collect any unused balance
+            when the circle ends, is cancelled or the member leaves. Receipt rent and network fees also apply.
+          </Text>
+          <Button
+            label={`Confirm guarantee of ${units(amount)} ${token}`}
+            disabled={disabled || !valid}
+            onPress={() => app.attempt(fund)}
+          />
+          <Button quiet label="Edit guarantee" disabled={disabled} onPress={() => setReview(false)} />
+        </>
+      )}
+    </View>
+  )
+}
+
 function JoinCircle() {
   const params = useLocalSearchParams<{ c?: string }>()
   const app = useApp()
   const router = useRouter()
   const [permission, requestPermission] = useCameraPermissions()
   const [scan, setScan] = useState(false)
+  const [guarantor, setGuarantor] = useState<Address | null>(null)
   const [input, setInput] = useState('')
   const [error, setError] = useState('')
   const [circle, setCircle] = useState<Address | null>(
@@ -64,6 +173,7 @@ function JoinCircle() {
       label="Use another invite"
       quiet
       onPress={() => {
+        setGuarantor(null)
         setInput('')
         setCircle(null)
       }}
@@ -137,6 +247,7 @@ function JoinCircle() {
   const open = roundActions(c, view.live, now, app.wallet?.address ?? null).join
   const member = !!app.wallet && seatOf(c, app.wallet.address) !== -1
   const token = paymentUnit(c)
+  const backing = guarantor && guarantor === app.wallet?.address
   const mintOk = c.mint === (practice ? chainConfig.practiceMint : chainConfig.usdcMint)
   async function openCircle() {
     if (!circle) return
@@ -144,7 +255,8 @@ function JoinCircle() {
     router.replace(`/circle/${circle}` as never)
   }
   async function join() {
-    if (!app.wallet || !circle || !due || !open || !mintOk || (!practice && !eligibility.canJoin)) return
+    if (backing || failed || !app.wallet || !circle || !due || !open || !mintOk || (!practice && !eligibility.canJoin))
+      return
     const session = await app.sessionFor()
     const steps = await joinSteps(chainConfig, {
       wallet: app.wallet.address,
@@ -156,7 +268,7 @@ function JoinCircle() {
     if (await app.act(steps)) await openCircle()
   }
   return (
-    <ScrollView style={ui.screen} contentContainerStyle={ui.content}>
+    <ScrollView style={ui.screen} contentContainerStyle={ui.content} keyboardShouldPersistTaps="handled">
       <Status />
       <View style={ui.hero}>
         <Text style={ui.light}>
@@ -170,7 +282,7 @@ function JoinCircle() {
         </Text>
       </View>
       <View style={[ui.card, { gap: 10 }]}>
-        <Text style={ui.title}>What you’ll pay</Text>
+        <Text style={ui.title}>Member terms</Text>
         <Text style={ui.text}>
           Stake of {units(c.stake)} {token}, returned at the end unless used for a shortfall.
         </Text>
@@ -188,13 +300,23 @@ function JoinCircle() {
           </Text>
         )}
         <Text style={ui.muted}>
-          An unpaid seat can be forced to take a discounted pot with its payout held. Default after winning affects your
-          record. Rent and network fees also apply.
+          An unpaid seat can be forced to take a discounted pot with its payout held. Default after winning affects the
+          member’s record. Rent and network fees also apply.
         </Text>
         <Attribution />
       </View>
       <View style={{ gap: 10 }}>
-        {member || view.receipt ? (
+        {backing ? (
+          <Guarantee
+            key={circle + guarantor}
+            view={view}
+            wallet={guarantor}
+            failed={failed}
+            done={openCircle}
+            cancel={() => setGuarantor(null)}
+            refresh={refresh}
+          />
+        ) : member || view.receipt ? (
           <Button label="Open my circle" onPress={() => app.attempt(openCircle)} />
         ) : !open ? (
           <Text style={ui.error}>This circle is no longer taking members.</Text>
@@ -218,6 +340,18 @@ function JoinCircle() {
             onPress={() => app.attempt(join)}
           />
         )}
+        {!app.wallet && !open && c.status === CONSTANTS.status.forming && mintOk && (
+          <Button label="Connect to review guarantees" disabled={!!app.busy} onPress={() => void app.login()} />
+        )}
+        {!backing && app.wallet && guaranteeTargets(chainConfig, view, app.wallet.address).length > 0 && (
+          <Button
+            label="Guarantee a member"
+            quiet
+            disabled={!!app.busy || failed}
+            onPress={() => setGuarantor(app.wallet?.address ?? null)}
+          />
+        )}
+        {failed && <Button quiet label="Retry loading terms" onPress={refresh} />}
         {reset}
       </View>
     </ScrollView>

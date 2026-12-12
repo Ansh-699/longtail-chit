@@ -211,6 +211,7 @@ describe("instructions, byte for byte", () => {
     attest: () => chit.attest(program, { attester: roles.attester, wallet: organiser, sgtMint: address(inputs.sgtMint) }),
     createCircle: () => chit.createCircle(program, { organiser, terms: inputs.terms, mint: usdc, altMint: alt }),
     join: () => chit.join(program, { wallet: organiser, circle, mint: usdc }),
+    firstGuarantee: () => chit.guarantee(program, { guarantor: address(inputs.guarantor), circle, mint: usdc, ...inputs.guarantee, firstFor: member1 }),
     guarantee: () => chit.guarantee(program, { guarantor: address(inputs.guarantor), circle, mint: usdc, ...inputs.guarantee }),
     leave: () => chit.leave(program, { wallet: member2, circle, mint: usdc, altMint: alt }),
     start: () => chit.start(program, { payer: admin, circle, seed }, validator),

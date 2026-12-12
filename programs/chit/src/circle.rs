@@ -401,6 +401,9 @@ pub fn join(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
 /// forming, a wallet that is not a member stands behind one seat: what it
 /// posts covers that seat's unpaid contributions after the member's stake
 /// and held payout. What is not used returns to it at the end.
+/// A trailing 32-byte member address requests a first guarantee for that
+/// exact occupant. This protects a wallet approval across seat changes or
+/// a repeated send. The original seat-only form also supports top-ups.
 pub fn guarantee(
     program_id: &Address,
     accounts: &[AccountView],
@@ -413,6 +416,11 @@ pub fn guarantee(
     };
     let index = data.u8()? as usize;
     let amount = data.u64()?;
+    let first_for = if data.0.is_empty() {
+        None
+    } else {
+        Some(data.key()?)
+    };
     data.end()?;
     if !guarantor.is_signer() {
         return Err(ProgramError::MissingRequiredSignature);
@@ -429,12 +437,15 @@ pub fn guarantee(
         return Err(Error::InvalidAmount.into());
     }
     let key = guarantor.address().to_bytes();
-    let taken = circle
+    let target = circle
         .seat
         .get(index)
         .filter(|seat| seat.status == SEAT_ACTIVE)
-        .ok_or(Error::NotEligible)?
-        .guarantor;
+        .ok_or(Error::NotEligible)?;
+    let taken = target.guarantor;
+    if first_for.is_some_and(|member| member != target.member || taken != [0; 32]) {
+        return Err(Error::NotEligible.into());
+    }
     if circle.seat_of(&key).is_some() || (taken != [0; 32] && taken != key) {
         return Err(Error::NotEligible.into());
     }

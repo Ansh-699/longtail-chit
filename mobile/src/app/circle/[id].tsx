@@ -19,6 +19,7 @@ import { color, ui } from '../../lib/theme.ts'
 import {
   bidSteps,
   circleStep,
+  guaranteeTargets,
   type CircleAction,
   payDueSteps,
   payStep,
@@ -295,8 +296,11 @@ function CirclePage({ address }: { address: Address }) {
       {card.stage === 'forming' && circle.seats < circle.seatsMax && <Invite circle={address} />}
       {!previewOnly && (
         <View style={{ gap: 10, marginBottom: 12 }}>
-          {actions.join && !isGuarantor && (
-            <Button label="Review and join" onPress={() => router.push(`/join?c=${address}` as never)} />
+          {me && !isGuarantor && (actions.join || guaranteeTargets(chainConfig, view, me).length > 0) && (
+            <Button
+              label={actions.join ? 'Review invitation' : 'Review a guarantee'}
+              onPress={() => router.push(`/join?c=${address}` as never)}
+            />
           )}
           {(actions.draw || card.stage === 'drawn' || actions.seal) && (
             <Button
@@ -324,10 +328,18 @@ function CirclePage({ address }: { address: Address }) {
             )}
           {actions.record && !view.delegated && control('record', 'Update repayment record')}
           {isGuarantor && (
-            <Text style={ui.text}>
-              You guaranteed seat {receipt.seat + 1}. Unused funds return after the circle finishes or the member
-              leaves.
-            </Text>
+            <View style={[ui.card, { gap: 8 }]}>
+              <Text style={ui.title}>Guarantee · seat {receipt.seat + 1}</Text>
+              <Text style={ui.text}>
+                You deposited {units(receipt.deposited[0])} {token} and collected {units(receipt.paid[0])} {token}.
+              </Text>
+              {!orphan && !done && (
+                <Text style={ui.muted}>
+                  {units(circle.seat[receipt.seat].guarantee)} {token} can still cover unpaid dues and late fees. You
+                  can collect unused funds after the circle finishes or the member leaves.
+                </Text>
+              )}
+            </View>
           )}
           {receipt && walletDue > 0n && (
             <Button

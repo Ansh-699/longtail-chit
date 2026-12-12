@@ -144,9 +144,13 @@ export async function join(program: Address, a: { wallet: Address; circle: Addre
   ]);
 }
 
-/** 5. Mainnet, a wallet that is not a member: stands behind `seat` while the circle forms. */
-export async function guarantee(program: Address, a: { guarantor: Address; circle: Address; mint: Address; seat: number; amount: Int }): Promise<Instruction> {
-  return instruction(program, new Data(OPCODES.guarantee).u8(a.seat).u64(a.amount), [
+/** 5. A non-member backs a seat during formation. Pass firstFor when
+ * opening a guarantee to bind the occupant and reject duplicate funding.
+ * The original seat-only form also allows adding to an existing guarantee. */
+export async function guarantee(program: Address, a: { guarantor: Address; circle: Address; mint: Address; seat: number; amount: Int; firstFor?: Address }): Promise<Instruction> {
+  const data = new Data(OPCODES.guarantee).u8(a.seat).u64(a.amount);
+  if (a.firstFor !== undefined) data.key(a.firstFor);
+  return instruction(program, data, [
     ws(a.guarantor),
     r(await configPda(program)),
     w(a.circle),

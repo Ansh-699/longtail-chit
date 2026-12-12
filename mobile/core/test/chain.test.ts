@@ -299,3 +299,51 @@ it("only the organiser can reclaim an undelegated, finished circle's rent", asyn
   expect(step.layer).toBe("l1");
   expect(step.instructions[0].data?.[0]).toBe(chit.OPCODES.closeCircle);
 });
+
+describe("first-time guarantees", () => {
+  const wallet = address(inputs.guarantor);
+  const target = { seat: 1, member: member1, amount: BigInt(inputs.guarantee.amount) };
+  async function invite() {
+    const w = await world(false);
+    const original = (await chain.readCircle(w.rpcs, config, circle, wallet))!;
+    const forming = {
+      ...original.committed, status: chit.STATUS.forming, guaranteed: 0n,
+      seat: original.committed.seat.map(s => ({ ...s, guarantor: address("11111111111111111111111111111111"), guarantee: 0n })),
+    };
+    return { ...original, circle: forming, committed: forming };
+  }
+
+  it("binds the seat and selected member in a single wallet instruction matching the accepted SBF fixture", async () => {
+    const view = await invite();
+    expect(chain.guaranteeTargets(config, view, wallet)).toHaveLength(3);
+    const step = await chain.firstGuaranteeStep(config, view, wallet, target);
+    expect(step.layer).toBe("l1");
+    expect(step.instructions).toHaveLength(1);
+    expect(dataOf(step.instructions[0])).toBe(recorded("firstGuarantee").data);
+    expect(step.instructions[0].accounts?.[0].address).toBe(wallet);
+  });
+
+  it("refuses occupied, moved, vacant, nonforming, delegated and unknown-mint seats or an existing receipt", async () => {
+    const view = await invite();
+    const c = view.committed;
+    expect(chain.guaranteeTargets(config, view, organiser)).toEqual([]);
+    for (const invalid of [
+      { ...view, receipt: chit.decodeReceipt(sample("receipt")) },
+      { ...view, delegated: true },
+      { ...view, committed: { ...c, status: chit.STATUS.drawn } },
+      { ...view, committed: { ...c, mint: config.practiceMint } },
+      ...[{ guarantor: wallet }, { guarantor: organiser }, { member: organiser }, { status: chit.SEAT_STATUS.vacant }].map(patch =>
+        ({ ...view, committed: { ...c, seat: c.seat.map((s,i) => i === 1 ? { ...s, ...patch } : s) } })),
+    ]) await expect(chain.firstGuaranteeStep(config, invalid, wallet, target)).rejects.toThrow("member");
+    await expect(chain.firstGuaranteeStep(config, view, wallet, { ...target, seat: 32 })).rejects.toThrow("member");
+  });
+
+  it("rejects zero, negative and overflowing grants without rounding the smallest allowed amount", async () => {
+    const view = await invite();
+    view.committed.guaranteed = chit.U64_MAX - 1n;
+    for (const amount of [0n, -1n, 2n, chit.U64_MAX + 1n])
+      await expect(chain.firstGuaranteeStep(config, view, wallet, { ...target, amount })).rejects.toThrow("token limit");
+    const step = await chain.firstGuaranteeStep(config, view, wallet, { ...target, amount: 1n });
+    expect(dataOf(step.instructions[0]).slice(4,20)).toBe("0100000000000000");
+  });
+});

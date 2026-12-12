@@ -533,10 +533,24 @@ impl World {
     }
 
     pub fn guarantee(&mut self, guarantor: &Keypair, c: &Address, seat: u8, amount: u64) -> Sent {
+        self.guarantee_for(guarantor, c, seat, amount, None)
+    }
+
+    pub fn guarantee_for(
+        &mut self,
+        guarantor: &Keypair,
+        c: &Address,
+        seat: u8,
+        amount: u64,
+        first_for: Option<Address>,
+    ) -> Sent {
         let key = guarantor.pubkey();
         let mint = self.mint_of(c, 0);
         let mut data = vec![GUARANTEE, seat];
         data.extend_from_slice(&amount.to_le_bytes());
+        if let Some(member) = first_for {
+            data.extend_from_slice(member.as_ref());
+        }
         let accounts = vec![
             ws(key),
             r(config()),
