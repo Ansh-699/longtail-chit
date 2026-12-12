@@ -21,11 +21,11 @@ pub struct Alt {
 
 pub struct Config {
     pub l1_rpc_url: String,
-    /// The rollup endpoint. In local mode (zero validator) unused.
+    /// The rollup endpoint. Live prices must never fall back to L1.
     pub tee_rpc_url: String,
     /// Log in to the private rollup for a token before using it.
     pub tee_login: bool,
-    /// All zeros = local mode.
+    /// The nonzero validator named by the program's config.
     pub validator: Pubkey,
     pub reporter_keypair_json: String,
     pub bot_keypairs_json: Vec<String>,
@@ -56,17 +56,15 @@ impl Config {
                 .filter(|v| !v.is_empty())
         };
         let need = |name: &str| get(name).ok_or_else(|| anyhow!("{name} is not set"));
-        let validator = match get("VALIDATOR") {
-            Some(text) => pubkey(&text).context("VALIDATOR")?,
-            None => [0; 32],
-        };
-        let rollup = validator != [0; 32];
+        let validator = pubkey(&need("VALIDATOR")?).context("VALIDATOR")?;
+        if validator == [0; 32] {
+            bail!("VALIDATOR must be nonzero to post live reference values");
+        }
         let l1_rpc_url = need("L1_RPC_URL")?;
-        let tee_rpc_url = if rollup {
-            need("TEE_RPC_URL")?
-        } else {
-            l1_rpc_url.clone()
-        };
+        let tee_rpc_url = need("TEE_RPC_URL")?;
+        if tee_rpc_url.trim_end_matches('/') == l1_rpc_url.trim_end_matches('/') {
+            bail!("TEE_RPC_URL must be separate from L1_RPC_URL");
+        }
         let flag = |name: &str, default: bool| -> Result<bool> {
             match get(name).as_deref() {
                 None => Ok(default),
@@ -137,7 +135,7 @@ impl Config {
         Ok(Self {
             l1_rpc_url,
             tee_rpc_url,
-            tee_login: flag("TEE_LOGIN", rollup)?,
+            tee_login: flag("TEE_LOGIN", true)?,
             validator,
             reporter_keypair_json: need("REPORTER_KEYPAIR_JSON")?,
             bot_keypairs_json,
@@ -182,53 +180,50 @@ mod tests {
         }
     }
 
-    const BASE: [(&str, &str); 2] = [
+    const BASE: [(&str, &str); 4] = [
         ("L1_RPC_URL", "http://l1"),
         ("REPORTER_KEYPAIR_JSON", "[1]"),
+        ("VALIDATOR", VALIDATOR),
+        ("TEE_RPC_URL", "http://tee"),
     ];
 
+    fn with<'a>(extra: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+        [&BASE[..], extra].concat()
+    }
+
     #[test]
-    fn local_mode_needs_one_endpoint_and_a_key() {
+    fn even_report_only_requires_a_nonzero_validator_and_a_separate_rollup() {
+        assert!(error(&BASE[..2]).contains("VALIDATOR"));
+        let report = ("CHIT_REPORT_ONLY", "1");
+        let zero = ("VALIDATOR", "11111111111111111111111111111111");
+        assert!(error(&with(&[zero, report])).contains("nonzero"));
+        assert!(error(&with(&[("TEE_RPC_URL", "http://l1/"), report])).contains("separate"));
         let config = parse(&BASE).unwrap();
-        assert_eq!(config.validator, [0; 32]);
         assert!(!config.report_only);
-        assert!(
-            parse(&[BASE[0], BASE[1], ("CHIT_REPORT_ONLY", "1")])
-                .unwrap()
-                .report_only
-        );
-        assert_eq!(
-            (config.tee_rpc_url.as_str(), config.tee_login),
-            ("http://l1", false)
-        );
+        assert!(parse(&with(&[report])).unwrap().report_only);
         assert_eq!(config.status_addr.to_string(), "127.0.0.1:8790");
         assert!(config.worker.is_none() && config.alt.is_none() && config.circles.is_empty());
-        assert!(error(&BASE[..1]).contains("REPORTER_KEYPAIR_JSON is not set"));
+        assert!(error(&[BASE[0], BASE[2], BASE[3]]).contains("REPORTER_KEYPAIR_JSON is not set"));
         assert!(error(&BASE[1..]).contains("L1_RPC_URL is not set"));
         // Empty counts as unset.
-        assert!(error(&[BASE[0], ("REPORTER_KEYPAIR_JSON", "  ")]).contains("not set"));
+        assert!(error(&with(&[("REPORTER_KEYPAIR_JSON", "  ")]))
+            .contains("REPORTER_KEYPAIR_JSON is not set"));
     }
 
     #[test]
     fn rollup_mode_needs_the_rollup_endpoint_and_logs_in_by_default() {
-        fn with<'a>(extra: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
-            [&BASE[..], &[("VALIDATOR", VALIDATOR)], extra].concat()
-        }
-        assert!(error(&with(&[])).contains("TEE_RPC_URL is not set"));
-        let config = parse(&with(&[("TEE_RPC_URL", "http://tee")])).unwrap();
+        assert!(error(&BASE[..3]).contains("TEE_RPC_URL is not set"));
+        let config = parse(&BASE).unwrap();
         assert!(config.tee_login && config.validator != [0; 32]);
         // An ordinary rollup (the commit and reveal fallback) needs no login.
         let plain = parse(&with(&[("TEE_RPC_URL", "http://er"), ("TEE_LOGIN", "0")])).unwrap();
         assert!(!plain.tee_login);
-        assert!(error(&with(&[("TEE_RPC_URL", "x"), ("TEE_LOGIN", "yes")])).contains("TEE_LOGIN"));
-        assert!(error(&[BASE[0], BASE[1], ("VALIDATOR", "not base58!")]).contains("VALIDATOR"));
+        assert!(error(&with(&[("TEE_LOGIN", "yes")])).contains("TEE_LOGIN"));
+        assert!(error(&with(&[("VALIDATOR", "not base58!")])).contains("VALIDATOR"));
     }
 
     #[test]
     fn optional_parts_come_whole_or_not_at_all() {
-        fn with<'a>(extra: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
-            [&BASE[..], extra].concat()
-        }
         assert!(error(&with(&[("WORKER_URL", "http://w")])).contains("go together"));
         assert!(error(&with(&[("ALT_POOL", "pool")])).contains("go together"));
         let config = parse(&with(&[
@@ -267,13 +262,7 @@ mod tests {
     #[test]
     fn top_ups_default_or_come_in_sol() {
         assert_eq!(parse(&BASE).unwrap().top_up, TopUpPolicy::default());
-        let config = parse(&[
-            BASE[0],
-            BASE[1],
-            ("TOPUP_BELOW_SOL", "0.01"),
-            ("TOPUP_SOL", "0.25"),
-        ])
-        .unwrap();
+        let config = parse(&with(&[("TOPUP_BELOW_SOL", "0.01"), ("TOPUP_SOL", "0.25")])).unwrap();
         assert_eq!(
             config.top_up,
             TopUpPolicy {
@@ -282,17 +271,17 @@ mod tests {
             }
         );
         for bad in ["-1", "lots", "NaN", "5000"] {
-            assert!(error(&[BASE[0], BASE[1], ("TOPUP_SOL", bad)]).contains("TOPUP_SOL"));
+            assert!(error(&with(&[("TOPUP_SOL", bad)])).contains("TOPUP_SOL"));
         }
     }
 
     #[test]
     fn an_error_never_repeats_a_secret_value() {
         let secret = "[9,9,9,9]";
-        let message = error(&[
+        let message = error(&with(&[
             ("REPORTER_KEYPAIR_JSON", secret),
             ("BOT_KEYPAIRS_JSON", "{\"k\": 12345}"),
-        ]);
+        ]));
         assert!(
             !message.contains("9,9,9") && !message.contains("12345"),
             "{message}"

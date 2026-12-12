@@ -119,43 +119,53 @@ async fn poll(client: Client, feed: SharedFeed, alt: Option<Alt>, every: Duratio
     }
 }
 
+// A zero validator creates Ref as an ordinary account on the base ledger.
+fn check_feed_config(bytes: &[u8], validator: &Pubkey) -> Result<()> {
+    let state = scheduler::read::<chit::state::Config>(bytes).context("invalid Chit config")?;
+    anyhow::ensure!(
+        state.rollup() && state.validator == *validator,
+        "VALIDATOR must match Chit's nonzero on-chain validator"
+    );
+    Ok(())
+}
+
 async fn run(config: Config) -> Result<()> {
     let chit = Chit::new(config.validator);
-    let rollup_mode = config.validator != [0; 32];
+    let l1 = Rpc::new(&config.l1_rpc_url)?;
+    let data = l1
+        .account(&chit.config())
+        .await?
+        .context("missing Chit config")?;
+    check_feed_config(&data, &config.validator)?;
     let key = Keypair::from_json(&config.reporter_keypair_json).context("REPORTER_KEYPAIR_JSON")?;
 
     // The rollup endpoint, with a token when it is the private rollup.
-    let rollup_url = if config.tee_login {
+    let (rollup_url, login) = if config.tee_login {
         let token = tee::login(&reqwest::Client::new(), &config.tee_rpc_url, &key).await?;
+        (tee::rpc_url(&config.tee_rpc_url, &token.token), Some(token))
+    } else {
+        (config.tee_rpc_url, None)
+    };
+    let er = Rpc::new(&rollup_url)?;
+    er.require_rollup(&config.validator).await?;
+    if let Some(token) = login.filter(|token| token.expires_at.is_some()) {
         // ponytail: the token is fixed in the RPC clients, so the process
         // exits before it ends and systemd starts it again with a new one.
         // Rebuild the clients in place if restarts ever get in the way.
-        if let Some(expires_at) = token.expires_at {
-            tokio::spawn(async move {
-                while !tee::expiring(
-                    &tee::Token {
-                        token: String::new(),
-                        expires_at: Some(expires_at),
-                    },
-                    now_s(),
-                    TOKEN_MARGIN_S,
-                ) {
-                    tokio::time::sleep(Duration::from_secs(30)).await;
-                }
-                tracing::info!("the private rollup token is ending: restarting for a new one");
-                std::process::exit(0);
-            });
-        }
-        tee::rpc_url(&config.tee_rpc_url, &token.token)
-    } else {
-        config.tee_rpc_url.clone()
-    };
+        tokio::spawn(async move {
+            while !tee::expiring(&token, now_s(), TOKEN_MARGIN_S) {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            }
+            tracing::info!("the private rollup token is ending: restarting for a new one");
+            std::process::exit(0);
+        });
+    }
 
     // `Ref` is at the nonce the sponsor keeps, read once here.
     // ponytail: a Ref made again (the rollup lost it) is at a new nonce, which
     // chitd takes at its next start (it restarts for every private rollup
     // token); read it every pass if that wait matters.
-    let ref_nonce = Rpc::new(&rollup_url)?
+    let ref_nonce = er
         .account(&chit.sponsor())
         .await?
         .and_then(|data| scheduler::read::<Sponsor>(&data))
@@ -242,8 +252,8 @@ async fn run(config: Config) -> Result<()> {
         Duration::from_secs(2)
     };
     let mut runner = Runner::new(
-        Rpc::new(&config.l1_rpc_url)?,
-        Rpc::new(&rollup_url)?,
+        l1,
+        er,
         key,
         chit,
         bots,
@@ -260,7 +270,7 @@ async fn run(config: Config) -> Result<()> {
             }
         });
     }
-    let mode = if rollup_mode { "rollup" } else { "local" };
+    let mode = "rollup";
     let landed = statuses.clone();
     let router = feed_kit::status::router(
         move || status::body(mode, &statuses, &budget, &scheduler_status),
@@ -290,6 +300,21 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_feed_requires_the_configured_rollup() {
+        use crate::ix::tests::{fixture, key, unhex};
+        let f = fixture();
+        let mut bytes = unhex(f["samples"]["config"]["hex"].as_str().unwrap());
+        let validator = key(&f["inputs"]["validator"]);
+        assert!(check_feed_config(&bytes, &validator).is_ok());
+        assert!(check_feed_config(&bytes, &[1; 32]).is_err());
+        assert!(check_feed_config(&bytes[..8], &validator).is_err());
+        let offset = core::mem::offset_of!(chit::state::Config, validator);
+        bytes[offset..offset + 32].fill(0);
+        assert!(check_feed_config(&bytes, &[0; 32]).is_err());
+        assert!(check_feed_config(&bytes, &validator).is_err());
+    }
 
     #[test]
     fn a_slot_offset_points_at_its_value() {

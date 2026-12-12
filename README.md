@@ -101,7 +101,7 @@ More in [docs/architecture.md](docs/architecture.md); costs in [docs/cost.md](do
 
 ## Setup
 
-Needs Rust (stable), the Solana CLI 4.x (for `cargo-build-sbf`; this ran on 4.4.1 with platform-tools v1.57), Node 24.10 or newer and pnpm 10. Chit depends on [rollup-kit](../rollup-kit) by path: clone both repositories into the same folder, so that `rollup-kit` sits beside `chit`. CI pins the sibling checkout at `4c217c6103290fd692b6999d3050cae23ed1667e`.
+Needs Rust (stable), the Solana CLI 4.x (for `cargo-build-sbf`; this ran on 4.4.1 with platform-tools v1.57), Node 24.10 or newer and pnpm 10. Chit depends on [rollup-kit](../rollup-kit) by path: clone both repositories into the same folder, so that `rollup-kit` sits beside `chit`. CI pins the sibling checkout at `8ee6af97ba10b9f2fcca111fc0630cd52971e1ca`.
 
 ```sh
 export CARGO_INCREMENTAL=0
@@ -116,7 +116,7 @@ cargo build-sbf --manifest-path programs/chit/Cargo.toml --features bpf-entrypoi
 REQUIRE_REAL_DLP=1 cargo test -p chit --features runtime-tests  # 135 in all, against the built chit.so
 
 # 3. The service
-cargo test -p chitd                                             # 41, and 2 live ones ignored
+cargo test -p chitd                                             # 42, and 2 live ones ignored
 
 # 4. TypeScript: the client, the Worker, the app's logic
 pnpm install
@@ -217,7 +217,7 @@ It is built on [rollup-kit](../rollup-kit), a sibling repository written in the 
 
 ## What is verified and what is not
 
-On 12 Dec 2026 the program suite passed 135 tests against the built SBF with the real delegation program required. Service tests passed 41, client tests 65, Worker tests 44 and mobile logic 72 on each install. The 40 ABI fixtures now include a first guarantee bound to the reviewed member and a separate top-up. LiteSVM checks that changing the seat’s occupant or repeating the first guarantee leaves the vault unchanged. The service tests include a mock RPC receiving all four bots’ funded joins. Both devnet modes were dry runs. All four read-only CoinGecko integration tests passed, two in the service and two in the Worker. Headless Chrome completed both a five-seat auction and a three-seat draw with `pnpm test:browser`. It verified unique winners, exact totals, mid-bid recovery and replay in the web export and the extracted offline archive. Local Android JavaScript and demo web exports passed the bundle scan.
+On 12 Dec 2026 the program suite passed 135 tests against the built SBF with the real delegation program required. Service tests passed 42, client tests 65, Worker tests 44 and mobile logic 72 on each install. The 40 ABI fixtures now include a first guarantee bound to the reviewed member and a separate top-up. LiteSVM checks that changing the seat’s occupant or repeating the first guarantee leaves the vault unchanged. The service tests include a mock RPC receiving all four bots’ funded joins. Both devnet modes were dry runs. All four read-only CoinGecko integration tests passed, two in the service and two in the Worker. Headless Chrome completed both a five-seat auction and a three-seat draw with `pnpm test:browser`. It verified unique winners, exact totals, mid-bid recovery and replay in the web export and the extracted offline archive. Local Android JavaScript and demo web exports passed the bundle scan.
 
 The table below records earlier local checks on 11 Dec 2026 unless dated otherwise.
 
@@ -230,7 +230,7 @@ The table below records earlier local checks on 11 Dec 2026 unless dated otherwi
 | `tick` fits a crank's 200,000 units and `pay` an action's 120,000, at 32 seats | `--test runtime_cu`: 3 tests; numbers in `docs/cost.md` |
 | The TypeScript client matches the program | `--test abi_fixtures` writes 39 accepted instructions (`seal` for each kind of circle, and local mode's bids into the mainnet book), 7 accounts, layouts, PDAs and maths vectors; `pnpm --filter chit-client test`: 64, including the scripts' dry runs; `chitd`'s builders are checked against the same file |
 | The tests have teeth | `python3 scripts/mutate.py`: 89 one-line mutations of the program, each rebuilt and run against the suites. 67 of 67 made a test fail on 9 Dec; on 11 Dec the two whose lines had changed since (`tick` settling early, `activate` before the draw) were brought up to date and run again with three new ones for the book of bids (`seal` taking any account as the rollup's book, a book made again taking no bids, `place_bid` writing the mainnet book in a rollup): 5 of 5 made a test fail. The script had also stopped building its copy since `spikes/probe` joined the workspace; fixed. Round 5 (11 Dec): 18 new mutations of this round's checks (the nonces of `seal`, `init_ref` and `schedule`, the crank's cancel, the unwind and its day's floor, the record of an unwound circle, the commit reserve) and three older ones brought up to date: 21 of 21 made a test fail; in round 5's review one more (the unwind's shares by what each seat paid in) and one brought up to date: 2 of 2. `python3 scripts/mutate-chitd.py`: 12 mutations of `chitd`'s round-2 rules (top-ups, the pool side, unit prices, configuration, attribution); 12 of 12 made a test fail. The attribution test was checked the same way by hand: removing the credit from a screen, or from the widget, fails it |
-| `chitd`'s decisions, its top-up rule and its status | `cargo test -p chitd`: 39, on invented-value samples in the API's shape and on the program's own account bytes (round 5: `/healthz` holds while a still price waits for its next post, a stalled circle is unwound, sealed again first when the rollup lost its book, a circle is topped up before the crank waits for commit lamports) |
+| `chitd`'s decisions, its top-up rule and its status | `cargo test -p chitd` runs 42 offline tests covering validator checks, sample API responses and program account bytes (round 5: `/healthz` holds while a still price waits for its next post, a stalled circle is unwound, sealed again first when the rollup lost its book, a circle is topped up before the crank waits for commit lamports) |
 | Every CoinGecko shape `chitd` and the Worker read | the live tests above: 4 of 4 passed with a key |
 | The Worker's handlers | `pnpm --filter chit-worker test`: 44 with a fake fetch, clock, KV and chain; and `pnpm --filter chit-worker dev` (wrangler 4.172.1, local workerd), where `curl` got the expected status from every route |
 | The app's logic, including what a bid keeps private, the phone's copy of every bid, attribution on every price screen, mainnet transactions through the wallet's sign-and-send (rollup-kit's `sendWithWallet`; sign-only only for a wallet without it), and rollup steps that carry the session key's signature alone, the key renewed first when it ran out and the private rollup logged in as that key (the app's provider rendered once with its wallet, Privy and platform faked, as a screen holds it; it needs the app's install) | `pnpm --filter chit-mobile-core test`: 59 on the workspace's install; `pnpm test:mobile:app`: the same 59 on the app's install (`chit-client` and `rollup-kit-web` resolved as the app bundles them), both `@solana/kit` 8.6.0, instructions still byte for byte the program's fixtures |
@@ -277,4 +277,6 @@ Licence: Apache-2.0.
 
 ### Private CI
 
-GitHub Actions checks out [rollup-kit](https://github.com/Ansh-699/rollup-kit) as a sibling directory at `4c217c6103290fd692b6999d3050cae23ed1667e`. The repository secret `ROLLUP_KIT_SSH_KEY` holds a dedicated read-only key. To reproduce locally, clone the kit beside this project, check out the pinned revision and run `pnpm install --frozen-lockfile` in the kit first.
+GitHub Actions checks out [rollup-kit](https://github.com/Ansh-699/rollup-kit) as a sibling directory at `8ee6af97ba10b9f2fcca111fc0630cd52971e1ca`. The repository secret `ROLLUP_KIT_SSH_KEY` holds a dedicated read-only key. To reproduce locally, clone the kit beside this project, check out the pinned revision and run `pnpm install --frozen-lockfile` in the kit first.
+
+The offline practice APK uses the unchanged web client at `4c217c6103290fd692b6999d3050cae23ed1667e`. The newer kit adds a Rust check for the live reporter.
