@@ -195,6 +195,16 @@ fn a_post_names_a_slot_and_known_flags_and_nothing_more() {
     long.extend_from_slice(&[0, 0]);
     assert_err(send(&mut world, long), KitError::InvalidInstruction);
 
+    // A price from before registration must not be inherited by a new mint.
+    assert_err(
+        world.post_ref_as(&reporter, 15, ALT_PX, 7, now, REF_REFUSE),
+        Error::InvalidInstruction,
+    );
+    let admin = world.env.payer.insecure_clone();
+    let mints = [ALT.to_bytes(), [0xA4; 32]];
+    world
+        .set_config_with_alts(&admin, [0; 32], 0, mints)
+        .unwrap();
     // The last slot, with the refuse flag.
     world
         .post_ref_as(&reporter, 15, ALT_PX, 7, now, REF_REFUSE)
@@ -215,6 +225,17 @@ fn a_post_names_a_slot_and_known_flags_and_nothing_more() {
     );
     // Other slots were not touched.
     assert_eq!(slot(&world, 14).px.sequence, 0);
+    for change in [
+        [mints[0], [0; 32]],
+        [mints[0], [0xA5; 32]],
+        [mints[1], mints[0]],
+    ] {
+        assert_err(
+            world.set_config_with_alts(&admin, [0; 32], 0, change),
+            Error::InvalidInstruction,
+        );
+    }
+    assert_eq!(world.env.get::<Config>(&config()).alt_mints, mints);
 }
 
 #[test]

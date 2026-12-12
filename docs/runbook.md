@@ -32,6 +32,8 @@ LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base LOCAL_ROLLUP_CRANKER=1 ../rollup-ki
 
 `chitd` checks the program's config on `L1_RPC_URL` and calls `getIdentity` on the separate `TEE_RPC_URL` after any required login. Both must name the same nonzero `VALIDATOR` before the service polls CoinGecko or starts scheduling, even with `CHIT_REPORT_ONLY=1`. A zero validator makes `Ref` persistent. Reserve that mode for synthetic values in single-ledger tests.
 
+For an alternate token, set `ALT_INDEX` to 0 or 1, `ALT_MINT` to the registered mint for that slot, `ALT_DECIMALS` to its SPL precision and `ALT_POOL` to the pool that prices it. The service checks the mint in the program config and the decimals from `getTokenSupply` at startup. An assigned slot cannot be reused for another mint. Use the refuse flag to suspend a token.
+
 1. **Keys.** Generate a program keypair, a reporter keypair (it also pays for the scheduler's transactions) and an attester keypair. Fund the reporter and the attester. Back them up; none goes in a repository.
 2. Use distinct six-decimal devnet USDC and practice mints. The rehearsal payer needs devnet SOL, mint authority and freeze authority on the practice mint only. Use a dedicated test wallet. The rehearsal mints practice tokens, pays rent and fees, and briefly freezes a fresh test account to test failed payment recovery.
 3. Run `node scripts/deploy.mjs` to print the build steps. Build the program and `chitd` with the same `CHIT_PROGRAM_ID`. Set that public key in the app as well. Deploy the program before initialization.

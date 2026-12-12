@@ -123,6 +123,9 @@ pub fn post_ref(
     if slot >= REF_SLOTS || flags & !REF_REFUSE != 0 {
         return Err(Error::InvalidInstruction.into());
     }
+    if slot >= UNIT_SLOTS && config.alt_mints[slot - UNIT_SLOTS] == [0; 32] {
+        return Err(Error::InvalidInstruction.into());
+    }
     let nonce = ref_nonce(sponsor, program_id)?;
     let reference = load_mut::<Ref, 2>(reference, &[REF_SEED, &nonce], program_id)?;
     let entry = &mut reference.slots[slot];

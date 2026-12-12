@@ -271,14 +271,24 @@ impl World {
     /// `set_config` as `signer`, keeping the roles and mints and setting
     /// `pause`; `new_admin` zero keeps the admin.
     pub fn set_config_as(&mut self, signer: &Keypair, new_admin: [u8; 32], pause: u8) -> Sent {
+        let mints = self.env.get::<Config>(&config()).alt_mints;
+        self.set_config_with_alts(signer, new_admin, pause, mints)
+    }
+
+    pub fn set_config_with_alts(
+        &mut self,
+        signer: &Keypair,
+        new_admin: [u8; 32],
+        pause: u8,
+        mints: [[u8; 32]; 2],
+    ) -> Sent {
         let mut data = vec![SET_CONFIG];
         data.extend_from_slice(&new_admin);
         data.extend_from_slice(self.reporter.pubkey().as_ref());
         data.extend_from_slice(self.attester.pubkey().as_ref());
-        for mint in [USDC, PRACTICE, ALT] {
-            data.extend_from_slice(mint.as_ref());
+        for mint in [USDC.to_bytes(), PRACTICE.to_bytes(), mints[0], mints[1]] {
+            data.extend_from_slice(&mint);
         }
-        data.extend_from_slice(&[0; 32]);
         data.push(pause);
         let accounts = vec![rs(signer.pubkey()), w(config())];
         self.env.send(self.env.ix(data, accounts), &[signer])

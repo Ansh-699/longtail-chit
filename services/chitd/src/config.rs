@@ -96,12 +96,12 @@ impl Config {
                             .map_err(|_| anyhow!("{name} must be a whole number"))
                     })
                 };
-                let index = number("ALT_INDEX", 0)? as u8;
+                let index = number("ALT_INDEX", 0)?;
                 if index > 1 {
                     bail!("ALT_INDEX must be 0 or 1");
                 }
                 Some(Alt {
-                    index,
+                    index: index as u8,
                     pool,
                     mint,
                     decimals: number("ALT_DECIMALS", 6)?,
@@ -249,12 +249,14 @@ mod tests {
         );
         assert_eq!((config.poll_seconds, config.circles.len()), (Some(120), 2));
         assert_eq!(config.bot_keypairs_json, ["[1,2]", "[3]"]);
-        assert!(error(&with(&[
-            ("ALT_POOL", "p"),
-            ("ALT_MINT", VALIDATOR),
-            ("ALT_INDEX", "2")
-        ]))
-        .contains("ALT_INDEX"));
+        for bad in ["2", "256", "257"] {
+            assert!(error(&with(&[
+                ("ALT_POOL", "p"),
+                ("ALT_MINT", VALIDATOR),
+                ("ALT_INDEX", bad)
+            ]))
+            .contains("ALT_INDEX"));
+        }
         assert!(error(&with(&[("BOT_KEYPAIRS_JSON", "{}")])).contains("BOT_KEYPAIRS_JSON"));
         assert!(error(&with(&[("STATUS_ADDR", "nowhere")])).contains("STATUS_ADDR"));
     }

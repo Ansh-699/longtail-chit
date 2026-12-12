@@ -140,6 +140,13 @@ pub fn set_config(
         return Err(Error::Unauthorized.into());
     }
     check_mints(&usdc_mint, &practice_mint, &alt_mints)?;
+    // A circle keeps its original mint but reads prices by slot throughout
+    // its lifetime. Reusing a slot could price old deposits as another token.
+    for (current, next) in state.alt_mints.iter().zip(&alt_mints) {
+        if *current != [0; 32] && current != next {
+            return Err(Error::InvalidInstruction.into());
+        }
+    }
     if pause & !(PAUSE_CIRCLES | PAUSE_DEPOSITS | PAUSE_PAYOUTS) != 0 {
         return Err(Error::InvalidInstruction.into());
     }

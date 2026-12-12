@@ -120,11 +120,26 @@ async fn poll(client: Client, feed: SharedFeed, alt: Option<Alt>, every: Duratio
 }
 
 // A zero validator creates Ref as an ordinary account on the base ledger.
-fn check_feed_config(bytes: &[u8], validator: &Pubkey) -> Result<()> {
+fn check_feed_config(bytes: &[u8], validator: &Pubkey) -> Result<chit::state::Config> {
     let state = scheduler::read::<chit::state::Config>(bytes).context("invalid Chit config")?;
     anyhow::ensure!(
         state.rollup() && state.validator == *validator,
         "VALIDATOR must match Chit's nonzero on-chain validator"
+    );
+    Ok(state)
+}
+
+// The reference is a ratio of token atoms. A different mint or decimal
+// count would silently change the amount a circle can accept.
+fn check_alt(alt: &Alt, mints: &[Pubkey], decimals: Option<u64>) -> Result<()> {
+    let mint = feed_kit::solana::pubkey(&alt.mint)?;
+    anyhow::ensure!(
+        mint != [0; 32] && mints.get(usize::from(alt.index)) == Some(&mint),
+        "ALT_MINT must match the on-chain mint at ALT_INDEX"
+    );
+    anyhow::ensure!(
+        decimals == Some(u64::from(alt.decimals)) && decimals.is_some_and(|n| n <= u8::MAX.into()),
+        "ALT_DECIMALS must match the SPL mint"
     );
     Ok(())
 }
@@ -136,7 +151,16 @@ async fn run(config: Config) -> Result<()> {
         .account(&chit.config())
         .await?
         .context("missing Chit config")?;
-    check_feed_config(&data, &config.validator)?;
+    let state = check_feed_config(&data, &config.validator)?;
+    if let Some(alt) = &config.alt {
+        let supply = l1
+            .call(
+                "getTokenSupply",
+                serde_json::json!([alt.mint, {"commitment": "confirmed"}]),
+            )
+            .await?;
+        check_alt(alt, &state.alt_mints, supply["value"]["decimals"].as_u64())?;
+    }
     let key = Keypair::from_json(&config.reporter_keypair_json).context("REPORTER_KEYPAIR_JSON")?;
 
     // The rollup endpoint, with a token when it is the private rollup.
@@ -314,6 +338,24 @@ mod tests {
         bytes[offset..offset + 32].fill(0);
         assert!(check_feed_config(&bytes, &[0; 32]).is_err());
         assert!(check_feed_config(&bytes, &validator).is_err());
+    }
+
+    #[test]
+    fn only_the_registered_token_and_scale_can_price_an_alt_slot() {
+        let mints = [[0; 32], [7; 32]];
+        let mut alt = Alt {
+            index: 1,
+            mint: feed_kit::solana::b58(&mints[1]),
+            decimals: 9,
+            pool: "sample".to_string(),
+        };
+        assert!(check_alt(&alt, &mints, Some(9)).is_ok());
+        assert!(check_alt(&alt, &mints, Some(6)).is_err());
+        assert!(check_alt(&alt, &mints, None).is_err());
+        alt.index = 0;
+        assert!(check_alt(&alt, &mints, Some(9)).is_err());
+        alt.mint = feed_kit::solana::b58(&mints[0]);
+        assert!(check_alt(&alt, &mints, Some(9)).is_err());
     }
 
     #[test]

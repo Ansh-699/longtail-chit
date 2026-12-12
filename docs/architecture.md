@@ -33,11 +33,13 @@ All `repr(C)`, padded by hand, with rollup-kit's header (`disc [8], version, bum
 
 `Ref` has 16 slots of a rollup-kit `Slot` (value, confidence, publish time, sequence) and a flags byte. Slots 0 to 13 price units in USDC per unit; 14 and 15 price the config's two other tokens in atoms of token 0 per atom. All at 12 decimals.
 
+Each alternate price slot belongs to one mint. Existing circles store both the original mint and its slot, so assigning a different token to that slot could price deposits incorrectly. The admin can assign an empty slot once. The program refuses prices for empty slots and rejects clearing, replacing or swapping assigned mints. To stop accepting an alternate token, use the reporter’s refuse flag or let the price expire.
+
 ## Instructions
 
 | Op | Name | Layer | Signer | What it does |
 | ---: | --- | --- | --- | --- |
-| 0, 1 | `init_config`, `set_config` | mainnet | admin | roles, mints, pause bits. The validator is fixed at init |
+| 0, 1 | `init_config`, `set_config` | mainnet | admin | roles, mints, pause bits. The validator is fixed at init. Each alternate mint is fixed once assigned |
 | 2 | `attest` | mainnet | attester | writes a wallet's Genesis Token into its `Record`, creating it |
 | 3 | `create_circle` | mainnet | organiser | `Circle`, `Book`, vaults; terms validated; 0.03 SOL prefund in rollup mode |
 | 4 | `join` | mainnet | wallet | first free seat, stake into the vault, `Receipt`. Real circles need a record with a Genesis Token and no default |
