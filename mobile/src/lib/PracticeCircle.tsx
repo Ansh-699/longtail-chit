@@ -1,4 +1,3 @@
-import Slider from '@react-native-community/slider'
 import React, { useEffect, useRef, useState } from 'react'
 import { ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native'
 import Svg, { Path } from 'react-native-svg'
@@ -24,7 +23,7 @@ import {
 } from '../../core/practice.ts'
 import { countdown } from '../../core/model.ts'
 import { Bar, Button } from './parts.tsx'
-import { Options, Seats, ShareCode } from './controls.tsx'
+import { DiscountSlider, Options, Seats, ShareCode } from './controls.tsx'
 import CircleScene from './CircleScene'
 import { store } from './platform.ts'
 import { color, ui, seatsPalette } from './theme.ts'
@@ -569,16 +568,12 @@ export default function PracticeCircle({ intent = 'start' }: { intent?: 'start' 
                             <Text style={ui.title}>Your discount</Text>
                             <Text style={[ui.title, { color: color.accent }]}>{discount / 100}%</Text>
                           </View>
-                          <Slider
-                            accessibilityLabel="Practice discount"
-                            minimumValue={0}
-                            maximumValue={3000}
+                          <DiscountSlider
+                            label="Practice discount"
+                            max={3000}
                             step={100}
                             value={discount}
-                            onValueChange={setDiscount}
-                            minimumTrackTintColor={color.accent}
-                            maximumTrackTintColor={color.line}
-                            thumbTintColor={color.accent}
+                            onChange={setDiscount}
                           />
                           <View style={ui.row}>
                             <Text style={ui.muted}>Take now if you win</Text>

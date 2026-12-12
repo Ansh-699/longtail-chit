@@ -2,7 +2,6 @@
  * One circle: the round and its phase, the seats, your balance with Top up
  * and Withdraw, the bid panel, and the history of settled rounds.
  */
-import Slider from '@react-native-community/slider'
 import { isAddress, type Address } from '@solana/kit'
 import { CONSTANTS, seatOf, fromHex, MODE } from 'chit-client'
 import type { Actor } from 'rollup-kit-web'
@@ -12,7 +11,7 @@ import { Platform, ScrollView, Text, TextInput, View } from 'react-native'
 
 import { useApp, useCircle, useNow } from '../../lib/app.tsx'
 import { Attribution, Bar, Button, short, Status } from '../../lib/parts.tsx'
-import { Invite, Options, Seats } from '../../lib/controls.tsx'
+import { DiscountSlider, Invite, Options, Seats } from '../../lib/controls.tsx'
 import { chainConfig, sha256, store, previewOnly, setReminder, extra } from '../../lib/platform.ts'
 import { pinDue } from '../../widgets/NextDue.tsx'
 import { color, ui } from '../../lib/theme.ts'
@@ -394,16 +393,13 @@ function CirclePage({ address }: { address: Address }) {
             <Text style={ui.text}>{panel.reason}</Text>
           ) : (
             <>
-              <Slider
-                accessibilityLabel="Discount"
-                minimumValue={0}
-                maximumValue={panel.maxDiscountBps}
+              <DiscountSlider
+                label="Discount"
+                max={panel.maxDiscountBps}
                 step={10}
                 value={discount}
-                onValueChange={setDiscount}
+                onChange={setDiscount}
                 disabled={!!draft}
-                minimumTrackTintColor={color.accent}
-                thumbTintColor={color.accent}
               />
               {panel.summary && <Text style={ui.text}>{panel.summary}</Text>}
               {!previewOnly && (

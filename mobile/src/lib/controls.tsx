@@ -1,6 +1,7 @@
+import Slider from '@react-native-community/slider'
 import * as Clipboard from 'expo-clipboard'
 import React, { useState } from 'react'
-import { Platform, Pressable, Share, Text, View } from 'react-native'
+import { Platform, Pressable, Share, Text, View, type KeyDownEvent } from 'react-native'
 import QRCode from 'react-native-qrcode-svg'
 import Svg, { Circle } from 'react-native-svg'
 import type { Address } from '@solana/kit'
@@ -44,17 +45,32 @@ export function Options<T extends string | number>({
   onChange: (v: T) => void
   items: { value: T; label: string }[]
 }) {
+  const selected = Math.max(
+    0,
+    items.findIndex((item) => item.value === value),
+  )
+  function navigate(index: number, event: KeyDownEvent) {
+    if (Platform.OS !== 'web' || !(event.currentTarget instanceof HTMLElement)) return
+    const delta = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1, ' ': 0 }[event.nativeEvent.key]
+    if (delta === undefined) return
+    event.preventDefault()
+    const next = (index + delta + items.length) % items.length
+    event.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="radio"]')[next]?.focus()
+    onChange(items[next].value)
+  }
   return (
     <View
       accessibilityRole="radiogroup"
       accessibilityLabel={label}
       style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}
     >
-      {items.map((item) => (
+      {items.map((item, index) => (
         <Pressable
           accessibilityRole="radio"
           key={item.label}
-          accessibilityState={{ checked: item.value === value }}
+          aria-checked={item.value === value}
+          tabIndex={Platform.OS === 'web' ? (index === selected ? 0 : -1) : undefined}
+          onKeyDown={(event) => navigate(index, event)}
           accessibilityLabel={item.label}
           onPress={() => onChange(item.value)}
           style={({ pressed }) => ({
@@ -74,6 +90,55 @@ export function Options<T extends string | number>({
         </Pressable>
       ))}
     </View>
+  )
+}
+
+/** Both bid screens store discounts in basis points and announce percentages. */
+export function DiscountSlider({
+  label,
+  max,
+  step,
+  value,
+  onChange,
+  disabled,
+}: {
+  label: string
+  max: number
+  step: number
+  value: number
+  onChange: (value: number) => void
+  disabled?: boolean
+}) {
+  const text = value / 100 + '%'
+  if (Platform.OS === 'web')
+    return (
+      <input
+        type="range"
+        aria-label={label}
+        aria-valuetext={text}
+        min={0}
+        max={max / 100}
+        step={step / 100}
+        value={value / 100}
+        onChange={(e) => onChange(Math.round(e.currentTarget.valueAsNumber * 100))}
+        disabled={disabled}
+        style={{ accentColor: color.accent, height: 32, margin: 0, width: '100%' }}
+      />
+    )
+  return (
+    <Slider
+      accessibilityLabel={label}
+      accessibilityValue={{ text }}
+      minimumValue={0}
+      maximumValue={max}
+      step={step}
+      value={value}
+      onValueChange={onChange}
+      disabled={disabled}
+      minimumTrackTintColor={color.accent}
+      maximumTrackTintColor={color.line}
+      thumbTintColor={color.accent}
+    />
   )
 }
 

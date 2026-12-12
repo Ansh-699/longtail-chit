@@ -65,7 +65,9 @@ export function Bar({ value, label, dark }: { value: number; label: string; dark
     <View
       accessibilityRole="progressbar"
       accessibilityLabel={label}
-      accessibilityValue={{ min: 0, max: 100, now: Math.round(share * 100) }}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(share * 100)}
       style={{
         height: 8,
         borderRadius: 4,

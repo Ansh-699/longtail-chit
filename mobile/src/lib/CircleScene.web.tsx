@@ -231,7 +231,9 @@ export default function CircleScene({ seats, winner = -1 }: { seats: number; win
     const resize = new ResizeObserver(() => {
       node.width = Math.max(1, Math.round(node.clientWidth * Math.min(devicePixelRatio, 2)))
       node.height = Math.round((node.width * 500) / 660)
-      request()
+      // Setting the canvas dimensions erases it. Repaint before this frame is presented.
+      cancelAnimationFrame(frame)
+      draw(performance.now())
     })
     const viewer = new IntersectionObserver(([e]) => {
       visible = e.isIntersecting

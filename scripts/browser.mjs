@@ -45,6 +45,9 @@ try {
   await page.getByText("Bid for the pot").waitFor();
   await page.getByText(/You receive 135.00 USDC/).waitFor();
   await shot("circle-bidding");
+  const bidSlider = page.getByRole("slider",{name:"Discount"});
+  await bidSlider.press("ArrowRight");
+  assert.equal(await bidSlider.getAttribute("aria-valuetext"),"10.1%");
   await radio("Activity");
   await page.getByText("12% off").waitFor();
   await page.goto(site+"/record");
@@ -58,6 +61,11 @@ try {
   await page.goto(site);
   await page.getByText("Try a practice circle with bots").click();
   await press("Start offline practice");
+  const practice = page.getByRole("slider",{name:"Practice discount"});
+  await practice.press("ArrowUp");
+  assert.equal(await practice.getAttribute("aria-valuetext"), "11%");
+  await practice.press("ArrowLeft");
+  assert.equal(await practice.getAttribute("aria-valuetext"), "10%");
   await press("Place practice bid");
   const bid = page.getByText("Your bid is 10%", { exact: true });
   await bid.waitFor();
@@ -93,7 +101,10 @@ try {
   await press("Change practice settings");
   await press("Discard and configure");
   await page.getByText("Set up your circle").waitFor();
-  await radio("3 members");
+  const five = page.getByRole("radio", {name:"5 members", checked:true});
+  await five.press("ArrowRight");
+  const three = page.getByRole("radio", {name:"3 members", checked:true});
+  assert(await three.evaluate(node=>node === document.activeElement));
   await radio("25");
   await radio("Random draw");
   await page.getByText("CHIT-3-25-DRAW",{exact:true}).waitFor();

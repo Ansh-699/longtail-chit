@@ -32,6 +32,17 @@ try {
     assert(await page.evaluate(()=>document.fonts.check("700 70px Outfit")));
     const frame = () => scene.evaluate(canvas=>canvas.toDataURL());
     await page.waitForFunction(()=>document.querySelector("canvas").getContext("2d").getImageData(300,230,1,1).data[3]>0);
+    const resized = await scene.evaluate(canvas => new Promise(resolve => {
+      const observer = new ResizeObserver(() => {
+        observer.disconnect();
+        resolve(canvas.getContext("2d").getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data[3]);
+      });
+      observer.observe(canvas);
+      canvas.style.width = "90%";
+    }));
+    assert(resized > 0, "Canvas must render within the resize frame");
+    await scene.evaluate(canvas => { canvas.style.width = "100%"; });
+    await page.waitForFunction(()=>document.querySelector("canvas").width === document.querySelector("canvas").clientWidth);
     const still = await frame();
     await page.waitForTimeout(200);
     assert(still === await frame(), "Motion must stop with reduced motion enabled");
