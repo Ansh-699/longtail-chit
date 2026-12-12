@@ -10,7 +10,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: practice-apk-${{ github.ref }}
+  group: practice-apk-arm64-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -54,7 +54,9 @@ jobs:
         env:
           NODE_ENV: production
         run: |
-          ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon --max-workers=2
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a \
+            -Pandroid.enableMinifyInReleaseBuilds=false -Pandroid.enableShrinkResourcesInReleaseBuilds=false \
+            --no-daemon --max-workers=2
           cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/chit-practice-arm64.apk"
       - name: Verify package, signature and embedded JavaScript
         run: |
@@ -62,6 +64,11 @@ jobs:
           "$tools/apksigner" verify --verbose chit-practice-arm64.apk
           "$tools/aapt" dump badging chit-practice-arm64.apk > package-info
           grep -F "package: name='in.ansht.chit.practice'" package-info
+          "$tools/aapt" dump permissions chit-practice-arm64.apk > package-permissions
+          if grep -E 'android.permission.(CAMERA|POST_NOTIFICATIONS|RECORD_AUDIO|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE)' package-permissions; then
+            echo "The practice build requested a permission it does not need."
+            exit 1
+          fi
           unzip -p chit-practice-arm64.apk assets/index.android.bundle > "$RUNNER_TEMP/chit.bundle"
           test -s "$RUNNER_TEMP/chit.bundle"
           sha256sum chit-practice-arm64.apk

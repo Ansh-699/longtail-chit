@@ -7,6 +7,7 @@
       "output": "single"
     },
     "name": "Chit",
+    "icon": "./assets/icon.png",
     "slug": "chit",
     "version": "0.1.0",
     "android": {

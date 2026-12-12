@@ -73,6 +73,10 @@ A connected build reads its cluster, program, validator, public endpoints, mints
 
 The app uses two local file dependencies. Keep `../clients/chit` and the built `../../rollup-kit` available when installing from `mobile/`. A cloud build must include the sibling kit or fetch its pinned revision before installing. A checkout containing only this repo lacks that dependency. See the [runbook](../docs/runbook.md) for configured practice funding.
 
+## Android practice APK
+
+The [practice workflow](../.github/workflows/practice-apk.yml) sets `CHIT_PRACTICE_APK=1` and builds a release variant for ARM64 phones using the template test key. GitHub Actions checks the package name, signature and embedded JavaScript. The practice package omits the contribution widget and blocks camera, microphone, notification and external storage permissions. This variant skips release minification. Download and unzip the `chit-practice-arm64` artifact from a successful run. The separate `in.ansht.chit.practice` package opens the offline savings circle. Keep this test build out of store submissions. The connected app requires its own signing key and configuration.
+
 ## Not verified
 
-No APK has been built (no Android SDK here; EAS needs the owner's Expo account), so nothing has run on a device: Mobile Wallet Adapter, Privy's sign-in, the session key on Hermes, the camera, notifications and the widget. In Privy's dashboard, Solana wallet login and Solana embedded wallets are still off, and `in.ansht.chit` must be added as an allowed native app id.
+Mobile Wallet Adapter, Privy's sign-in, the session key on Hermes, the camera, notifications and the widget still need physical device testing. In Privy's dashboard, Solana wallet login and Solana embedded wallets are still off, and `in.ansht.chit` must be added as an allowed native app id.

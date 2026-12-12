@@ -73,13 +73,17 @@ export default function RecordTab() {
         </View>
       )}
       <View style={[ui.card, { gap: 12 }]}>
-        <Text style={ui.title}>{summary.verified ? 'Verified Seeker' : 'Verify your Seeker'}</Text>
+        <Text style={ui.title}>
+          {previewOnly ? 'Sample record' : summary.verified ? 'Verified Seeker' : 'Verify your Seeker'}
+        </Text>
         <Text style={ui.text}>
-          {summary.canJoin
-            ? 'This record is eligible to join real circles.'
-            : record?.defaults
-              ? 'A default on this record prevents joining real circles.'
-              : 'Real circles require a verified Seeker Genesis Token.'}
+          {previewOnly
+            ? 'Practice cannot verify your Seeker or qualify you for a real circle.'
+            : summary.canJoin
+              ? 'This record is eligible to join real circles.'
+              : record?.defaults
+                ? 'A default on this record prevents joining real circles.'
+                : 'Real circles require a verified Seeker Genesis Token.'}
         </Text>
         {!previewOnly && !summary.verified && (
           <Button disabled={!!busy} label="Verify my Seeker" onPress={() => attempt(verify)} />

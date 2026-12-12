@@ -49,6 +49,8 @@ try {
   await page.getByText("12% off").waitFor();
   await page.goto(site+"/record");
   await page.getByText("100% on time").waitFor();
+  await page.getByText("Sample record", { exact: true }).waitFor();
+  assert.equal(await page.getByText(/Verified Seeker|eligible to join real circles/).count(), 0);
   await shot("record");
   await page.goto(site+"/settings");
   await page.getByText("Open practice").waitFor();

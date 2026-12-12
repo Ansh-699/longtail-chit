@@ -26,7 +26,9 @@ With Chrome installed, run `pnpm test:browser` from the repository root after in
 
 For an already running demo, use `SITE=http://127.0.0.1:8799 pnpm test:browser`. After a UI change, rebuild with `(cd mobile && CHIT_DEMO=1 pnpm exec expo export --platform web --output-dir dist/web)`. Set `CHIT_SCREENSHOTS=1` to refresh the screenshots. For Playwright Chromium use `pnpm exec playwright install chromium` and `CHROME_CHANNEL=chromium pnpm test:browser`.
 
-The program has run locally. Devnet, private TEE, release APK and Seeker hardware checks remain open.
+### Android practice build
+
+The [Chit practice APK workflow](.github/workflows/practice-apk.yml) builds an ARM64 Android app named **Chit Practice** with the Expo template test key. Its artifact is `chit-practice-arm64`. It starts in offline practice and uses the separate package `in.ansht.chit.practice`. No wallet, Firebase project, program address or Privy app is configured. Use this build only to try simulated circles. Signing for distribution, connected devnet tests, private rollup tests and hands-on Seeker verification remain open.
 
 ## Screenshots
 
@@ -34,7 +36,7 @@ The program has run locally. Devnet, private TEE, release APK and Seeker hardwar
 | --- | --- | --- |
 | ![The Circles tab: a 100 USD circle in round 2 of 3, its next contribution in USDC, a countdown and the member's balance](docs/screenshots/circles.png) | ![A circle with round 2 open: seats, balance, the bid slider with what the bidder would receive, and what the bid keeps private](docs/screenshots/circle-bidding.png) | ![The Record tab: one circle finished, three rounds paid on time, no defaults](docs/screenshots/record.png) |
 
-Fixture data, not a cluster: these are the app's real screens (`mobile/src/app`), built for the web with `pnpm demo:web` in `mobile/` and photographed with headless Chrome. They render accounts the Chit program wrote in its LiteSVM tests (`clients/chit/fixtures/chit.json`) with their times moved to the present; the middle one also opens round 2 for the fixture's second member, as `tick` would. The prices are the fixture's (1 USDC a dollar). The Android app itself has not been built into an APK or run on a device.
+Fixture data, not a cluster: these are the app's real screens (`mobile/src/app`), built for the web with `pnpm demo:web` in `mobile/` and photographed with headless Chrome. They render accounts the Chit program wrote in its LiteSVM tests (`clients/chit/fixtures/chit.json`) with their times moved to the present; the middle one also opens round 2 for the fixture's second member, as `tick` would. The prices are the fixture's (1 USDC a dollar). These images come from the web export. Physical device testing remains open.
 
 ## The parts
 
@@ -45,7 +47,7 @@ Fixture data, not a cluster: these are the app's real screens (`mobile/src/app`)
 | Service `chitd` (Rust, on feed-kit) | `services/chitd` | Unit tests and mock RPC coverage for four funded practice joins. CoinGecko calls checked live. Cluster operation remains unverified |
 | Worker (Cloudflare) | `worker` | Handlers tested; every route answered on a local workerd; never deployed |
 | App logic | `mobile/core` | Type-checked and tested without Expo, on the workspace's install and on the app's, both `@solana/kit` 8.6.0 |
-| App (Expo Router, Android) | `mobile/` | Started from Solana Mobile's official `expo-kit-pinocchio` template; installed, type-checked, linted, its Android JavaScript bundle built and scanned for keys; screens rendered on the web for the screenshots; no APK, never on a device |
+| App (Expo Router, Android) | `mobile/` | Started from Solana Mobile's official `expo-kit-pinocchio` template; installed, type-checked, linted, its Android JavaScript bundle built and scanned for keys; screens rendered on the web for the screenshots; a separate practice APK workflow, no physical device test |
 | End-to-end script | `scripts/local-e2e.mjs` | Run on MagicBlock's own validators on this machine (11 Dec, round 5): a whole circle passes with sealed bids (48 of 48 checks), with commit and reveal (44 of 44) and on Hydra's crank (54 of 54 sealed, 50 of 50 commit and reveal), a stranger funding every address the rollup makes before it does |
 
 ## The Android app and its template
@@ -63,6 +65,12 @@ The template's files were taken from that commit unchanged except for the CLI's 
 The connected app keeps circles separate for each wallet. **Find circles on Solana** restores circles from that wallet’s receipts. **Settings** lists one-tap keys, their expiry and actions to revoke them or recover rent. Both lists require a Solana RPC that supports filtered `getProgramAccounts` requests. The app can register push notifications, save a local reminder and pin the next due date to the home screen.
 
 A circle shows the withdrawal amount awaiting a commit separately from what is available to **Collect**. After final payouts, members can recover receipt rent and the organiser can close the circle to recover its rent. See [wallet recovery](docs/runbook.md#wallet-recovery).
+
+### Guaranteeing a member
+
+A wallet without a seat or receipt can open an invitation while the circle is forming and choose **Guarantee a member**. Select a seat, check the full member address and enter the maximum amount to cover. **Review guarantee** shows the amount and risk before any transfer. Confirm in the app and approve the transaction in the wallet. The program checks that the member still occupies that seat and that the seat has no guarantor. If the transaction result is unclear, reopen the invitation to check the receipt.
+
+**The guarantor can lose the entire amount.** The vault uses it for unpaid contributions and late fees after the member’s balance, stake and held payout run out. The guarantor has no claim to the pot, interest or repayment from the member through Chit. The amount is locked until the member leaves, the circle is cancelled or the circle finishes. Any unused balance is payable to the guarantor’s wallet. Network fees and receipt rent also apply.
 
 ## How it works
 
@@ -105,7 +113,7 @@ export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
 # 2. The program
 cargo test -p chit --lib                                        # 42: the settlement maths on the host
 cargo build-sbf --manifest-path programs/chit/Cargo.toml --features bpf-entrypoint --sbf-out-dir target/deploy
-REQUIRE_REAL_DLP=1 cargo test -p chit --features runtime-tests  # 134 in all, against the built chit.so
+REQUIRE_REAL_DLP=1 cargo test -p chit --features runtime-tests  # 135 in all, against the built chit.so
 
 # 3. The service
 cargo test -p chitd                                             # 41, and 2 live ones ignored
@@ -113,7 +121,7 @@ cargo test -p chitd                                             # 41, and 2 live
 # 4. TypeScript: the client, the Worker, the app's logic
 pnpm install
 pnpm -r typecheck
-pnpm -r test                                                    # client 64, Worker 44 (+2 live, skipped), app logic 69
+pnpm -r test                                                    # client 65, Worker 44 (+2 live, skipped), app logic 72
 
 # 5. The Worker on a local workerd (no key needed: the keyless API answers /v1/units)
 pnpm --filter chit-worker dev                                   # http://127.0.0.1:8787/v1/units
@@ -123,7 +131,7 @@ pnpm --filter chit-worker dev                                   # http://127.0.0
 #    app's own @solana/kit 8
 (cd mobile && pnpm install && pnpm typecheck && pnpm lint:check && pnpm format:check && pnpm export:android)
 bash scripts/bundle-scan.sh mobile/dist/android
-pnpm test:mobile:app                                            # 69, on mobile/node_modules
+pnpm test:mobile:app                                            # 72, on mobile/node_modules
 
 # 7. The web demo the screenshots come from
 (cd mobile && pnpm demo:web)                                    # http://127.0.0.1:8799/ and /circle/<address>?bidding
@@ -209,7 +217,7 @@ It is built on [rollup-kit](../rollup-kit), a sibling repository written in the 
 
 ## What is verified and what is not
 
-On 12 Dec 2026 the program suite passed 134 tests against the built SBF with the real delegation program required. Service tests passed 41, client tests 64, Worker tests 44 and mobile logic 69 on each install. The service tests include a mock RPC receiving all four bots’ funded joins. Both devnet modes were dry runs. All four read-only CoinGecko integration tests passed, two in the service and two in the Worker. Headless Chrome completed both a five-seat auction and a three-seat draw with `pnpm test:browser`. It verified unique winners, exact totals, mid-bid recovery and replay in the web export and the extracted offline archive. Local Android JavaScript and demo web exports passed the bundle scan.
+On 12 Dec 2026 the program suite passed 135 tests against the built SBF with the real delegation program required. Service tests passed 41, client tests 65, Worker tests 44 and mobile logic 72 on each install. The 40 ABI fixtures now include a first guarantee bound to the reviewed member and a separate top-up. LiteSVM checks that changing the seat’s occupant or repeating the first guarantee leaves the vault unchanged. The service tests include a mock RPC receiving all four bots’ funded joins. Both devnet modes were dry runs. All four read-only CoinGecko integration tests passed, two in the service and two in the Worker. Headless Chrome completed both a five-seat auction and a three-seat draw with `pnpm test:browser`. It verified unique winners, exact totals, mid-bid recovery and replay in the web export and the extracted offline archive. Local Android JavaScript and demo web exports passed the bundle scan.
 
 The table below records earlier local checks on 11 Dec 2026 unless dated otherwise.
 
@@ -244,7 +252,7 @@ Not verified, because it needs devnet, a key or a device:
 * The phone wallet's sign-and-send on a Seeker: what a real wallet answers, and whether one without `sign_and_send_transactions` answers "method not found" (-32601), as the protocol library would report it.
 * `chitd`'s loops (`runner.rs`, `main.rs`) against a cluster, its top-ups included; its login against the real private rollup endpoint.
 * The Worker deployed; Firebase; the two addresses that identify a Seeker Genesis Token (`worker/src/sgt.ts`), which are from memory of Solana Mobile's documentation and could not be checked without a cluster.
-* The Android app beyond its JavaScript: no APK (no Android SDK here; EAS needs an Expo account), no device. Mobile Wallet Adapter through `@wallet-ui/react-native-kit`, Privy's sign-in (Solana login and embedded wallets are still switched off in the Privy dashboard, and `in.ansht.chit` is not yet an allowed native app id), the session key on Hermes, the camera, notifications and the widget have never executed. The widget task handler and pin action are registered in code. Verification needs Android.
+* The connected Android app still needs a signed release and testing on a physical device. Mobile Wallet Adapter through `@wallet-ui/react-native-kit`, Privy's sign-in (Solana login and embedded wallets are still switched off in the Privy dashboard, and `in.ansht.chit` is not yet an allowed native app id), the session key on Hermes, the camera, notifications and the widget have never executed. The widget task handler and pin action are registered in code. Verification needs Android.
 
 
 Regulation: chit funds are regulated in India (state sanction, caps on the discount). This ships as a tool for private groups; take advice before any launch there.

@@ -65,6 +65,12 @@ All `repr(C)`, padded by hand, with rollup-kit's header (`disc [8], version, bum
 
 Errors are `0x7000..0x7018`; rollup-kit's `0x6B00..0x6B0A` pass through (`0x6B0A`, `AddressTaken`: someone funded the address at that nonce; send again with another). `clients/chit/src/errors.ts` has a sentence for each.
 
+## First guarantee
+
+Opcode 5 accepts the original `seat: u8` and `amount: u64` fields. The mobile client appends the 32-byte public key of the member reviewed in the invitation. In that form, the program checks that the selected seat is active, its member still matches and its guarantor is empty before creating a receipt or transferring tokens. An approval cannot follow a new occupant into the same seat, and repeating it while a guarantee exists cannot top it up. Older program builds reject the extra bytes. The app never retries using the shorter payload.
+
+The shorter payload remains available to clients intentionally guaranteeing a seat by index or adding to an existing guarantee. It does not bind the member. The mobile flow uses the extended form only. `runtime_circle.rs` covers a seat changing hands during review, duplicate funding, accepted top-ups, leaving and refund recovery. `abi_fixtures.rs` records both payloads.
+
 ## A round
 
 ```
