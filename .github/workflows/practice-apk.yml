@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       apk_run:
-        description: Successful main-branch APK run to retest. Leave blank for a fresh build.
+        description: Verified main-branch APK build to retest. Leave blank for a fresh build.
         type: string
         required: false
   push:
@@ -21,7 +21,7 @@ concurrency:
 jobs:
   practice:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 55
     env:
       CI: "1"
       EXPO_NO_TELEMETRY: "1"
@@ -72,7 +72,8 @@ jobs:
         env:
           NODE_ENV: production
         run: |
-          ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a \
+          # Android ARM translation needs extracted libraries on x86 hosts.
+          ./gradlew :app:assembleRelease -Pexpo.useLegacyPackaging=true -PreactNativeArchitectures=arm64-v8a \
             -Pandroid.enableMinifyInReleaseBuilds=false -Pandroid.enableShrinkResourcesInReleaseBuilds=false \
             --no-daemon --max-workers=2
           cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/chit-practice-arm64.apk"
@@ -87,6 +88,11 @@ jobs:
             echo "The practice build requested a permission it does not need."
             exit 1
           fi
+          python3 - <<'PYTHON'
+          import zipfile
+          with zipfile.ZipFile("chit-practice-arm64.apk") as apk:
+              assert apk.getinfo("lib/arm64-v8a/libreactnative.so").compress_type == zipfile.ZIP_DEFLATED
+          PYTHON
           unzip -p chit-practice-arm64.apk assets/index.android.bundle > "$RUNNER_TEMP/chit.bundle"
           test -s "$RUNNER_TEMP/chit.bundle"
           sha256sum chit-practice-arm64.apk
