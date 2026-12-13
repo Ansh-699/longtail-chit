@@ -1,4 +1,5 @@
 import '../global.css'
+import { Platform } from 'react-native'
 
 import { PrivyProvider } from '@privy-io/expo'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -24,7 +25,16 @@ const queryClient = new QueryClient()
 export const unstable_settings = { initialRouteName: '(tabs)' }
 
 export default function Layout() {
-  if (offlineOnly) return <PracticeCircle />
+  if (offlineOnly) {
+    if (Platform.OS !== 'android') return <PracticeCircle />
+    return (
+      <QueryClientProvider client={queryClient}>
+        <MobileWalletProvider cluster={networks[0]} identity={identity}>
+          <PracticeCircle walletPlans />
+        </MobileWalletProvider>
+      </QueryClientProvider>
+    )
+  }
   return <ConnectedLayout />
 }
 

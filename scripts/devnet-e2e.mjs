@@ -4,7 +4,7 @@
 // reference values, a funded keypair, and the practice mint with the
 // keypair as mint and freeze authority. Run chitd with CHIT_REPORT_ONLY=1.
 //
-// Not run yet: there is no deployment.
+// See README for the hosted devnet commit-and-reveal run.
 import { generateKeyPairSigner } from "@solana/kit";
 import { addressBytes, computeUnitLimit, Data, instruction, newNonce, r, rs, TOKEN_PROGRAM_ID, topUp, transferInstruction, w, withFreshNonce, ZERO_ADDRESS } from "rollup-kit-web";
 

@@ -1,3 +1,4 @@
+import { WalletPlan } from './WalletPlan.tsx'
 import React, { useEffect, useRef, useState } from 'react'
 import { ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native'
 import Svg, { Path } from 'react-native-svg'
@@ -304,7 +305,13 @@ function PracticeLedger({ game, rate }: { game: Practice; rate?: UnitPrice }) {
   )
 }
 
-export default function PracticeCircle({ intent = 'start' }: { intent?: 'start' | 'create' | 'join' }) {
+export default function PracticeCircle({
+  intent = 'start',
+  walletPlans = false,
+}: {
+  walletPlans?: boolean
+  intent?: 'start' | 'create' | 'join'
+}) {
   const { width } = useWindowDimensions()
   const [game, setGame] = useState<Practice | null>(null)
   const [setup, change] = useState(DEFAULT)
@@ -316,6 +323,7 @@ export default function PracticeCircle({ intent = 'start' }: { intent?: 'start' 
   const [reset, confirmReset] = useState(false)
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null)
   const writes = useRef(Promise.resolve())
+  const [savedGame, setSavedGame] = useState<Practice | null>(null)
   useEffect(() => {
     let active = true
     void store
@@ -346,6 +354,7 @@ export default function PracticeCircle({ intent = 'start' }: { intent?: 'start' 
     if (!loaded || warning) return
     writes.current = writes.current
       .then(() => (game ? store.setItem(KEY, JSON.stringify(game)) : store.deleteItem(KEY)))
+      .then(() => setSavedGame(game))
       .catch(() => setWarning('Unable to save on this device. Keep the app open to finish.'))
   }, [game, loaded, warning])
 
@@ -632,7 +641,11 @@ export default function PracticeCircle({ intent = 'start' }: { intent?: 'start' 
                           />
                           {game.bid !== null && (
                             <Text accessibilityLiveRegion="polite" style={[ui.muted, { textAlign: 'center' }]}>
-                              Your bid is {game.bid / 100}%
+                              {savedGame === game
+                                ? `Your bid is ${game.bid / 100}%`
+                                : warning
+                                  ? 'Bid not saved'
+                                  : 'Saving your bid…'}
                             </Text>
                           )}
                         </>
@@ -672,13 +685,14 @@ export default function PracticeCircle({ intent = 'start' }: { intent?: 'start' 
                 </View>
               </View>
             )}
+            {!game && walletPlans && <WalletPlan setup={setup} change={change} rate={rate} />}
             {!game && (
               <View style={!landing && { marginTop: 26 }}>
                 <CircleRules setup={setup} wide={wide} />
               </View>
             )}
             <Text style={[ui.muted, { textAlign: 'center', marginTop: 16 }]}>
-              Each credit represents one simulated USDC. Rates only convert the display. Results stay on this device.
+              Each credit represents one simulated USDC. Practice results stay on this device.
             </Text>
           </>
         )}

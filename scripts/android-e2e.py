@@ -14,8 +14,17 @@ def shell(*args):
 
 
 def restart():
+    # A user leaving the activity gives the OS a chance to flush pending writes.
+    shell("input", "keyevent", "KEYCODE_HOME")
+    time.sleep(1)
     shell("am", "force-stop", PACKAGE)
     shell("am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
+
+
+def authorize_demo():
+    # Scope approval to the disposable Fake Wallet package installed by CI.
+    wallet = "com.solana.mobilewalletadapter.fakewallet"
+    device(packageName=wallet, resourceId=wallet + ":id/btn_authorize").click(timeout=30)
 
 
 def visible(label, tap=False):
@@ -44,12 +53,15 @@ def visible(label, tap=False):
             # Some phones expose only the visible slice of a React Native ScrollView.
             buttons = [n.get("content-desc", "") for n in tree.iter("node")
                        if n.get("package") == PACKAGE and n.get("class") == "android.widget.Button"]
+            statuses = [n.get("text", "").split(".")[0][:64] for n in tree.iter("node")
+                        if n.get("text", "").startswith(("Unable to save", "Saved practice", "Signature not verified", "Could not", "Saving your bid", "Open a Mobile Wallet"))]
+            print("Status", statuses, flush=True)
             print("Looking for", label, "package", device.app_current()["package"], "controls", [re.sub(r"[0-9.,]+", "#", b)[:45] for b in buttons[:10]], flush=True)
             if label == "Place practice bid" and "Start practice" in buttons and not attempts:
                 device(description="Start practice").click_exists(timeout=0.3)
             else:
                 width, height = device.window_size()
-                up = label.startswith(("Round ", "You paid", "Circle complete")) != bool(attempts % 3 == 2)
+                up = label.startswith(("Round ", "You paid", "Circle complete", "Start practice", "Disconnect")) != bool(attempts % 3 == 2)
                 start, end = (0.26, 0.72) if up else (0.72, 0.26)
                 device.swipe(width // 2, int(height * start), width // 2, int(height * end), 0.35)
             attempts += 1
@@ -67,6 +79,13 @@ device = u2.connect()
 device.jsonrpc.setConfigurator({"waitForIdleTimeout": 0, "waitForSelectorTimeout": 0})
 restart()
 visible("Live rates")
+visible("Connect Solana wallet", tap=True)
+authorize_demo()
+visible("Sign proposal", tap=True)
+authorize_demo()
+visible("Signature verified")
+visible("Share proposal")
+visible("Disconnect", tap=True)
 visible("Start practice", tap=True)
 visible("Place practice bid", tap=True)
 visible("Your bid is 10%")

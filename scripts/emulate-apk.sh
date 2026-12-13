@@ -38,6 +38,11 @@ adb shell getprop ro.product.cpu.abilist | grep arm64-v8a
 for key in animator_duration_scale window_animation_scale transition_animation_scale; do
   adb shell settings put global "$key" 0
 done
+# Only the official Solana Mobile Fake Wallet is installed on this disposable AVD.
+fake="$RUNNER_TEMP/fakewallet-v1-debug.apk"
+curl -fsSL --retry 3 'https://github.com/solana-mobile/mobile-wallet-adapter/releases/download/%40solana-mobile/wallet-standard-mobile%400.7.2/fakewallet-v1-debug.apk' -o "$fake"
+echo "fef985bb36a33b1952504b6be3c7c8b16acc61deeed6dcd151f9d72f5685d150  $fake" | sha256sum -c -
+adb install -t "$fake"
 adb install -t chit-practice-arm64.apk
 python3 -m pip install --quiet uiautomator2==3.11.1
 python3 chit/scripts/android-e2e.py || { adb logcat -d -s AndroidRuntime:E ReactNativeJS:E; exit 1; }

@@ -19,7 +19,11 @@ module.exports = ({ config }) => {
     config.plugins = config.plugins.filter((plugin) => !liveOnly.includes(Array.isArray(plugin) ? plugin[0] : plugin))
     delete config.android.googleServicesFile
     delete config.android.intentFilters
-    config.extra = { cluster: 'solana:devnet', l1RpcUrl: 'https://api.devnet.solana.com' }
+    config.extra = {
+      cluster: 'solana:devnet',
+      l1RpcUrl: 'https://api.devnet.solana.com',
+      programId: '88bkScXT2iBrrxqXhAREdpYgS3wCRhqQ1saKTsuYZvyx',
+    }
     return config
   }
   const firebase = process.env.GOOGLE_SERVICES_JSON || config.android.googleServicesFile
