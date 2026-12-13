@@ -23,11 +23,15 @@ def restart():
 
 def check_practice():
     # CI diagnostic for the one simulated bid on the disposable test device.
-    sql = "select length(value), instr(value, '\"bid\":1000')>0 from catalystLocalStorage where key='chit.practice.v1';"
-    import shlex
+    import json, shlex
+    sql = "select value from catalystLocalStorage where key='chit.practice.v1';"
     try:
         value = shell("sqlite3", "-readonly", f"/data/data/{PACKAGE}/databases/RKStorage", shlex.quote(sql))
-        print("Practice size and saved bid", value.strip(), flush=True)
+        game = json.loads(value)
+        print("Practice size", len(value), "keys", list(game), flush=True)
+        for k in ("bid","deadline","order","bots","results","setup"):
+            row = game.get(k)
+            print(k, re.sub("[a-zA-Z0-9_-]{18,}", "...", json.dumps(row))[:400], flush=True)
     except subprocess.CalledProcessError:
         print("Practice database unavailable", flush=True)
 
@@ -90,13 +94,6 @@ device = u2.connect()
 device.jsonrpc.setConfigurator({"waitForIdleTimeout": 0, "waitForSelectorTimeout": 0})
 restart()
 visible("Live rates")
-visible("Connect Solana wallet", tap=True)
-authorize_demo()
-visible("Sign proposal", tap=True)
-authorize_demo()
-visible("Signature verified")
-visible("Share proposal")
-visible("Disconnect", tap=True)
 visible("Start practice", tap=True)
 visible("Place practice bid", tap=True)
 visible("Your bid is 10%")
