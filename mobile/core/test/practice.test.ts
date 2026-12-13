@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { advance, begin, credits, earnings, PERIOD, POT, SEATS, restorePractice, parsePracticeCode, practiceCode, DEFAULT, potOf, PRACTICE_DUES, PRACTICE_SEATS } from "../practice.ts";
+import { equivalent, freshRates, preview, advance, begin, credits, earnings, PERIOD, POT, SEATS, restorePractice, parsePracticeCode, practiceCode, DEFAULT, potOf, PRACTICE_DUES, PRACTICE_SEATS } from "../practice.ts";
+import { UNITS } from "../model.ts";
 
 it("displays the exact received credits and net change, including fractional dividends", () => {
   const { total } = earnings([1000, 1200, 1300, 1400, 0].map((discount, winner) => ({ winner, discount })));
@@ -51,4 +52,27 @@ it("restores a legacy circle and rejects malformed saves",()=>{
   for(const changes of [{order:[0,0,1,2,3]},{bots:[]},{bid:4000},{deadline:null},{results:[{winner:8,discount:0}]}]){
     expect(()=>restorePractice(JSON.stringify({...game,...changes}))).toThrow();
   }
+});
+
+it("uses one fresh five-unit quote for contributions, discounts, shares and receipts", () => {
+  const rates = {
+    asOf: 1000, attribution: [],
+    units: UNITS.map((unit, index) => ({...unit, usdcPerUnit: [1, 1 / 84, 1 / 1500, 100, 60000][index]})),
+  };
+  expect(freshRates(rates, 1299)).toBe(true);
+  for (const at of [969, 1300]) expect(freshRates(rates, at)).toBe(false);
+  expect(freshRates({...rates, units: rates.units.slice(1)}, 1000)).toBe(false);
+  expect(freshRates({...rates, units: [...rates.units].reverse()}, 1000)).toBe(false);
+  for (const price of [0, -1, Infinity, NaN, 1e-16]) {
+    const bad = structuredClone(rates);
+    bad.units[0].usdcPerUnit = price;
+    expect(freshRates(bad, 1000)).toBe(false);
+  }
+  const [, inr, , gold, btc] = rates.units;
+  const bid = preview(1000, 0);
+  expect([POT, bid.now, bid.held, bid.share].map(v => equivalent(v, inr))).toEqual(
+    ["4,200.00 INR", "1,890.00 INR", "1,890.00 INR", "105.00 INR"]);
+  expect(equivalent(-125_000n, inr)).toBe("-10.50 INR");
+  expect(equivalent(POT, gold)).toBe("0.500000 g gold");
+  expect(equivalent(1_000_000n, btc)).toBe("0.00001667 BTC");
 });

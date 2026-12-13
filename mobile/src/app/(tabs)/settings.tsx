@@ -28,9 +28,9 @@ export default function Settings() {
       <ScrollView style={ui.screen} contentContainerStyle={ui.content}>
         <View style={ui.hero}>
           <Text style={ui.light}>Device mode</Text>
-          <Text style={ui.figure}>Offline practice</Text>
+          <Text style={ui.figure}>Practice circles</Text>
           <Text style={ui.light}>
-            The sample wallet and record are read-only. Only practice rounds are saved in this browser.
+            The sample wallet and record are read-only. This browser saves your practice rounds and display currency.
           </Text>
         </View>
         <View style={[ui.card, { gap: 12 }]}>

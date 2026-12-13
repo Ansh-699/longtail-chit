@@ -76,7 +76,7 @@ export function Options<T extends string | number>({
           style={({ pressed }) => ({
             flexGrow: 1,
             minHeight: 44,
-            paddingHorizontal: 10,
+            paddingHorizontal: items.length > 4 ? 3 : 10,
             alignItems: 'center',
             justifyContent: 'center',
             borderRadius: 12,

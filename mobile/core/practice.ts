@@ -1,7 +1,8 @@
-/** Offline only. Every seat starts with all dues prepaid. The client
+/** Practice only. Every seat starts with all dues prepaid. The client
  * computes payouts, holdbacks and dividends exactly as for a real circle. */
 import { previewBid } from "chit-client";
-import { money, units } from "./model.ts";
+import { money, units, UNITS } from "./model.ts";
+import type { Units, UnitPrice } from "./worker.ts";
 
 export const SEATS = ["You", "Mira", "Kai", "Dev", "Nia"];
 export const DUE = 10_000_000n;
@@ -112,4 +113,24 @@ export function earnings(results: Result[], seat = 0, setup = DEFAULT) {
     } else total += paid.share;
   }
   return { total, held, available: total - held };
+}
+
+// Market equivalents are display values only. All practice accounting stays in credit atoms.
+export function freshRates(data: Units | null, now: number): data is Units {
+  return !!data && Number.isSafeInteger(data.asOf) && data.asOf <= now + 30 && now - data.asOf < 300
+    && Array.isArray(data.units) && data.units.length === UNITS.length && UNITS.every(({ slot, code }) => {
+      const rate = data.units[slot];
+      return rate?.slot === slot && rate.code === code && Number.isFinite(rate.usdcPerUnit)
+        && rate.usdcPerUnit >= 1e-9 && rate.usdcPerUnit <= 1e12;
+    });
+}
+
+/** Prices are USDC per unit. One simulated credit represents one USDC. */
+export function equivalent(atoms: bigint, rate: UnitPrice, quote = false): string {
+  const amount = Number(atoms) / 1e6 / rate.usdcPerUnit;
+  const places = rate.code === "BTC" ? 8 : rate.code === "XAU-G" ? 6 : quote ? 4 : 2;
+  const value = Math.abs(amount) > 0 && Math.abs(amount) < 10 ** -places
+    ? (amount < 0 ? "−" : "") + "<" + (10 ** -places).toFixed(places)
+    : amount.toLocaleString("en-US", { minimumFractionDigits: places, maximumFractionDigits: places });
+  return value + " " + (rate.code === "XAU-G" ? "g gold" : rate.code);
 }

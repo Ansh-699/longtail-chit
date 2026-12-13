@@ -49,6 +49,11 @@ describe("attribution", () => {
     }
   });
 
+  it("credits CoinGecko on the shared practice rates panel", () => {
+    expect(source("src/lib/PracticeCircle.tsx")).toContain("<PracticeRates ");
+    expect(source("src/lib/PracticeRates.tsx")).toContain("<Attribution />");
+  });
+
   it("is on the home screen widget, which shows the next contribution", () => {
     const widget = source("src/widgets/NextDue.tsx");
     expect(widget).toContain("text={ATTRIBUTION.coingecko.text}");

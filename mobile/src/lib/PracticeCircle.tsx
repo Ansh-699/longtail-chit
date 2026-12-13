@@ -9,6 +9,7 @@ import {
   credits,
   DEFAULT,
   earnings,
+  equivalent,
   parsePracticeCode,
   PERIOD,
   potOf,
@@ -21,6 +22,8 @@ import {
   type Practice,
   type Setup,
 } from '../../core/practice.ts'
+import type { UnitPrice } from '../../core/worker.ts'
+import { PracticeRates, usePracticeRates } from './PracticeRates.tsx'
 import { countdown } from '../../core/model.ts'
 import { Bar, Button } from './parts.tsx'
 import { DiscountSlider, Options, Seats, ShareCode } from './controls.tsx'
@@ -43,7 +46,7 @@ function PracticeHeader({ compact }: { compact: boolean }) {
         <Text style={[ui.headline, { fontSize: compact ? 27 : 33, letterSpacing: -1.1 }]}>Chit</Text>
       </View>
       <View style={[ui.row, { gap: 16 }]}>
-        {!compact && <Text style={ui.muted}>Simulated credits only</Text>}
+        {!compact && <Text style={ui.muted}>No real funds</Text>}
         <View
           style={[
             ui.row,
@@ -62,7 +65,7 @@ function PracticeHeader({ compact }: { compact: boolean }) {
           >
             <Path d="M10 1.5Q14 4 17 4V9Q17 15 10 18.5Q3 15 3 9V4Q6 4 10 1.5Z M7.2 9.6L9.3 11.6L13.2 7.8" />
           </Svg>
-          <Text style={[ui.muted, { fontWeight: '600', color: '#5027BB' }]}>Offline practice</Text>
+          <Text style={[ui.muted, { fontWeight: '600', color: '#5027BB' }]}>Practice credits</Text>
         </View>
       </View>
     </View>
@@ -210,7 +213,7 @@ function SeatMarker({ id }: { id: number }) {
   return <View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: seatsPalette[id] }} />
 }
 
-function PracticeLedger({ game }: { game: Practice }) {
+function PracticeLedger({ game, rate }: { game: Practice; rate?: UnitPrice }) {
   const { setup, results } = game
   const [section, select] = useState<'Rounds' | 'Members'>('Rounds')
   return (
@@ -229,7 +232,10 @@ function PracticeLedger({ game }: { game: Practice }) {
           {results.length === 0 ? (
             <Text style={ui.muted}>Each round will show a winner, payout and your share.</Text>
           ) : (
-            <Text style={ui.title}>Round history</Text>
+            <>
+              <Text style={ui.title}>Round history</Text>
+              {rate && <Text style={ui.muted}>Estimates use the displayed rate for all rounds.</Text>}
+            </>
           )}
           {results.map((row, i) => {
             const payout = preview(row.discount, i, setup)
@@ -249,6 +255,12 @@ function PracticeLedger({ game }: { game: Practice }) {
                     ? `You received ${credits(payout.now)} · ${credits(payout.held)} held`
                     : `Your dividend +${credits(payout.share)} credits`}
                 </Text>
+                {rate && (
+                  <Text style={ui.muted}>
+                    Payout ≈ {equivalent(payout.payout, rate)} · Your share ≈{' '}
+                    {equivalent(row.winner === 0 ? payout.now : payout.share, rate)}
+                  </Text>
+                )}
               </View>
             )
           })}
@@ -340,6 +352,9 @@ export default function PracticeCircle({ intent = 'start' }: { intent?: 'start' 
   const results = game?.results ?? []
   const round = results.length
   const finished = round === setup.seats
+  const rates = usePracticeRates(now, game && !finished ? round : null)
+  const { rate } = rates
+  const panel = <PracticeRates rates={rates} setup={setup} />
   const won = results.some((r) => r.winner === 0)
   const { available, held, total } = earnings(results, 0, setup)
   const bid = preview(discount, round, setup)
@@ -384,7 +399,7 @@ export default function PracticeCircle({ intent = 'start' }: { intent?: 'start' 
   const actionBar = (
     <View style={{ gap: 12, flexDirection: width >= 1070 && landing ? 'row' : 'column', flexWrap: 'wrap' }}>
       <Button
-        label={game ? 'Practice again' : 'Start offline practice'}
+        label={game ? 'Practice again' : 'Start practice'}
         onPress={start}
         icon={
           <Svg width={17} height={17} viewBox="0 0 18 18">
@@ -465,11 +480,11 @@ export default function PracticeCircle({ intent = 'start' }: { intent?: 'start' 
                   <Text
                     style={{ color: color.muted, fontSize: wide ? 20 : 17, lineHeight: wide ? 30 : 24, maxWidth: 465 }}
                   >
-                    Try a savings circle with {setup.seats - 1} bots. You each put in {setup.credits} credits per round
-                    and win the pot once.
+                    Try a circle with {setup.seats - 1} bots. Each credit represents one simulated USDC. Everyone wins
+                    once.
                   </Text>
+                  {panel}
                   {actionBar}
-                  <Text style={ui.muted}>No wallet or real money needed.</Text>
                 </View>
                 <View style={{ width: wide ? '53%' : '100%' }}>{scene}</View>
               </View>
@@ -520,6 +535,13 @@ export default function PracticeCircle({ intent = 'start' }: { intent?: 'start' 
                             <Bar dark value={1 - remaining / PERIOD} label="Time elapsed this round" />
                           </>
                         )}
+                        {rate && (
+                          <Text style={ui.light}>
+                            {finished
+                              ? `Received ≈ ${equivalent(total, rate)} · Net ≈ ${equivalent(total - pot, rate)}`
+                              : `Pot ≈ ${equivalent(pot, rate)} · Free ≈ ${equivalent(available, rate)}`}
+                          </Text>
+                        )}
                       </View>
                       {scene}
                       {winner !== undefined && (
@@ -530,6 +552,7 @@ export default function PracticeCircle({ intent = 'start' }: { intent?: 'start' 
                           </Text>
                         </View>
                       )}
+                      {(wide || finished) && panel}
                       {finished && actionBar}
                     </>
                   ) : wide ? (
@@ -546,7 +569,10 @@ export default function PracticeCircle({ intent = 'start' }: { intent?: 'start' 
                   {!game && (
                     <>
                       <PracticeSetup setup={setup} change={change} />
-                      {actionBar}
+                      <View style={{ gap: 14 }}>
+                        {panel}
+                        {actionBar}
+                      </View>
                     </>
                   )}
                   {game && !finished && (
@@ -587,6 +613,15 @@ export default function PracticeCircle({ intent = 'start' }: { intent?: 'start' 
                             <Text style={ui.muted}>Each other member gets</Text>
                             <Text style={ui.number}>{credits(bid.share)}</Text>
                           </View>
+                          {rate && (
+                            <View style={[ui.rule, { gap: 4 }]}>
+                              <Text style={ui.muted}>Discount ≈ {equivalent(pot - bid.payout, rate)}</Text>
+                              <Text style={ui.number}>Take now ≈ {equivalent(bid.now, rate)}</Text>
+                              <Text style={ui.muted}>
+                                Held ≈ {equivalent(bid.held, rate)} · Each share ≈ {equivalent(bid.share, rate)}
+                              </Text>
+                            </View>
+                          )}
                           <Button
                             label={game.bid === null ? 'Place practice bid' : 'Update bid'}
                             disabled={remaining <= 0 || discount === game.bid}
@@ -611,7 +646,8 @@ export default function PracticeCircle({ intent = 'start' }: { intent?: 'start' 
                       />
                     </View>
                   )}
-                  {game && <PracticeLedger game={game} />}
+                  {game && !wide && !finished && <View style={{ marginBottom: 14 }}>{panel}</View>}
+                  {game && <PracticeLedger game={game} rate={rate} />}
                   {game && !finished && (
                     <View style={{ marginTop: 16, gap: 8 }}>
                       {reset && <Text style={ui.text}>Discard all practice bids and results on this device?</Text>}
@@ -642,7 +678,7 @@ export default function PracticeCircle({ intent = 'start' }: { intent?: 'start' 
               </View>
             )}
             <Text style={[ui.muted, { textAlign: 'center', marginTop: 16 }]}>
-              Practice uses prepaid, simulated credits. Your results stay on this device.
+              Each credit represents one simulated USDC. Rates only convert the display. Results stay on this device.
             </Text>
           </>
         )}
