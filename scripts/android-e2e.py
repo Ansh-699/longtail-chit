@@ -231,10 +231,41 @@ def enter(label, text):
 
 def approve(label):
     """Start a wallet request in the app, then approve it in the Fake Wallet."""
-    request = WALLET + ":id/btn_authorize"
-    retap(label, lambda: any(node.get("resource-id") == request for node in screen()))
+    def request():
+        return next((n for n in screen() if n.get("resource-id") == WALLET + ":id/btn_authorize"), None)
+
+    def closed(wait):
+        deadline = time.monotonic() + wait
+        while request() is not None:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.5)
+        return True
+
+    retap(label, lambda: request() is not None)
     print("PASS", label, flush=True)
-    device(packageName=WALLET, resourceId=request).click(timeout=30)
+    deadline = time.monotonic() + 30
+    while request() is None:
+        if time.monotonic() >= deadline:
+            raise RuntimeError("No wallet request on Android: " + label)
+        time.sleep(0.5)
+    # The wallet draws its screen before the request reaches it. A tap before then does nothing,
+    # so wait for the wording to settle and approve until the request closes.
+    for _ in range(4):
+        last, same, limit = None, 0, time.monotonic() + 10
+        while same < 3 and time.monotonic() < limit:
+            words = sorted(n.get("text", "") for n in screen() if n.get("package") == WALLET)
+            same = same + 1 if words == last else 1
+            last = words
+            time.sleep(0.5)
+        button = request()
+        if button is None:
+            return
+        touch(button)
+        if closed(8):
+            return
+        print("Repeating wallet approval", flush=True)
+    raise RuntimeError("The wallet kept its request on Android: " + label)
 
 
 def report():
