@@ -32,6 +32,10 @@ until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
   fi
   sleep 2
 done
+if [[ ${RUNNER_ENVIRONMENT:-} == github-hosted ]]; then
+  adb root
+  adb wait-for-device
+fi
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 adb shell getprop ro.product.cpu.abilist | grep arm64-v8a

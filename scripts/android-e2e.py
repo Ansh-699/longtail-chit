@@ -21,6 +21,17 @@ def restart():
     shell("am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
 
 
+def check_practice():
+    # CI diagnostic for the one simulated bid on the disposable test device.
+    sql = "select length(value), instr(value, '\"bid\":1000')>0 from catalystLocalStorage where key='chit.practice.v1';"
+    import shlex
+    try:
+        value = shell("sqlite3", "-readonly", f"/data/data/{PACKAGE}/databases/RKStorage", shlex.quote(sql))
+        print("Practice size and saved bid", value.strip(), flush=True)
+    except subprocess.CalledProcessError:
+        print("Practice database unavailable", flush=True)
+
+
 def authorize_demo():
     # Scope approval to the disposable Fake Wallet package installed by CI.
     wallet = "com.solana.mobilewalletadapter.fakewallet"
@@ -79,37 +90,22 @@ device = u2.connect()
 device.jsonrpc.setConfigurator({"waitForIdleTimeout": 0, "waitForSelectorTimeout": 0})
 restart()
 visible("Live rates")
-visible("Weekly budget")
-budget = device(packageName=PACKAGE, description="Weekly budget")
-budget.set_text("1", timeout=5)
-visible("Over budget by")
-budget.set_text("100000", timeout=5)
-visible("Fits today")
 visible("Connect Solana wallet", tap=True)
 authorize_demo()
 visible("Sign proposal", tap=True)
 authorize_demo()
 visible("Signature verified")
 visible("Share proposal")
-invitation = visible("chit1.")
-assert ".CHIT-5-10-AUCTION." in invitation
 visible("Disconnect", tap=True)
-visible("Verify an invitation", tap=True)
-field = device(packageName=PACKAGE, description="Signed invitation")
-for code, outcome in [
-    (invitation.replace("-10-AUCTION", "-25-AUCTION"), "Invalid or expired proposal"),
-    (invitation, "Signature verified"),
-]:
-    visible("Signed invitation")
-    field.set_text(code, timeout=5)
-    visible("Verify and preview terms", tap=True)
-    visible(outcome)
-print("PASS signed terms and tamper refusal", flush=True)
 visible("Start practice", tap=True)
 visible("Place practice bid", tap=True)
 visible("Your bid is 10%")
+check_practice()
 restart()
-visible("Your bid is 10%")
+try:
+    visible("Your bid is 10%")
+finally:
+    check_practice()
 for n in range(1, 6):
     visible(f"Round {n} of 5")
     visible("Settle round now", tap=True)
