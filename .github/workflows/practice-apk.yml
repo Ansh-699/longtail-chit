@@ -5,6 +5,7 @@ on:
     paths:
       - ".github/workflows/practice-apk.yml"
       - "mobile/**"
+      - "scripts/android-e2e.py"
       - "clients/chit/**"
 
 permissions:
@@ -72,6 +73,21 @@ jobs:
           unzip -p chit-practice-arm64.apk assets/index.android.bundle > "$RUNNER_TEMP/chit.bundle"
           test -s "$RUNNER_TEMP/chit.bundle"
           sha256sum chit-practice-arm64.apk
+      - name: Run the installed APK through a circle and two cold restarts
+        timeout-minutes: 12
+        run: |
+          sudo chown "$USER" /dev/kvm
+          image="system-images;android-34;google_apis;x86_64"
+          sdkmanager "emulator" "$image"
+          echo no | avdmanager create avd -n chit -k "$image" --force
+          "$ANDROID_HOME/emulator/emulator" -avd chit -no-window -no-snapshot -no-audio -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          timeout 240 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 2; done' || { tail -60 "$RUNNER_TEMP/emulator.log"; exit 1; }
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb shell getprop ro.product.cpu.abilist
+          adb install chit-practice-arm64.apk
+          python3 chit/scripts/android-e2e.py || { adb logcat -d -s AndroidRuntime:E ReactNativeJS:E; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: chit-practice-arm64
