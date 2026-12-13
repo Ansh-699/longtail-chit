@@ -19,6 +19,9 @@ export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
 export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
 mkdir -p "$ANDROID_AVD_HOME"
 echo no | avdmanager create avd -n chit -k "$image" -p "$ANDROID_AVD_HOME/chit.avd" --force
+# A hardware keyboard keeps the on-screen one from covering and moving the controls under test.
+sed -i '/^hw\.keyboard *=/d' "$ANDROID_AVD_HOME/chit.avd/config.ini"
+echo 'hw.keyboard=yes' >> "$ANDROID_AVD_HOME/chit.avd/config.ini"
 "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx chit
 adb start-server
 "$ANDROID_HOME/emulator/emulator" -avd chit -partition-size 2048 -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader -camera-back none -camera-front none > "$RUNNER_TEMP/emulator.log" 2>&1 &
@@ -38,6 +41,7 @@ adb shell getprop ro.product.cpu.abilist | grep arm64-v8a
 for key in animator_duration_scale window_animation_scale transition_animation_scale; do
   adb shell settings put global "$key" 0
 done
+adb shell settings put secure show_ime_with_hard_keyboard 0
 # Only the official Solana Mobile Fake Wallet is installed on this disposable AVD.
 fake="$RUNNER_TEMP/fakewallet-v1-debug.apk"
 curl -fsSL --retry 3 'https://github.com/solana-mobile/mobile-wallet-adapter/releases/download/%40solana-mobile/wallet-standard-mobile%400.7.2/fakewallet-v1-debug.apk' -o "$fake"
