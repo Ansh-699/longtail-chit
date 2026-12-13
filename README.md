@@ -38,7 +38,7 @@ For an already running demo, use `SITE=http://127.0.0.1:8799 pnpm test:browser`.
 
 ### Android wallet and practice build
 
-Use a test device and a test wallet. Verify the APK checksum before installing. The template test signature does not authenticate future updates. The Android 14 emulator run checked both sides of the weekly budget, signed a proposal with Solana Mobile Fake Wallet, rejected a changed contribution, verified the original terms, restored a bid, settled five rounds and reopened the completed circle after a second restart. Physical Seeker testing is still pending.
+Use a test device and a test wallet. Verify the APK checksum before installing. The template test signature does not authenticate future updates. The Android 14 emulator run checked both sides of the weekly budget, signed a proposal with Solana Mobile Fake Wallet, rejected a changed contribution, verified the original terms, restored a bid, settled five rounds and reopened the completed circle after a second restart. A [public run](https://github.com/Ansh-699/longtail-chit/actions/runs/49169019099) rebuilt the app from this repository and passed the same test. Physical Seeker testing is still pending.
 
 The Android app lets an organizer sign a weekly savings proposal through Mobile Wallet Adapter. This uses the native Expo kit from Solana Mobile. The [Android workflow](.github/workflows/practice-apk.yml) produces the ARM64 `in.ansht.chit.practice` test build. It uses the template test key and contains no server API key. Install the APK on Android with a compatible wallet. The official Solana Mobile Fake Wallet on an emulator is enough.
 
