@@ -39,4 +39,5 @@ for key in animator_duration_scale window_animation_scale transition_animation_s
   adb shell settings put global "$key" 0
 done
 adb install -t chit-practice-arm64.apk
+python3 -m pip install --quiet uiautomator2==3.11.1
 python3 chit/scripts/android-e2e.py || { adb logcat -d -s AndroidRuntime:E ReactNativeJS:E; exit 1; }

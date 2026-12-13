@@ -4,6 +4,8 @@ import subprocess
 import time
 import xml.etree.ElementTree as ET
 
+import uiautomator2 as u2
+
 PACKAGE = "in.ansht.chit.practice"
 
 
@@ -20,8 +22,7 @@ def visible(label, tap=False):
     deadline = time.monotonic() + 40
     while time.monotonic() < deadline:
         try:
-            shell("uiautomator", "dump", "/data/local/tmp/chit.xml")
-            tree = ET.fromstring(shell("cat", "/data/local/tmp/chit.xml"))
+            tree = ET.fromstring(device.dump_hierarchy())
         except (subprocess.SubprocessError, ET.ParseError):
             continue
         for node in tree.iter("node"):
@@ -44,6 +45,10 @@ def visible(label, tap=False):
 # Keep both the current round and its controls visible in the scroll view.
 shell("wm", "size", "1080x3000")
 shell("wm", "density", "320")
+# Android's shell dump waits for an idle interval longer than the
+# countdown's one-second tick. Read the active accessibility tree directly.
+device = u2.connect()
+device.jsonrpc.setConfigurator({"waitForIdleTimeout": 0, "waitForSelectorTimeout": 0})
 restart()
 visible("Live rates")
 visible("Start practice", tap=True)
