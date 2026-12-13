@@ -7,11 +7,25 @@ export PATH="$(dirname "$sdkmanager"):$ANDROID_HOME/platform-tools:$PATH"
 sudo chown "$USER" /dev/kvm
 image="system-images;android-34;google_apis;x86_64"
 sdkmanager "emulator" "$image"
-echo no | avdmanager create avd -n chit -k "$image" --force
+# Pin the same AVD directory for the Java manager and native emulator.
+export ANDROID_USER_HOME="$RUNNER_TEMP/android"
+export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+echo no | avdmanager create avd -n chit -k "$image" -p "$ANDROID_AVD_HOME/chit.avd" --force
+"$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx chit
 adb start-server
 "$ANDROID_HOME/emulator/emulator" -avd chit -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader -camera-back none -camera-front none > "$RUNNER_TEMP/emulator.log" 2>&1 &
+pid=$!
 trap 'adb emu kill || true' EXIT
-timeout 240 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 2; done' || { tail -60 "$RUNNER_TEMP/emulator.log"; exit 1; }
+deadline=$((SECONDS + 240))
+until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
+  if ! kill -0 "$pid" 2>/dev/null || (( SECONDS >= deadline )); then
+    tail -40 "$RUNNER_TEMP/emulator.log"
+    exit 1
+  fi
+  sleep 2
+done
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 adb shell getprop ro.product.cpu.abilist | grep arm64-v8a
