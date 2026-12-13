@@ -21,25 +21,16 @@ def restart():
     shell("am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
 
 
-def check_practice():
-    # CI diagnostic for the one simulated bid on the disposable test device.
-    import json, shlex
-    sql = "select value from catalystLocalStorage where key='chit.practice.v1';"
-    try:
-        value = shell("sqlite3", "-readonly", f"/data/data/{PACKAGE}/databases/RKStorage", shlex.quote(sql))
-        game = json.loads(value)
-        print("Practice size", len(value), "keys", list(game), flush=True)
-        for k in ("bid","deadline","order","bots","results","setup"):
-            row = game.get(k)
-            print(k, re.sub("[a-zA-Z0-9_-]{18,}", "...", json.dumps(row))[:400], flush=True)
-    except subprocess.CalledProcessError:
-        print("Practice database unavailable", flush=True)
-
-
 def authorize_demo():
     # Scope approval to the disposable Fake Wallet package installed by CI.
     wallet = "com.solana.mobilewalletadapter.fakewallet"
     device(packageName=wallet, resourceId=wallet + ":id/btn_authorize").click(timeout=30)
+
+
+def enter(field, text):
+    field.set_text(text, timeout=5)
+    if "mInputShown=true" in shell("dumpsys", "input_method"):
+        device.press("back")
 
 
 def visible(label, tap=False):
@@ -94,15 +85,37 @@ device = u2.connect()
 device.jsonrpc.setConfigurator({"waitForIdleTimeout": 0, "waitForSelectorTimeout": 0})
 restart()
 visible("Live rates")
+visible("Weekly budget")
+budget = device(packageName=PACKAGE, description="Weekly budget")
+enter(budget, "1")
+visible("Over budget by")
+enter(budget, "100000")
+visible("Fits today")
+visible("Connect Solana wallet", tap=True)
+authorize_demo()
+visible("Sign proposal", tap=True)
+authorize_demo()
+visible("Signature verified")
+visible("Share proposal")
+invitation = visible("chit1.")
+assert ".CHIT-5-10-AUCTION." in invitation
+visible("Disconnect", tap=True)
+visible("Verify an invitation", tap=True)
+field = device(packageName=PACKAGE, description="Signed invitation")
+for code, outcome in [
+    (invitation.replace("-10-AUCTION", "-25-AUCTION"), "Invalid or expired proposal"),
+    (invitation, "Signature verified"),
+]:
+    visible("Signed invitation")
+    enter(field, code)
+    visible("Verify and preview terms", tap=True)
+    visible(outcome)
+print("PASS signed terms and tamper refusal", flush=True)
 visible("Start practice", tap=True)
 visible("Place practice bid", tap=True)
 visible("Your bid is 10%")
-check_practice()
 restart()
-try:
-    visible("Your bid is 10%")
-finally:
-    check_practice()
+visible("Your bid is 10%")
 for n in range(1, 6):
     visible(f"Round {n} of 5")
     visible("Settle round now", tap=True)

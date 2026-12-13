@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { equivalent, freshRates, preview, advance, begin, credits, earnings, PERIOD, POT, SEATS, restorePractice, parsePracticeCode, practiceCode, DEFAULT, potOf, PRACTICE_DUES, PRACTICE_SEATS } from "../practice.ts";
 import { UNITS } from "../model.ts";
 
@@ -75,4 +75,16 @@ it("uses one fresh five-unit quote for contributions, discounts, shares and rece
   expect(equivalent(-125_000n, inr)).toBe("-10.50 INR");
   expect(equivalent(POT, gold)).toBe("0.500000 g gold");
   expect(equivalent(1_000_000n, btc)).toBe("0.00001667 BTC");
+});
+
+it("keeps a restorable shuffle and legal offers when Android random exceeds one", () => {
+  const random = vi.spyOn(Math, "random").mockReturnValue(1.5e19);
+  try {
+    for (const seats of PRACTICE_SEATS) {
+      const game = { ...begin(1234, { ...DEFAULT, seats }), bid: 1000 };
+      expect(restorePractice(JSON.stringify(game))).toEqual(game);
+    }
+  } finally {
+    random.mockRestore();
+  }
 });

@@ -46,15 +46,22 @@ export function credits(atoms: bigint): string {
   return atoms < 0n ? "-" + units(-atoms) : units(atoms);
 }
 
+// Some translated ARM64 Hermes builds return Math.random() values above 1.
+function draw(limit: number) {
+  const byte = new Uint8Array(1);
+  do { crypto.getRandomValues(byte); } while (byte[0] >= 256 - 256 % limit);
+  return byte[0] % limit;
+}
+
 export function begin(now: number, setup = DEFAULT): Practice {
   if (!supported(setup)) throw new Error("Invalid practice settings");
   const order = SEATS.slice(0, setup.seats).map((_, i) => i);
   for (let i = setup.seats - 1; i > 0; --i) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = draw(i + 1);
     [order[i], order[j]] = [order[j], order[i]];
   }
   // Generate the whole run once so resuming cannot reroll a round.
-  const bots = order.map(() => order.slice(1).map(() => Math.random() < 1 / 3 ? -1 : Math.floor(Math.random() * 30) * 100));
+  const bots = order.map(() => order.slice(1).map(() => draw(3) === 0 ? -1 : draw(30) * 100));
   return { setup, deadline: now + PERIOD, results: [], bots, order, bid: null };
 }
 
