@@ -65,9 +65,51 @@ def look(label, control=False):
     return match(screen(), label, control)
 
 
+def box(node):
+    return [int(n) for n in re.findall(r"\d+", node.get("bounds"))]
+
+
 def touch(node):
-    x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
+    x1, y1, x2, y2 = box(node)
     shell("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+
+
+def keys(nodes):
+    """Nodes of a keyboard that is on screen. A hidden keyboard has none."""
+    return [n for n in nodes if "inputmethod" in n.get("package", "")]
+
+
+def close_keyboard(wait=0):
+    """Close the keyboard a focused field opens. Left open, it covers the field and the controls below it."""
+    deadline = time.monotonic() + wait
+    while not keys(screen()):
+        if time.monotonic() >= deadline:
+            return
+        time.sleep(0.5)
+    # Back closes a keyboard that is on screen. Sent before it opens, Back would leave the app.
+    time.sleep(1)
+    print("Closing the keyboard", flush=True)
+    device.press("back")
+    for _ in range(12):
+        if not keys(screen()):
+            break
+        time.sleep(0.5)
+    if front() not in (PACKAGE, "unknown"):
+        print("Returning to the app after closing the keyboard", flush=True)
+        shell("am", "start", "-n", PACKAGE + "/.MainActivity")
+        time.sleep(2)
+
+
+def swipe(nodes, down):
+    """Drag the part of the page that is on screen, clear of any keyboard."""
+    spans = [box(n) for n in nodes if n.get("package") == PACKAGE and (n.get("text") or n.get("content-desc"))]
+    if not spans:
+        return
+    top, bottom = min(s[1] for s in spans), max(s[3] for s in spans)
+    width, height = device.window_size()
+    middle, reach = (top + bottom) // 2, min(int(height * 0.23), (bottom - top) * 2 // 5)
+    start, end = (middle + reach, middle - reach) if down else (middle - reach, middle + reach)
+    device.swipe(width // 2, start, width // 2, end, 0.35)
 
 
 def seek(label, control=False, wait=45):
@@ -89,20 +131,20 @@ def seek(label, control=False, wait=45):
             notices = [n.get("text", "").split(".")[0][:64] for n in nodes if n.get("text", "").startswith(NOTICES)]
             print("Status", notices, flush=True)
             print("Looking for", label, "package", front(), "controls", [re.sub(r"[0-9.,]+", "#", b)[:45] for b in buttons[:10]], flush=True)
-            wording = sorted({re.sub(r"\d", "#", n.get("content-desc", "") + n.get("text", "")) for n in ours})
+            wording = sorted({re.sub(r"\d", "#", n.get("content-desc", "") + n.get("text", "")) for n in ours} - {""})
             retry = match(nodes, "Retry rates", True) if label == "Live rates" else None
             if retry is not None:
                 # One missed refresh leaves the rates off until they are requested again.
                 touch(retry)
+            elif keys(nodes):
+                close_keyboard()
             elif wording and wording == still and not any(named(n, label, control) is not None for n in ours):
                 # Scroll a page that has stopped redrawing, unless a disabled control is only waiting.
                 # A swipe that changed no wording reached an end of the page.
                 if wording == swiped:
                     down = not down
                 swiped = wording
-                width, height = device.window_size()
-                start, end = (0.72, 0.26) if down else (0.26, 0.72)
-                device.swipe(width // 2, int(height * start), width // 2, int(height * end), 0.35)
+                swipe(nodes, down)
             still = wording
             scan = time.monotonic() + 2
         time.sleep(0.5)
@@ -161,43 +203,22 @@ def press(label, then):
     print("PASS", label, flush=True)
 
 
-def keyboard():
-    # The input service also counts a keyboard that a hardware keyboard keeps hidden. One on screen has nodes.
-    return "mInputShown=true" in shell("dumpsys", "input_method") and any("inputmethod" in node.get("package", "") for node in screen())
-
-
-def close_keyboard():
-    if not keyboard():
-        return
-    # Back closes a keyboard that has finished opening. Sent any earlier, it leaves the app.
-    time.sleep(2)
-    if keyboard():
-        print("Closing the keyboard", flush=True)
-        device.press("back")
-        for _ in range(10):
-            if not keyboard():
-                break
-            time.sleep(0.5)
-    if front() not in (PACKAGE, "unknown"):
-        print("Returning to the app after closing the keyboard", flush=True)
-        shell("am", "start", "-n", PACKAGE + "/.MainActivity")
-        time.sleep(2)
-
-
 def enter(label, text):
-    """Replace a field's text. An opening keyboard can move or redraw the field between reading and editing it."""
+    """Replace a field's text. The keyboard it opens can cover or redraw the field between reading and editing it."""
     field = device(packageName=PACKAGE, description=label)
     edited = False
     for _ in range(4):
+        close_keyboard()
         seek(label)
         try:
             field.set_text(text, timeout=5)
         except RPCError:
-            print("Field moved", label, "package", front(), "keyboard", keyboard(), flush=True)
+            print("Field moved", label, "package", front(), "keys", len(keys(screen())), flush=True)
             time.sleep(1)
             continue
         edited = True
-        close_keyboard()
+        # The emulator takes a few seconds to open the keyboard for a newly focused field.
+        close_keyboard(8)
         shown = look(label, True)
         if shown is not None and shown.get("text") == text:
             return
@@ -219,10 +240,13 @@ def approve(label):
 def report():
     """Describe the screen where a step stopped. Digits and long codes stay out of the log."""
     try:
-        print("Stopped in", front(), "keyboard", keyboard(), flush=True)
-        for node in screen():
+        nodes = screen()
+        board = keys(nodes)
+        print("Stopped in", front(), "keyboard", len(board), "keys from", min([box(n)[1] for n in board], default=None),
+              "shown" if "mInputShown=true" in shell("dumpsys", "input_method") else "hidden", flush=True)
+        for node in nodes:
             words = node.get("content-desc", "") or node.get("text", "")
-            if words:
+            if words and node not in board:
                 state = " off" * (node.get("enabled") == "false") + " focused" * (node.get("focused") == "true")
                 words = re.sub(r"\w{20,}", "~", re.sub(r"\d", "#", " ".join(words.split())))[:70]
                 print(" ", node.get("class", "").rsplit(".", 1)[-1], words, node.get("bounds") + state, flush=True)
