@@ -1,15 +1,19 @@
 name: Chit practice APK
 on:
   workflow_dispatch:
+    inputs:
+      apk_run:
+        description: Successful main-branch APK run to retest. Leave blank for a fresh build.
+        type: string
+        required: false
   push:
     paths:
-      - ".github/workflows/practice-apk.yml"
       - "mobile/**"
-      - "scripts/android-e2e.py"
       - "clients/chit/**"
 
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: practice-apk-arm64-${{ github.ref }}
   cancel-in-progress: true
@@ -26,8 +30,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: chit
+          fetch-depth: 0
           persist-credentials: false
+      - name: Reuse a verified build with matching app sources
+        if: inputs.apk_run != ''
+        working-directory: chit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK_RUN: ${{ inputs.apk_run }}
+        run: bash scripts/reuse-apk.sh
       - uses: actions/checkout@v4
+        if: inputs.apk_run == ''
         with:
           repository: ${{ github.repository_owner }}/rollup-kit
           ref: 4c217c6103290fd692b6999d3050cae23ed1667e
@@ -35,9 +48,11 @@ jobs:
           persist-credentials: false
           path: rollup-kit
       - uses: pnpm/action-setup@v4
+        if: inputs.apk_run == ''
         with:
           package_json_file: chit/package.json
       - uses: actions/setup-node@v4
+        if: inputs.apk_run == ''
         with:
           node-version: 24
       - uses: actions/setup-java@v4
@@ -45,12 +60,14 @@ jobs:
           distribution: temurin
           java-version: 21
       - name: Generate the native project
+        if: inputs.apk_run == ''
         run: |
           (cd rollup-kit && pnpm install --frozen-lockfile)
           cd chit/mobile
           pnpm install --frozen-lockfile
           pnpm exec expo prebuild --platform android --no-install
       - name: Bundle offline practice for ARM64 phones using the template test key
+        if: inputs.apk_run == ''
         working-directory: chit/mobile/android
         env:
           NODE_ENV: production
@@ -73,24 +90,13 @@ jobs:
           unzip -p chit-practice-arm64.apk assets/index.android.bundle > "$RUNNER_TEMP/chit.bundle"
           test -s "$RUNNER_TEMP/chit.bundle"
           sha256sum chit-practice-arm64.apk
-      - name: Run the installed APK through a circle and two cold restarts
-        timeout-minutes: 12
-        run: |
-          sudo chown "$USER" /dev/kvm
-          image="system-images;android-34;google_apis;x86_64"
-          sdkmanager "emulator" "$image"
-          echo no | avdmanager create avd -n chit -k "$image" --force
-          "$ANDROID_HOME/emulator/emulator" -avd chit -no-window -no-snapshot -no-audio -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          trap 'adb emu kill || true' EXIT
-          timeout 240 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 2; done' || { tail -60 "$RUNNER_TEMP/emulator.log"; exit 1; }
-          adb shell input keyevent KEYCODE_WAKEUP
-          adb shell wm dismiss-keyguard
-          adb shell getprop ro.product.cpu.abilist
-          adb install chit-practice-arm64.apk
-          python3 chit/scripts/android-e2e.py || { adb logcat -d -s AndroidRuntime:E ReactNativeJS:E; exit 1; }
       - uses: actions/upload-artifact@v4
+        if: inputs.apk_run == ''
         with:
           name: chit-practice-arm64
           path: chit-practice-arm64.apk
           if-no-files-found: error
           retention-days: 14
+      - name: Run the installed APK through a circle and two cold restarts
+        timeout-minutes: 12
+        run: bash chit/scripts/emulate-apk.sh

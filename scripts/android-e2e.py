@@ -27,7 +27,10 @@ def visible(label, tap=False):
         for node in tree.iter("node"):
             if node.get("package") != PACKAGE:
                 continue
-            if not any(node.get(k, "").startswith(label) for k in ("content-desc", "text")):
+            values = [node.get(k, "") for k in ("content-desc", "text")]
+            if label == "Live rates" and label not in values:
+                continue
+            if not any(value.startswith(label) for value in values):
                 continue
             if tap:
                 x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))

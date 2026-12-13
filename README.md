@@ -38,7 +38,9 @@ For an already running demo, use `SITE=http://127.0.0.1:8799 pnpm test:browser`.
 
 ### Android practice build
 
-The [Chit practice APK workflow](.github/workflows/practice-apk.yml) builds an ARM64 Android app named **Chit Practice** with the Expo template test key. It installs that APK on an Android 14 emulator, places a bid, restarts the app, settles five rounds, restarts again and starts another circle before uploading the build. Its artifact is `chit-practice-arm64`. It starts in practice, reads live prices from the practice Worker and uses the separate package `in.ansht.chit.practice`. No wallet, Firebase project, program address or Privy app is configured. Use this build only to try simulated circles. Signing for distribution, connected devnet tests, private rollup tests and hands-on Seeker verification remain open.
+The [Chit practice APK workflow](.github/workflows/practice-apk.yml) builds an ARM64 Android app named **Chit Practice** with the Expo template test key. After package checks, the workflow uploads the build and installs it on an Android 14 emulator. The emulator must display live rates, place a bid, restart the app, settle five rounds, restart again and start another circle. Its artifact is `chit-practice-arm64`. It starts in practice, reads live prices from the practice Worker and uses the separate package `in.ansht.chit.practice`. No wallet, Firebase project, program address or Privy app is configured. Use this build only to try simulated circles. Signing for distribution, connected devnet tests, private rollup tests and hands-on Seeker verification remain open.
+
+For a faster rerun, use `gh workflow run practice-apk.yml -f apk_run=<successful-run-id>`. The workflow accepts a successful main-branch build from this repository with matching mobile, client and rollup-kit sources. It checks the artifact SHA-256 and APK signature before installation. Omit the input to build from scratch. Changes under `mobile/` and `clients/chit/` rebuild automatically.
 
 ## Screenshots
 
