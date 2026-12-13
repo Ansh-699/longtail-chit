@@ -1,7 +1,6 @@
-//! The loops: read both layers, ask `scheduler::decide`, `bots::bot_move`
-//! and `push::events` what to do, and send it. Everything decided is in
-//! those pure functions; this file is the RPC around them and has only
-//! been compiled, not run against a cluster.
+//! Read both ledgers and submit the actions chosen by `scheduler::decide`,
+//! `bots::bot_move` and `push::events`. The signed local rehearsal in
+//! `scripts/local-e2e.mjs --chitd` runs this loop on live validators.
 
 use std::{
     collections::{BTreeSet, HashMap},

@@ -75,7 +75,15 @@ fn slot_offset(slot: u8) -> usize {
 /// every unit; the other token adds a pool call, and a token info call an
 /// hour. A failed poll leaves the old data, which ages until its reporter
 /// refuses it.
-async fn poll(client: Client, feed: SharedFeed, alt: Option<Alt>, every: Duration, max_age: u64) {
+async fn poll(
+    client: Client,
+    feed: SharedFeed,
+    alt: Option<Alt>,
+    every: Duration,
+    max_age: u64,
+    first_poll: tokio::sync::oneshot::Sender<()>,
+) {
+    let mut started = Some(first_poll);
     // Until the first answer the other token is refused.
     let mut info: Option<TokenInfo> = None;
     let mut info_at: Option<Instant> = None;
@@ -114,6 +122,9 @@ async fn poll(client: Client, feed: SharedFeed, alt: Option<Alt>, every: Duratio
         feed.lock().expect("feed lock").expire(now_s(), max_age);
         if info_at.is_some_and(|at| at.elapsed() >= TOKEN_INFO_EVERY) {
             info = None;
+        }
+        if let Some(first) = started.take() {
+            let _ = first.send(());
         }
         tokio::time::sleep(every).await;
     }
@@ -220,12 +231,17 @@ async fn run(config: Config) -> Result<()> {
         scale: 1e12,
         caps: REF_CAPS,
     };
+    // Give the feed one attempt before the reporters inspect it. Starting
+    // them against an empty feed triggered a minute of error backoff even
+    // when the first CoinGecko response arrived in under a second.
+    let (first_poll, ready) = tokio::sync::oneshot::channel();
     tokio::spawn(poll(
         client,
         feed.clone(),
         config.alt.clone(),
         every,
         reporter_config.source_max_age_s,
+        first_poll,
     ));
     let max_silence_s = max_silence_s(reporter_config.post_when_age_s);
     let mut slots: Vec<u8> = Unit::ALL.iter().map(|unit| unit.slot()).collect();
@@ -244,7 +260,7 @@ async fn run(config: Config) -> Result<()> {
     let statuses: Slots = slots.iter().copied().zip(reporters.statuses()).collect();
     let (reader, flags, me) = (feed.clone(), feed.clone(), key.pubkey());
     let (read_slots, post_slots) = (slots.clone(), slots);
-    tokio::spawn(reporters.run(
+    let report = reporters.run(
         move |index| {
             let reading = reporter::reading(&reader.lock().expect("feed lock"), read_slots[index]);
             async move { Ok(reading) }
@@ -261,7 +277,12 @@ async fn run(config: Config) -> Result<()> {
                 flags,
             )
         },
-    ));
+    );
+    tokio::spawn(async move {
+        if ready.await.is_ok() {
+            report.await;
+        }
+    });
 
     let scheduler_status = Arc::new(Mutex::new(SchedulerStatus::default()));
     let bots = config

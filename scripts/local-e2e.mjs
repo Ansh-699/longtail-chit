@@ -24,7 +24,7 @@
 //
 // Options: --sealing tee|commit-reveal (default tee), --crank manual|hydra
 // (default manual), --door <url> (default http://127.0.0.1:6699), --out <file>.
-// Without --send it prints every transaction it would send and sends nothing.
+// Without --send it prints the transactions, or the daemon run plan, and sends nothing.
 //
 // What it needs besides the two validators local-rollup.sh starts:
 //
@@ -45,16 +45,25 @@
 // * Hydra's crank runner only with --crank hydra (LOCAL_ROLLUP_CRANKER=1).
 //   The default, --crank manual, sends `tick` itself: it is permissionless,
 //   so a direct call replaces the crank.
-// * Not chitd: the script posts the reference value itself (`post_ref`, as
-//   chitd's reporter would), tops up the fee payers (as chitd's scheduler
-//   would), and sends `credit`, `tick`, `pay` and `record` by hand.
+// * --chitd with --sealing commit-reveal --crank hydra runs target/debug/chitd
+//   built with the same CHIT_PROGRAM_ID, using the configured CoinGecko
+//   plan. Add --practice-bots for a five-seat practice circle that the
+//   keeper runs from the first join to the last payout with four bot keys.
+//   Without --chitd, the script supplies a fixed reference itself.
 //
 // Read results come from the rollup's own port (7799), which a real private
 // rollup keeps inside its TEE: this run cannot show that the operator is
 // unable to read the book.
-import { writeFileSync } from "node:fs";
-import { address, generateKeyPairSigner, getBase58Decoder, lamports } from "@solana/kit";
-import { ADDRESS_TAKEN, addressBytes, computeUnitLimit, createMintInstructions, createSession, Data, DELEGATION_PROGRAM_ID, instruction, MINT_SIZE, newNonce, pda, r, rs, TOKEN_PROGRAM_ID, topUp, topUpRentPoolPda, transferInstruction, w, withFreshNonce, ZERO_ADDRESS } from "rollup-kit-web";
+import { readFileSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
+import { once } from "node:events";
+import { createRequire } from "node:module";
+import { pushMessage, sgtMessage } from "../worker/src/auth.ts";
+import * as phone from "../mobile/core/chain.ts";
+import { confirmBid, loadBid, stageBid } from "../mobile/core/session.ts";
+import { address, createKeyPairSignerFromBytes, generateKeyPairSigner, getBase58Decoder, getBase58Encoder, getTransactionEncoder, lamports, signBytes } from "@solana/kit";
+import { ADDRESS_TAKEN, addressBytes, computeUnitLimit, createMintInstructions, createSession, Data, DELEGATION_PROGRAM_ID, instruction, keyPairSigner, MINT_SIZE, newNonce, pda, r, rs, TOKEN_PROGRAM_ID, topUp, topUpRentPoolPda, transferInstruction, w, withFreshNonce, ZERO_ADDRESS } from "rollup-kit-web";
 import { CLUSTERS, fetchTx, loadSigner, login as doorLogin, mintTo } from "rollup-kit-web/scripts";
 
 import { accountBytes, banner, chit, chitOptions, isLocal, rpcFor, send } from "./lib.mjs";
@@ -73,10 +82,28 @@ o.validator ||= LOCAL_VALIDATOR;
 const validator = address(o.validator);
 const tee = o.sealing === "tee";
 const hydra = o.crank === "hydra";
+const withService = o.has("chitd");
+const withBots = o.has("practice-bots");
+if (withBots && !withService) throw new Error("--practice-bots needs --chitd");
+if (withService && (tee || !hydra || validator !== LOCAL_VALIDATOR)) throw new Error("--chitd needs the local validator, --sealing commit-reveal and --crank hydra");
 if (!["tee", "commit-reveal"].includes(o.sealing) || !["manual", "hydra"].includes(o.crank)) throw new Error("--sealing tee|commit-reveal, --crank manual|hydra");
 if (!isLocal(o) || !isLocal({ l1: o.door, er: o.door })) throw new Error(`local-e2e only runs against this machine: ${o.l1}, ${o.er}, ${o.door}`);
 if (o.send && !o.authority) throw new Error('--authority <keypair file>: the upgrade authority the launcher loaded the program with ("<id>=<so>@<file>")');
 banner(o, `Chit: local end to end (${o.sealing}, ${o.crank} crank)`);
+if (withService && !o.send) {
+  console.log("[dry-run] Use fresh local validators, a test mint, the local VRF oracle and Hydra.");
+  console.log("[dry-run] Run chitd with five live rates from the configured CoinGecko plan.");
+  if (withBots) {
+    console.log("[dry-run] Make a separate practice mint. One organiser signs and four daemon wallets join.");
+    console.log("[dry-run] Observe five settlements, all refunds and no repayment records.");
+  } else {
+    console.log("[dry-run] Test invitation refunds, session registration and a three-member auction.");
+    console.log("[dry-run] Stop the keeper, freeze a test account, retry the payment and restart the keeper.");
+    console.log("[dry-run] Verify payouts, records, closed accounts and session revocation.");
+  }
+  console.log("Dry run complete: nothing was sent.");
+  process.exit(0);
+}
 const program = o.program;
 const [l1, er] = [rpcFor(o.l1), rpcFor(o.er)];
 
@@ -126,7 +153,7 @@ const circleOn = async (rpc) => {
 };
 const lamportsOn = async (rpc, account) => (await accountBytes(rpc, account))?.lamports ?? 0n;
 const tokens = async (account) => {
-  const { value } = await l1.getTokenAccountBalance(account).send().catch(() => ({ value: { amount: "0" } }));
+  const { value } = await l1.getTokenAccountBalance(account, { commitment: "confirmed" }).send();
   return BigInt(value.amount);
 };
 /** Unix seconds as the cluster's clock has it: the rollup and mainnet each time their own instructions. */
@@ -174,14 +201,37 @@ const usdcMint = await generateKeyPairSigner();
 const mintRent = o.send ? await l1.getMinimumBalanceForRentExemption(BigInt(MINT_SIZE)).send() : 1_461_600n;
 await onMainnet("create a USDC (6 decimals, a freeze authority like the real one)", createMintInstructions({ payer: admin.address, mint: usdcMint.address, decimals: 6, authority: admin.address, freezeAuthority: admin.address, lamports: mintRent }), admin, [usdcMint]);
 const usdc = usdcMint.address;
+const rpcs = { l1, rollup: er };
+const config = { program, validator, usdcMint: usdc, practiceMint: ZERO_ADDRESS, cluster: "solana:devnet" };
+if (withBots) {
+  const practice = await generateKeyPairSigner();
+  await onMainnet("create a separate practice mint", createMintInstructions({ payer: admin.address, mint: practice.address, decimals: 6, authority: admin.address, lamports: mintRent }), admin, [practice]);
+  config.practiceMint = practice.address;
+}
+const saved = new Map();
+const store = { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value), deleteItem: key => saved.delete(key) };
+// Exercise the same sign-and-send and session paths used on a phone with disposable keys.
+const phoneRun = async (member, steps) => {
+  const wallet = {
+    address: member.address,
+    async signAndSend(tx, minContextSlot) {
+      const wire = await keyPairSigner(member).signTransaction(getTransactionEncoder().encode(tx));
+      const signature = await l1.sendTransaction(Buffer.from(wire).toString("base64"), { encoding: "base64", minContextSlot, preflightCommitment: "confirmed" }).send();
+      return getBase58Encoder().encode(signature);
+    },
+  };
+  const done = await phone.run(rpcs, config, { wallet, session: keyPairSigner(session.key) }, steps);
+  done.forEach(({ signature }, i) => note(`mobile ${steps[i].label}: ${signature}`));
+  return done[0];
+};
 /** SPL Token FreezeAccount (10) or ThawAccount (11) of `owner`'s USDC account, by the freeze authority. */
 const freezing = async (owner, thaw = false) => instruction(TOKEN_PROGRAM_ID, new Data(thaw ? 11 : 10), [w(await chit.ataPda(owner, usdc)), r(usdc), rs(admin.address)]);
 const start = 100n * USDC;
-for (const member of members) await mintTo(o, l1, admin, usdc, member.address, start);
+if (!withBots) for (const member of members) await mintTo(o, l1, admin, usdc, member.address, start);
 const atas = await Promise.all(members.map((m) => chit.ataPda(m.address, usdc)));
 
 // ---- 1. Config, the sponsor, the reference --------------------------------
-const initBy = async (signer) => chit.initConfig(program, { admin: signer.address, validator, reporter: admin.address, attester: admin.address, usdcMint: usdc, practiceMint: ZERO_ADDRESS, altMints: [ZERO_ADDRESS, ZERO_ADDRESS] });
+const initBy = async (signer) => chit.initConfig(program, { admin: signer.address, validator, reporter: admin.address, attester: admin.address, usdcMint: usdc, practiceMint: config.practiceMint, altMints: [ZERO_ADDRESS, ZERO_ADDRESS] });
 // Anyone else is refused, against the real loader's ProgramData account.
 const squatted = await refusal(onMainnet("init_config by a wallet that is not the upgrade authority", [await initBy(A)], A));
 check("init_config is refused from anyone but the upgrade authority (Unauthorized)", squatted === 0x6b04, `refused with ${squatted}`);
@@ -224,6 +274,66 @@ await snap("after init_ref", { sponsor });
 /** One dollar is one USDC; posted as chitd's reporter would, just before a round opens. */
 const postUsd = async () => inRollup("post_ref (slot 0: USD)", [await chit.postRef(program, { reporter: admin.address, refNonce, slot: 0, value: chit.PRICE_SCALE, confidence: 0n, publishTime: (await clock(er)) - 1, flags: 0 })], admin);
 
+// Only pass the local test authority, RPCs and the market credentials to the daemon.
+let service;
+const statusUrl = "http://127.0.0.1:28133";
+const status = async () => (await fetch(statusUrl + "/status")).json();
+function startService(bots = []) {
+  const { COINGECKO_API_KEY, COINGECKO_PLAN } = process.env;
+  service = spawn("target/debug/chitd", [], {
+    stdio: "inherit",
+    env: { COINGECKO_API_KEY, COINGECKO_PLAN, BOT_KEYPAIRS_JSON: JSON.stringify(bots), POST_WHEN_AGE_S: "10", TEE_LOGIN: "0", L1_RPC_URL: o.l1, TEE_RPC_URL: o.er,
+      VALIDATOR: validator, REPORTER_KEYPAIR_JSON: readFileSync(o.authority, "utf8"),
+      STATUS_ADDR: new URL(statusUrl).host, RUST_LOG: "warn" },
+  });
+}
+process.on("exit", () => service?.kill());
+const session = await createSession(program, B.address, 3_600, await clock(l1));
+
+// A separate practice run. The organiser signs once. Four temporary keys
+// are handed only to chitd. The client observes both ledgers until all payouts land.
+if (withBots) {
+  const mint = config.practiceMint;
+  const bots = [], players = [B.address];
+  for (let n = 0; n < 4; n++) {
+    const key = generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" });
+    const bytes = Buffer.concat([Buffer.from(key.d, "base64url"), Buffer.from(key.x, "base64url")]);
+    const bot = await wallet(1, await createKeyPairSignerFromBytes(bytes));
+    bots.push([...bytes]);
+    players.push(bot.address);
+  }
+  const funds = 110n * USDC;
+  for (const owner of players) await mintTo(o, l1, admin, mint, owner, funds);
+  const now = await clock(l1);
+  const openSession = await chit.openSession(program, { owner: B.address, key: session.key.address, expiresAt: session.expiresAt });
+  const plan = await phone.createSteps(config, { organiser: B.address, terms: phone.practiceTerms(now, BigInt(now)), mint, deposit: 100n * USDC, openSession });
+  await phoneRun(B, plan.steps);
+  const view = () => phone.readCircle(rpcs, config, plan.circle, B.address);
+  const vault = await chit.vaultPda(program, plan.circle, mint);
+  startService(bots);
+  const joined = await until("four funded bot joins", view, v => v.committed.seats === 5, 45);
+  if (!check("every practice bot joined with its stake and deposit", joined && await tokens(vault) === 525n * USDC && players.every(owner => chit.seatOf(joined.committed, owner) >= 0))) finish(1);
+  const active = await until("draw, activation, seal and credit", view, v => v.delegated && v.live && v.circle.seat.every(seat => seat.credited[0] === 105n * USDC), 75);
+  if (!check("chitd activated and credited the practice circle", active?.ref?.slots.slice(0, 5).every(slot => slot.sequence > 0n))) finish(1);
+  for (let n = 1; n <= 5; n++) {
+    const paid = await until(`practice settlement ${n}`, view, v => v.committed.seat.some(seat => seat.won === n), 100);
+    if (!check(`practice round ${n} reached Solana with one winner`, paid?.committed.seat.filter(seat => seat.won === n).length === 1)) finish(1);
+  }
+  const closed = await until("practice payouts", view, v => !v.delegated && v.committed.status === STATUS.closed, 30);
+  const empty = await until("practice vault empty", () => tokens(vault), balance => balance === 0n, 30);
+  const { scheduler } = await status();
+  check("the daemon drew, scheduled and finished without manual interventions", closed && !scheduler.errors &&
+    ["start","activate","seal","schedule","finish"].every(name => scheduler.sent[name] >= 1) && scheduler.sent.pay >= 5);
+  check("at least one bot committed and revealed a winning discount", scheduler.sent.bot > 4 && closed?.committed.discounts.some(bps => bps > 0));
+  const paid = await Promise.all(players.map(async owner => tokens(await chit.ataPda(owner, mint))));
+  check("the five practice wallets received all tokens back between them", empty === 0n && paid.reduce((a,b) => a + b, 0n) === funds * 5n);
+  const records = await Promise.all(players.map(owner => phone.readRecord(rpcs, config, owner)));
+  check("practice left no repayment records", !scheduler.sent.record && records.every(r => !r));
+  if (closed) await phoneRun(B, [await phone.circleStep(config, closed, B.address, "closeCircle")]);
+  check("the organiser recovered the closed practice circle", !await accountBytes(l1, plan.circle) && !await accountBytes(l1, vault));
+  finish(0);
+}
+
 // ---- 2. A circle: attest, create, join, draw, activate -------------------
 for (const member of members) {
   const sgt = (await generateKeyPairSigner()).address; // stands in for the member's Genesis Token
@@ -240,13 +350,74 @@ const created = o.send ? await circleOn(l1) : null;
 check("the circle forms on mainnet, owned by the program", created?.owner === program && created.state.status === STATUS.forming);
 
 // B authorises a session key in its join transaction, as the app does.
-const session = await createSession(program, B.address, 3_600, await clock(l1));
+/** The connected Worker reads the real local session PDA. No push is delivered. */
+async function verifyWorker(revoked) {
+  const { unstable_dev } = createRequire(new URL("../worker/package.json", import.meta.url))("wrangler");
+  const worker = await unstable_dev("worker/src/index.ts", {
+    config: "worker/wrangler.jsonc", local: true, persist: false, ip: "127.0.0.1", port: 0,
+    vars: { SERVICE_TOKEN: crypto.randomUUID(), CHIT_PROGRAM_ID: program, HELIUS_RPC_URL: o.l1 },
+    experimental: { disableExperimentalWarning: true, disableDevRegistry: true, watch: false },
+    logLevel: "error",
+  });
+  try {
+    const wallet = B.address;
+    const nonceFor = async () => (await (await worker.fetch("/v1/nonce?wallet=" + wallet)).json()).nonce;
+    const sign = async (key, text) => getBase58Decoder().decode(await signBytes(key.keyPair.privateKey, new TextEncoder().encode(text)));
+    const post = (path, body) => worker.fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    if (!revoked) {
+      const nonce = await nonceFor();
+      const res = await post("/v1/sgt/verify", { wallet, nonce, signature: await sign(B, sgtMessage(wallet, nonce)) });
+      check("the Worker refuses a signed wallet without a Seeker token", res.status === 403 && (await res.json()).error === "no Seeker Genesis Token in this wallet");
+    }
+    const device = crypto.randomUUID();
+    const nonce = await nonceFor();
+    const registration = { wallet, sessionKey: session.key.address, nonce, device, signature: await sign(session.key, pushMessage(wallet, nonce, device)) };
+    const res = await post("/v1/push/register", registration);
+    if (revoked) check("the Worker refuses a revoked on-chain session", res.status === 403 && (await res.json()).error === "no live session of this wallet for this key");
+    else {
+      check("the Worker registers a device for a live on-chain session", res.ok && (await res.json()).ok);
+      const changed = await post("/v1/push/register", { ...registration, device: crypto.randomUUID() });
+      check("the Worker refuses a device change without a new signature", changed.status === 401);
+    }
+  } finally {
+    await worker.stop();
+  }
+}
+if (withService) {
+  // An invitation that never fills. C reviews A's seat, then B replaces A.
+  const fillDeadline = (await clock(l1)) + 12;
+  const draft = await phone.createSteps(config, { organiser: A.address, terms: { ...terms, fillDeadline }, mint: usdc, deposit: USDC, openSession: null });
+  const view = member => phone.readCircle(rpcs, config, draft.circle, member.address);
+  const act = async (member, action) => phoneRun(member, [await phone.circleStep(config, await view(member), member.address, action)]);
+  const approve = async member => phone.firstGuaranteeStep(config, await view(C), C.address, { seat: 0, member: member.address, amount: USDC });
+  await phoneRun(A, draft.steps);
+  const stale = await approve(A);
+  await act(A, "leave");
+  check("leaving the invitation refunded A's stake and first deposit", await tokens(atas[0]) === start);
+  await phoneRun(B, await phone.joinSteps(config, { circle: draft.circle, wallet: B.address, mint: usdc, deposit: USDC, openSession: null }));
+  const rejected = await refusal(onMainnet("guarantee after a seat changed", stale.instructions, C));
+  check("a guarantee for A cannot debit C once B occupies the seat", rejected === 0x7008 && await tokens(atas[2]) === start);
+  await phoneRun(C, [await approve(B)]);
+  check("guarantee and stake reached the invitation vault", await tokens(await chit.vaultPda(program, draft.circle, usdc)) === 7n * USDC);
+  await until("the invitation deadline", () => clock(l1), t => t > fillDeadline, 20);
+  await act(A, "cancel");
+  for (const member of [B, C]) {
+    await phoneRun(member, [await phone.payStep(config, draft.circle, member.address, usdc, 0)]);
+    await act(member, "closeReceipt");
+  }
+  await act(A, "closeCircle");
+  check("the cancelled circle refunded the member and guarantor in full", (await Promise.all(atas.map(tokens))).every(balance => balance === start) && !await accountBytes(l1, draft.circle));
+}
 for (const [i, member] of members.entries()) {
-  const ixs = [await chit.join(program, { wallet: member.address, circle, mint: usdc }), await chit.deposit(program, { wallet: member.address, circle, mint: usdc, k: 0, amount: 35n * USDC })];
-  if (member === B) ixs.push(await chit.openSession(program, { owner: B.address, key: session.key.address, expiresAt: session.expiresAt }));
-  await onMainnet(`join and deposit 35 USDC, seat ${i}${member === B ? ", with a session key" : ""}`, ixs, member);
+  const openSession = member === B ? await chit.openSession(program, { owner: B.address, key: session.key.address, expiresAt: session.expiresAt }) : null;
+  const steps = await phone.joinSteps(config, { wallet: member.address, circle, mint: usdc, deposit: 35n * USDC, openSession });
+  const ixs = steps[0].instructions;
+  if (o.send) await phoneRun(member, steps);
+  else await onMainnet(`join and deposit 35 USDC, seat ${i}${member === B ? ", with a session key" : ""}`, ixs, member);
 }
 check("three seats taken, stakes and deposits in the vault", o.send && (await circleOn(l1))?.state.seats === 3 && (await tokens(vault)) === 3n * 40n * USDC);
+
+if (withService) await verifyWorker(false);
 
 // The draw is Chit's only randomness, asked for on Solana while the circle is still the program's.
 const startIx = (seed) => chit.start(program, { payer: admin.address, circle, seed, queue: chit.VRF_TEST_QUEUE_ID }, validator);
@@ -348,9 +519,18 @@ if (hydra) {
   check("its first run is one interval after the slot it was made in", made?.executed === 0 && made.nextExec === scheduledAt + made.interval, `made in slot ${scheduledAt}, first run at ${made?.nextExec}, every ${made?.interval} slots`);
   await snap("after schedule", { circle, crank });
 }
-for (const member of members) await inRollup("credit", [await chit.credit(program, { circle, wallet: member.address })], admin);
+if (withService) {
+  startService();
+  const ready = await until("all five reference posts", status, s => s.scheduler.passes && s.slots.length === 5 && s.slots.every(row => row.reporter.landedPosts > 0), 45);
+  if (!check("chitd posted all five live units and its health check passed", ready && (await fetch(statusUrl + "/healthz")).ok)) finish(1);
+  check("chitd discovered the delegated circle and credited all members", ready.scheduler.circles === 1 && ready.scheduler.sent.credit === 3 && !ready.scheduler.errors);
+  const posted = chit.decodeRef((await accountBytes(er, ref)).data);
+  check("all live prices are present on the rollup alone", posted.slots.slice(0, 5).every(slot => slot.value > 0n && slot.sequence > 0n) && !await accountBytes(l1, ref));
+} else {
+  for (const member of members) await inRollup("credit", [await chit.credit(program, { circle, wallet: member.address })], admin);
+}
 const credited = o.send ? await circleOn(er) : null;
-check("every seat holds its 35 USDC in the rollup", credited?.state.seat.every((seat) => seat.bal[0] === 35n * USDC));
+check("every seat received credit for stake and deposit", credited?.state.seat.every(seat => seat.credited[0] === 40n * USDC));
 
 // ---- 4. Rounds ------------------------------------------------------------
 const tick = async () => inRollup("tick", [await chit.tick(program, { circle, sealNonce, refNonce }, validator)], admin);
@@ -362,6 +542,15 @@ const salts = new Map();
 async function bid(member, seat, discountBps, as = actorOf(member), signer = member) {
   if (tee) return inRollup(`place_bid ${discountBps} bps, seat ${seat}`, [await chit.placeBidPlain(program, { actor: as, circle, sealNonce, seat, discountBps }, validator)], signer);
   const salt = crypto.getRandomValues(new Uint8Array(32));
+  if (o.send && signer === session.key) {
+    const view = await phone.readCircle(rpcs, config, circle, B.address);
+    const { steps, pending } = await phone.bidSteps(config, view, as, seat, discountBps, salt);
+    await stageBid(store, circle, B.address, pending);
+    const tx = await phoneRun(B, steps);
+    await confirmBid(store, circle, B.address, pending);
+    salts.set(seat, { as, signer, discountBps });
+    return tx;
+  }
   salts.set(seat, { salt, discountBps, as, signer });
   return inRollup(`place_bid (commitment), seat ${seat}`, [await chit.placeBid(program, { actor: as, circle, sealNonce, seat, commit: await chit.commitment(discountBps, salt, seat) }, validator)], signer);
 }
@@ -370,6 +559,12 @@ async function revealAll(state) {
   const revealsAt = o.send ? Number(state.roundOpenAt) + Number(state.window) - Math.floor(Number(state.window) / 4) : 0;
   await until("the reveal window (last quarter)", () => clock(er), (t) => t >= revealsAt, 60);
   for (const [seat, { salt, discountBps, as, signer }] of salts) {
+    if (o.send && signer === session.key) {
+      const view = await phone.readCircle(rpcs, config, circle, B.address);
+      const pending = await loadBid(store, circle, B.address, state.round);
+      await phoneRun(B, await phone.revealSteps(config, view, as, pending));
+      continue;
+    }
     const ix = await chit.revealBid(program, { actor: as, circle, sealNonce, seat, discountBps, salt }, validator);
     const refused = await refusal(inRollup(`reveal_bid seat ${seat}`, [ix], signer));
     if (discountBps > terms.maxDiscountBps) check("a reveal above the maximum discount is refused (BidTooHigh)", refused === 0x700d, `refused with ${refused}`);
@@ -382,10 +577,13 @@ const seatOf = (state, member) => (state ? chit.seatOf(state, member.address) : 
 /** When this client saw the tick that settled the last round confirmed (manual crank only). */
 let settleTickAt = null;
 async function round(n, bidSteps) {
-  await postUsd();
+  if (!withService) await postUsd();
   const open = await advance(`round ${n} open`, (c) => c.state.round === n && c.state.phase === PHASE.open, 90);
   const dueAt = open ? Number(open.state.startAt) + (n - 1) * Number(open.state.period) : 0;
-  check(`round ${n} opened and every seat paid its 10 USDC from its balance`, open?.state.seat.every((seat) => seat.paidRound === n), open && `pot ${open.state.pot[0]}, opened ${Number(open.state.roundOpenAt) - dueAt} s after it was due`);
+  const contribution = o.send ? chit.decodeLive((await accountBytes(er, live)).data).due : 0n;
+  check(`round ${n} opened and every seat paid the USD contribution`, open?.state.seat.every((seat) => seat.paidRound === n) &&
+    contribution > 0n && (withService || contribution === 10n * USDC) && open.state.pot[0] >= contribution * 3n,
+    open && `opened ${Number(open.state.roundOpenAt) - dueAt} s after it was due`);
   const state = open?.state ?? null;
   for (const step of bidSteps) await step(state);
   await revealAll(state);
@@ -434,14 +632,15 @@ const after1 = await round(1, [
   async () => {
     if (!tee || !o.send) return;
     // Nobody reads the sealed book through the door: not another member, not the bidder.
-    for (const [who, member] of [["another member", B], ["the bidder", A]]) {
-      const read = await doorCall("getAccountInfo", [bids, { encoding: "base64" }], await login(member));
-      check(`${who} cannot read the sealed book through the door`, !read.result?.value, read.result?.value ? "returned data" : JSON.stringify(read.error ?? "no account"));
+    for (const [who, member] of [["an outsider", stranger], ["another member", B], ["the bidder", A]]) {
+      const door = await rollupFor(member);
+      check(`${who} can read the public circle through the door`, (await accountBytes(door, circle))?.owner === program);
+      check(`${who} cannot read the sealed book through the door`, await accountBytes(door, bids) === null);
     }
     const bidData = getBase58Decoder().decode(new Data(chit.OPCODES.placeBid).u8(seatOf(null, A)).u16(500).done());
     const seen = await doorCall("getTransaction", [bidSignature, { encoding: "json", maxSupportedTransactionVersion: 0 }], await login(B));
     const exposed = (seen.result?.transaction?.message?.instructions ?? []).some((ix) => ix.data === bidData);
-    check("another member cannot read the bid from its transaction", !exposed, seen.result ? "a transaction came back without the bid" : "nothing returned");
+    check("another member cannot read the bid from its transaction", !seen.error && (seen.result === null || Array.isArray(seen.result?.transaction?.message?.instructions)) && !exposed, seen.result ? "a transaction came back without the bid" : "nothing returned");
     const listed = await doorCall("getSignaturesForAddress", [A.address], await login(B));
     const bidListed = (listed.result ?? []).some((entry) => entry.signature === bidSignature);
     note(`another member listing the bidder's rollup signatures gets ${listed.result ? `${listed.result.length}, ${bidListed ? "the bid's among them" : "not the bid's"}` : "none"}: that a wallet sent something, and when, is visible, which is why Chit does not promise to hide who bid`);
@@ -467,6 +666,10 @@ await snap("after request_withdrawal (a commit with an action)", { circle });
 await onMainnet("pay by hand (the retry of the action; anyone may send it)", [await chit.pay(program, { circle, wallet: A.address, mint: usdc, k: 0 })], admin);
 check("after the retry A holds exactly the 5 USDC once", o.send && (await tokens(ataA)) === beforeWithdraw + 5n * USDC, `${o.send ? await tokens(ataA) : ""}`);
 
+if (o.send) {
+  const [circles, grants] = await Promise.all([phone.walletReceipts(l1, program, B.address), phone.walletGrants(l1, program, B.address)]);
+  check("mobile recovery finds B's circle and one-tap grant", circles.includes(circle) && grants.some(g => g.key === session.key.address));
+}
 // Round 2: B bids 200 with its session key, which has no lamports of its own.
 const after2 = await round(2, [
   async (s) => {
@@ -478,6 +681,13 @@ const after2 = await round(2, [
 ]);
 check("round 2 went to B", after2?.seat[seatOf(after2, B)]?.won === 2);
 
+// Stop the keeper before the frozen-account check. The last fresh reference
+// still permits round 3, and the restart must rediscover the circle.
+if (withService) {
+  const stopped = once(service, "exit");
+  service.kill();
+  await stopped;
+}
 // Round 3, the last: no discount; C wins.
 const after3 = await round(3, []);
 check("round 3 went to C and the circle is done", after3?.seat[seatOf(after3, C)]?.won === 3 && after3.phase === PHASE.done);
@@ -498,7 +708,8 @@ const landed = await timed("failedActionCommit", "C's withdrawal committed to ma
 if (o.send) await wait(3_000); // the action's turn, and a retry if the rollup made one
 if (o.send) {
   // The action's transaction names C's receipt: list what mainnet has for it.
-  const listed = await l1.getSignaturesForAddress(receiptC, { limit: 5 }).send();
+  const listed = await l1.getSignaturesForAddress(receiptC, { limit: 5, commitment: "confirmed" }).send();
+  check("Solana recorded a failed payment on the frozen account before manual intervention", listed.some(e => Number(e.err?.InstructionError?.[1]?.Custom) === 17));
   for (const entry of listed.filter((e) => e.err)) {
     // The committor sends version 1 transactions; the kit's fetchTx reads them.
     const tx = await fetchTx(l1, entry.signature);
@@ -515,7 +726,7 @@ check(
 );
 check("the commit carrying the failed action still reached mainnet", landed, landed ? `C's withdrawn on mainnet ${beforeC.withdrawn} -> ${await withdrawnC()}` : o.send ? `still ${await withdrawnC()}` : "");
 await snap("after C's withdrawal (its action failed)", { circle });
-// A retry while the account is still frozen (chitd sends pay every pass): refused, and its sender still pays the fee.
+// A retry while the account is still frozen fails and costs the sender a fee.
 const early = await onMainnet("pay C by hand while its account is frozen", [await chit.pay(program, { circle, wallet: C.address, mint: usdc, k: 0 })], admin).then(
   () => null,
   (error) => error,
@@ -546,7 +757,8 @@ await snap("before finish", hydra ? { circle, crank } : { circle });
 // once the circle is closed, and Hydra would retry it until it parked it.
 const crankBefore = hydra && o.send ? await crankOf() : null;
 const circleBefore2 = o.send ? await lamportsOn(er, circle) : 0n;
-await inRollup(`finish (${hydra ? "cancel the crank, " : ""}commit and undelegate the circle)`, [await chit.finish(program, { circle, sealNonce, crankNonce: o.send ? (await circleOn(er)).state.crankNonce : undefined }, validator)], admin);
+if (withService) startService();
+else await inRollup(`finish (${hydra ? "cancel the crank, " : ""}commit and undelegate the circle)`, [await chit.finish(program, { circle, sealNonce, crankNonce: o.send ? (await circleOn(er)).state.crankNonce : undefined }, validator)], admin);
 const back = await timed("undelegate", "the circle back on mainnet, closed", () => circleOn(l1), (c) => c.owner === program && c.state.status === STATUS.closed, 60);
 check("the circle is the program's again on mainnet", back, `${latency.undelegate} ms after finish was confirmed in the rollup`);
 if (hydra) {
@@ -559,12 +771,17 @@ if (hydra) {
 await snap("after finish (a commit and undelegation)", { circle });
 note(`the circle holds ${back?.lamports} lamports on mainnet again; it held ${created?.lamports} when it was created there`);
 
-for (const [i, member] of members.entries()) await onMainnet(`pay seat ${i}`, [await chit.pay(program, { circle, wallet: member.address, mint: usdc, k: 0 })], admin);
+if (withService) {
+  const finished = await until("chitd payouts and records", status, s => s.scheduler.sent.pay >= 3 && s.scheduler.sent.record >= 3, 75);
+  check("chitd recovered after restart, finished the circle and sent all payouts and records", finished?.scheduler.sent.finish === 1 && !finished.scheduler.errors);
+  await until("the last payout", () => tokens(vault), amount => amount === 0n, 10);
+} else for (const [i, member] of members.entries()) await onMainnet(`pay seat ${i}`, [await chit.pay(program, { circle, wallet: member.address, mint: usdc, k: 0 })], admin);
 const finals = o.send ? await Promise.all(atas.map(tokens)) : [];
 check("the vault is empty: everyone was paid what the closed circle owed", o.send && (await tokens(vault)) === 0n);
 check("no USDC was made or lost: the members hold 300 between them", finals.reduce((a, b) => a + b, 0n) === 3n * start, finals.join(" + "));
 
-for (const [i, member] of members.entries()) await onMainnet(`record seat ${i}`, [await chit.record(program, { circle, seat: i, member: member.address })], admin);
+if (!withService) for (const [i, member] of members.entries()) await onMainnet(`record seat ${i}`, [await chit.record(program, { circle, seat: i, member: member.address })], admin);
+if (withService) await until("all record updates", async () => Promise.all(members.map(m => phone.readRecord(rpcs, config, m.address))), rows => rows.every(r => r?.circlesDone === 1), 20);
 const records = o.send ? await Promise.all(members.map(async (m) => chit.decodeRecord((await accountBytes(l1, await chit.recordPda(program, m.address))).data))) : [];
 check("each wallet's record shows one finished circle and no default", records.length === 3 && records.every((r) => r.circlesDone === 1 && r.defaults === 0), records.map((r) => `${r.circlesDone}/${r.roundsOnTime}/${r.defaults}`).join(" "));
 
@@ -573,6 +790,16 @@ check("the circle and its vault are gone", o.send && (await accountBytes(l1, cir
 const retired = o.send ? await accountBytes(l1, book) : null;
 check("the book stays, empty, so the address never holds a circle again", retired?.owner === program && retired.data.length === 0);
 
+if (o.send) {
+  for (const member of members) {
+    const instructions = [await chit.closeReceipt(program, { wallet: member.address, circle })];
+    if (member === B) instructions.push(await chit.closeSession(program, { owner: B.address, key: session.key.address }));
+    await phoneRun(member, [{ label: "Reclaim receipt and session rent", layer: "l1", instructions }]);
+  }
+  const receipts = await Promise.all(members.map(async m => accountBytes(l1, await chit.receiptPda(program, circle, m.address))));
+  if (withService) await verifyWorker(true);
+  check("all receipts and the session grant have closed", receipts.every(r => !r) && !(await accountBytes(l1, session.pda)));
+}
 finish(0);
 
 function finish(code) {
@@ -581,7 +808,7 @@ function finish(code) {
     process.exit(0);
   }
   const failed = results.filter((x) => !x.pass);
-  if (o.out) writeFileSync(o.out, JSON.stringify({ l1: o.l1, er: o.er, door: o.door, sealing: o.sealing, crank: o.crank, program, results, latency, ledger }, null, 2));
+  if (o.out) writeFileSync(o.out, JSON.stringify({ l1: o.l1, er: o.er, door: o.door, sealing: o.sealing, crank: o.crank, program, withService, withBots, results, latency, ledger }, null, 2));
   console.log(`\nlatency (ms): ${JSON.stringify(latency)}`);
   console.log(`\n${results.length - failed.length} of ${results.length} checks passed`);
   process.exit(failed.length || code ? 1 : 0);

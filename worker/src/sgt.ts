@@ -5,9 +5,10 @@
  * the program's `attest` instruction. A real circle only admits wallets
  * with that record.
  *
- * The two addresses that identify a Genesis Token are from Solana Mobile's
- * documentation as remembered, not checked against a cluster: confirm them
- * (or set `SGT_MINT_AUTHORITY` and `SGT_GROUP`) before relying on this.
+ * Solana Mobile publishes the group and an example token at
+ * https://docs.solanamobile.com/solana-mobile-stack/seeker-genesis-token
+ * Run SGT_LIVE=1 pnpm --filter chit-worker test live to check both
+ * constants against that mint through a read-only RPC call.
  */
 import type { Address } from "@solana/kit";
 import { decodeRecord, recordPda } from "chit-client";

@@ -1,5 +1,5 @@
 //! `/status`: what the service is doing, with no secret in it. `/healthz`
-//! comes from feed-kit and fails after 30 s without a landed post.
+//! comes from feed-kit and allows two post intervals between landed posts.
 
 use std::{
     collections::BTreeMap,

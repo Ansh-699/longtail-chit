@@ -21,7 +21,7 @@ try {
     const text=name=>page.getByText(name,{exact:true}).waitFor();
     const ratesUrl = origin + "/v1/units";
     const reading = page.waitForResponse(ratesUrl);
-    await page.goto(origin, {waitUntil:"networkidle"});
+    await page.goto(origin, {waitUntil:"domcontentloaded"});
     const response = await reading;
     assert.equal(response.status(), 200, "The practice Worker needs a working CoinGecko Pro key.");
     assert.match(response.headers()["cache-control"], /no-store/);
@@ -84,7 +84,7 @@ try {
     await text("Your bid is 10%");
     // Simulate a stale response once, then retry the real Worker with the bid intact.
     await page.route(ratesUrl, r => r.fulfill({json:{...data, asOf: Math.floor(Date.now()/1000) - 301}}));
-    await page.reload({waitUntil:"networkidle"});
+    await page.reload({waitUntil:"domcontentloaded"});
     await text("Your bid is 10%");
     await text("Live rates unavailable. You can still practice with credits.");
     assert.equal(await page.getByText(/1 USDC ≈/).count(), 0);
@@ -110,11 +110,11 @@ try {
     await page.getByText(/^Received ≈ .* BTC · Net ≈ .* BTC$/).waitFor();
     assert.equal(await page.getByText(/^Payout ≈ .* BTC/).count(), 5);
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-    await page.goto(origin+"/practice/");
+    await page.goto(origin+"/practice/", {waitUntil:"domcontentloaded"});
     await text("Circle complete · your total");
     await text(report);
     for (const path of ["/record","/settings","/create","/join"]) {
-      await page.goto(origin+path);
+      await page.goto(origin+path, {waitUntil:"domcontentloaded"});
       await page.waitForFunction(()=>document.body.innerText.length>45);
       assert.doesNotMatch(await page.locator("body").innerText(),/unmatched route|something went wrong/i);
     }

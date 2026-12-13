@@ -7,6 +7,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import * as cg from "../src/coingecko.ts";
+import { rpcChain, type Env } from "../src/index.ts";
+import { isGenesisToken, SGT_GROUP, SGT_MINT_AUTHORITY } from "../src/sgt.ts";
 
 const SKR = "SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3";
 const env = { COINGECKO_PLAN: process.env.COINGECKO_PLAN, COINGECKO_API_KEY: process.env.COINGECKO_API_KEY };
@@ -43,3 +45,12 @@ describe.skipIf(!process.env.CG_LIVE)("live CoinGecko", () => {
     expect(body.reasons.includes("the mint can freeze accounts, or that is unknown")).toBe(freeze === "yes");
   });
 });
+
+// Solana Mobile's example mint. Only reads public mint metadata. No wallet,
+// transaction, API key or attester is involved.
+it.skipIf(process.env.SGT_LIVE !== "1")("recognises the documented Seeker Genesis Token on Solana", async () => {
+  const read = rpcChain({ HELIUS_RPC_URL: "https://api.mainnet-beta.solana.com" } as Env, fetch);
+  const info = await read.mintInfo("5mXbkqKz883aufhAsx3p5Z1NcvD2ppZbdTTznM6oUKLj");
+  expect(info).toMatchObject({ supply: "1", decimals: 0, mintAuthority: SGT_MINT_AUTHORITY });
+  expect(isGenesisToken(info, SGT_MINT_AUTHORITY, SGT_GROUP)).toBe(true);
+}, 15_000);

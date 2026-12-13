@@ -181,7 +181,7 @@ impl Chit {
         if self.rollup() {
             accounts.extend([
                 r(chit::PROGRAM_IDENTITY.0),
-                w(vrf::DEFAULT_QUEUE.to_bytes()),
+                w(chit::circle::VRF_QUEUE.to_bytes()),
                 r(SYSTEM),
                 r(SLOT_HASHES),
                 r(vrf::VRF_PROGRAM_ID.to_bytes()),

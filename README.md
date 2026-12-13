@@ -38,7 +38,7 @@ For an already running demo, use `SITE=http://127.0.0.1:8799 pnpm test:browser`.
 
 ### Android practice build
 
-The [Chit practice APK workflow](.github/workflows/practice-apk.yml) builds an ARM64 Android app named **Chit Practice** with the Expo template test key. Its artifact is `chit-practice-arm64`. It starts in practice, reads live prices from the practice Worker and uses the separate package `in.ansht.chit.practice`. No wallet, Firebase project, program address or Privy app is configured. Use this build only to try simulated circles. Signing for distribution, connected devnet tests, private rollup tests and hands-on Seeker verification remain open.
+The [Chit practice APK workflow](.github/workflows/practice-apk.yml) builds an ARM64 Android app named **Chit Practice** with the Expo template test key. It installs that APK on an Android 14 emulator, places a bid, restarts the app, settles five rounds, restarts again and starts another circle before uploading the build. Its artifact is `chit-practice-arm64`. It starts in practice, reads live prices from the practice Worker and uses the separate package `in.ansht.chit.practice`. No wallet, Firebase project, program address or Privy app is configured. Use this build only to try simulated circles. Signing for distribution, connected devnet tests, private rollup tests and hands-on Seeker verification remain open.
 
 ## Screenshots
 
@@ -54,12 +54,12 @@ Fixture data, not a cluster: these are the app's real screens (`mobile/src/app`)
 | --- | --- | --- |
 | Program (Pinocchio, `no_std`, on rollup-kit) | `programs/chit` | Built for SBF; every instruction runs in LiteSVM, the delegation paths against MagicBlock's real delegation program |
 | TypeScript client | `clients/chit` | Reproduces the program's fixtures byte for byte |
-| Service `chitd` (Rust, on feed-kit) | `services/chitd` | Unit tests and mock RPC coverage for four funded practice joins. CoinGecko calls checked live. Cluster operation remains unverified |
+| Service `chitd` (Rust, on feed-kit) | `services/chitd` | Five live CoinGecko rates posted on a local MagicBlock rollup. Delegated circle discovery and automatic credits verified |
 | Practice site (Cloudflare) | `deploy/cloudflare/` | Separate read-only Worker serving the Expo app and five live CoinGecko rates |
-| Connected Worker (Cloudflare) | `worker` | Handlers tested; every route answered on a local workerd; never deployed |
-| App logic | `mobile/core` | Type-checked and tested without Expo, on the workspace's install and on the app's, both `@solana/kit` 8.6.0 |
+| Connected Worker (Cloudflare) | `worker` | Local workerd checked a live session grant and rejected a signed wallet without a Seeker token. The connected Worker remains local |
+| App logic | `mobile/core` | Signed local-validator runs cover invitations, guarantees, refunds, wallet recovery and one-tap bids with disposable software wallets |
 | App (Expo Router, Android) | `mobile/` | Started from Solana Mobile's official `expo-kit-pinocchio` template; installed, type-checked, linted, its Android JavaScript bundle built and scanned for keys; screens rendered on the web for the screenshots; a separate practice APK workflow, no physical device test |
-| End-to-end script | `scripts/local-e2e.mjs` | Run on MagicBlock's own validators on this machine (11 Dec, round 5): a whole circle passes with sealed bids (48 of 48 checks), with commit and reveal (44 of 44) and on Hydra's crank (54 of 54 sealed, 50 of 50 commit and reveal), a stranger funding every address the rollup makes before it does |
+| End-to-end script | `scripts/local-e2e.mjs` | Local Solana and MagicBlock validators with a real VRF callback and Hydra crank. The three-member auction passed 65 checks. The five-seat practice run passed 18 |
 
 ## The Android app and its template
 
@@ -161,6 +161,8 @@ LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base ../rollup-kit/scripts/local-rollup.
   node scripts/local-e2e.mjs --program "$ID" --authority "$AUTHORITY" --send       # also --sealing commit-reveal; LOCAL_ROLLUP_CRANKER=1 with --crank hydra
 ```
 
+See [the signed rehearsal](docs/runbook.md#signed-rehearsal-with-live-prices) to run the Rust service, Cloudflare Worker and mobile transaction code against fresh validators.
+
 `$ID` is the address of a throwaway keypair under `target/e2e` (gitignored), and `$AUTHORITY` another throwaway keypair file there: the launcher loads the program with it as the upgrade authority, the only key `init_config` accepts. `local-vrf` is for that local build only: it makes `start` ask the VRF queue the local oracle serves, whose key ships inside `vrf-oracle`. A deployed build asks only MagicBlock's default queue.
 
 `REQUIRE_REAL_DLP=1` makes the tests that need MagicBlock's delegation program fail, rather than skip, when its binary is missing. It is found in `$DLP_SO`, `target/deploy/dlp.so`, `../rollup-kit/target/deploy/dlp.so`, or the globally installed `@magicblock-labs/ephemeral-validator` package (`npm i -g @magicblock-labs/ephemeral-validator`).
@@ -210,7 +212,7 @@ What the program uses from MagicBlock, all through rollup-kit: delegation on act
 
 **Local mode.** When the configured validator is all zeros nothing is delegated and no MagicBlock call is made, so LiteSVM runs every instruction. Every check runs in both modes; only the CPIs sit behind `config.rollup()`.
 
-**Seeker.** A real circle admits a wallet only with an attested Seeker Genesis Token and no default on its record: one device, one seat. The Worker checks the token off chain and the attester key writes it with `attest`. Practice circles, on a valueless mint, ask for nothing and write no record. The app has the phone wallet sign and send mainnet transactions with Mobile Wallet Adapter's `signAndSendTransactions`, the method every Mobile Wallet Adapter 2.0 wallet offers.
+**Seeker.** A real circle admits a wallet only with an attested Seeker Genesis Token and no default on its record. The program allows one seat per wallet. The Worker checks token ownership when it attests the wallet. A Genesis Token can move between Seed Vault wallets. The program does not track those transfers or enforce uniqueness across wallets. Verify [Solana Mobile’s example mint](https://docs.solanamobile.com/solana-mobile-stack/seeker-genesis-token) with `SGT_LIVE=1 pnpm --filter chit-worker test live`. This reads public mainnet metadata without a wallet or transaction. Practice circles, on a valueless mint, ask for nothing and write no record. The app has the phone wallet sign and send mainnet transactions with Mobile Wallet Adapter's `signAndSendTransactions`, the method every Mobile Wallet Adapter 2.0 wallet offers.
 
 ## Built from 1 Dec 2026
 
@@ -227,6 +229,14 @@ All of this repository was written in the hackathon window: the first commit is 
 It is built on [rollup-kit](../rollup-kit), a sibling repository written in the same window, whose pieces were lifted from Equinox v2, which predates it.
 
 ## What is verified and what is not
+
+On 13 Dec 2026 the [signed rehearsal](docs/runbook.md#signed-rehearsal-with-live-prices) passed all 65 checks for a three-member auction. The Rust reporter posted five live CoinGecko rates to an ephemeral account. The connected Worker accepted a signed device registration while the grant was active and rejected it after revocation. The phone transaction code recovered a member’s seat and grant, committed a discount and revealed the saved bid.
+
+A frozen token account caused an automatic withdrawal payment to fail. The commitment landed, the vault balance stayed unchanged, and two retries after thaw paid the member exactly once. The restarted keeper found the circle, closed it and paid all three members. The three wallets held 300,000,000 test-token atoms in total, the vault held zero and all three records showed three on-time rounds. The test used local validators, disposable wallets, test tokens and synthetic admission records.
+
+The separate practice run passed all 18 checks. One organiser created the circle through the mobile transaction code. Four temporary bot wallets joined, deposited and bid. The scheduler handled the draw, activation, sealing, crank and payouts without the organiser intervening. All five rounds committed a single winner each. The five wallets recovered all 550,000,000 practice atoms between them and no repayment record was created.
+
+The [hosted practice check](deploy/cloudflare/verify.mjs) exercised five live rates, a stale response, recovery, five rounds, payout totals, animation controls, direct links and independent browser profiles. The local browser run also checked the three-seat draw and replay at widths from 320 to 1280 pixels. The Worker’s read-only integration checks passed against CoinGecko and Solana Mobile’s documented sample mint.
 
 On 12 Dec 2026 the program suite passed 135 tests against the built SBF with the real delegation program required. Service tests passed 43, client tests 65, Worker tests 44 and mobile logic 72 on each install. The 40 ABI fixtures now include a first guarantee bound to the reviewed member and a separate top-up. LiteSVM checks that changing the seat’s occupant or repeating the first guarantee leaves the vault unchanged. The service tests include a mock RPC receiving all four bots’ funded joins. Both devnet modes were dry runs. All four read-only CoinGecko integration tests passed, two in the service and two in the Worker. Headless Chrome completed both a five-seat auction and a three-seat draw with `pnpm test:browser`. It verified unique winners, exact totals, mid-bid recovery and replay in the web export and the extracted offline archive. Local Android JavaScript and demo web exports passed the bundle scan.
 
@@ -261,8 +271,8 @@ Not verified, because it needs devnet, a key or a device:
 * The way out on a rollup: the unwind needs a circle stalled for at least a day, which a local run cannot wait for, so it ran in LiteSVM only (its commit, undelegation and crank cancel are `finish`'s, which did run on the local rollup).
 * `COMMIT_RESERVE` (0.001 SOL) is MagicBlock's documented price of a paid commit, not a measured one: every local commit was free, and draining a circle's 0.03 SOL on a local rollup takes spending no instruction does, so the crank's wait at the reserve ran in LiteSVM only.
 * The phone wallet's sign-and-send on a Seeker: what a real wallet answers, and whether one without `sign_and_send_transactions` answers "method not found" (-32601), as the protocol library would report it.
-* `chitd`'s loops (`runner.rs`, `main.rs`) against a cluster, its top-ups included; its login against the real private rollup endpoint.
-* The Worker deployed; Firebase; the two addresses that identify a Seeker Genesis Token (`worker/src/sgt.ts`), which are from memory of Solana Mobile's documentation and could not be checked without a cluster.
+* `chitd` login against the hosted private rollup, plus automatic top-ups and push delivery on devnet.
+* Deployment of the connected Worker, delivery through Firebase, and a holder signing to attest their Seeker Genesis Token. The public practice site uses a separate Worker.
 * The connected Android app still needs a signed release and testing on a physical device. Mobile Wallet Adapter through `@wallet-ui/react-native-kit`, Privy's sign-in (Solana login and embedded wallets are still switched off in the Privy dashboard, and `in.ansht.chit` is not yet an allowed native app id), the session key on Hermes, the camera, notifications and the widget have never executed. The widget task handler and pin action are registered in code. Verification needs Android.
 
 

@@ -28,6 +28,29 @@ LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base LOCAL_ROLLUP_CRANKER=1 ../rollup-ki
 
 **Never deploy a `local-vrf` build.** A deployed Chit asks only MagicBlock's default VRF queue (`Cuj97gg…`), which no local oracle serves: the local `vrf-oracle` runs as `paywJi…` and answers only its own queues, `GKE6d7iv…` and `Sc9MJ…`. `local-vrf` makes `start` ask `GKE6d7iv…` instead, and that oracle's key ships inside the `vrf-oracle` binary, so on a cluster anyone could run that oracle, know the randomness first and pick the draw.
 
+## Signed rehearsal with live prices
+
+Use the throwaway `$ID`, `$AUTHORITY`, SBF build and working directory from the previous section. Complete the workspace installation first. Set `COINGECKO_PLAN` and, for a keyed plan, `COINGECKO_API_KEY` in the shell. This contacts CoinGecko. All signatures, fees, tokens and program accounts stay on the local validators. The service listens on loopback port 28133. This rehearsal sets the reporter post interval to ten seconds. CoinGecko polling stays within the configured plan.
+
+```sh
+CHIT_PROGRAM_ID="$ID" cargo build --locked -p chitd --features chit/local-vrf --target-dir target
+export LOCAL_ROLLUP_MINUTES=8 LOCAL_ROLLUP_VRF=base LOCAL_ROLLUP_CRANKER=1
+../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so@$AUTHORITY" -- \
+  node scripts/local-e2e.mjs --program "$ID" --authority "$AUTHORITY" --send \
+  --sealing commit-reveal --crank hydra --chitd --out target/e2e/service.json
+../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so@$AUTHORITY" -- \
+  node scripts/local-e2e.mjs --program "$ID" --authority "$AUTHORITY" --send \
+  --sealing commit-reveal --crank hydra --chitd --practice-bots --out target/e2e/practice.json
+```
+
+The first run exercises an expired invitation, a changed seat, a guarantee, refunds and a three-member auction. The app's transaction builders and sign-and-send adapter use disposable software wallets. The local Worker rejects a wallet without a Seeker token, accepts a signed device registration and rejects that session after revocation. Registration uses an isolated KV store and sends no notifications. The test authority supplies synthetic mint IDs for the local admission records.
+
+The Rust service must post five fresh rates, discover the delegated circle and credit the deposits. The client stops it before the last settlement to isolate a failed payment to a frozen token account. A manual retry after thaw must pay exactly once. The service then restarts and must discover, finish, pay and record the circle. The script checks final balances, vault closure and receipt cleanup.
+
+The second run creates a separate practice mint. One wallet creates a five-seat circle with the app’s practice terms. Four funded bots join and bid through `chitd`. The script observes each settlement, conservation of the practice supply and the absence of repayment records.
+
+The local runs use MagicBlock’s test VRF queue. Rebuild both binaries without `local-vrf` before any public release. A local run leaves the physical wallet, Privy login, Firebase delivery and hardware-backed TEE to be tested separately.
+
 ## First deployment (devnet)
 
 `chitd` checks the program's config on `L1_RPC_URL` and calls `getIdentity` on the separate `TEE_RPC_URL` after any required login. Both must name the same nonzero `VALIDATOR` before the service polls CoinGecko or starts scheduling, even with `CHIT_REPORT_ONLY=1`. A zero validator makes `Ref` persistent. Reserve that mode for synthetic values in single-ledger tests.
