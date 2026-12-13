@@ -1,5 +1,7 @@
 # Chit · Long Tail Seeker
 
+[Download the Android practice APK](https://github.com/Ansh-699/longtail-chit/releases/download/practice-1ee22abb/chit-practice-arm64.apk) · [Verify SHA-256](https://github.com/Ansh-699/longtail-chit/releases/download/practice-1ee22abb/SHA256SUMS) · [Test instructions](#android-wallet-and-practice-build)
+
 **Decide whether you can afford the next five weeks before you join a savings circle.** An organizer sets the amount and signs the terms on Android. Each friend can verify that the invitation is unchanged and compare the weekly payment with their own budget. A signature never moves funds.
 
 [Practice in your browser](https://chit.ansht.in) · [Android wallet instructions](#android-wallet-and-practice-build) · [Solana devnet evidence](#public-devnet-evidence--13-december-2026) · [Architecture](docs/architecture.md)
@@ -35,6 +37,8 @@ With Chrome installed, run `pnpm test:browser` from the repository root after in
 For an already running demo, use `SITE=http://127.0.0.1:8799 pnpm test:browser`. After a UI change, rebuild with `(cd mobile && CHIT_DEMO=1 pnpm exec expo export --platform web --output-dir dist/web)`. Set `CHIT_SCREENSHOTS=1` to refresh the screenshots. For Playwright Chromium use `pnpm exec playwright install chromium` and `CHROME_CHANNEL=chromium pnpm test:browser`.
 
 ### Android wallet and practice build
+
+Use a test device and a test wallet. Verify the APK checksum before installing. The template test signature does not authenticate future updates. The Android 14 emulator run checked both sides of the weekly budget, signed a proposal with Solana Mobile Fake Wallet, rejected a changed contribution, verified the original terms, restored a bid, settled five rounds and reopened the completed circle after a second restart. Physical Seeker testing is still pending.
 
 The Android app lets an organizer sign a weekly savings proposal through Mobile Wallet Adapter. This uses the native Expo kit from Solana Mobile. The [Android workflow](.github/workflows/practice-apk.yml) produces the ARM64 `in.ansht.chit.practice` test build. It uses the template test key and contains no server API key. Install the APK on Android with a compatible wallet. The official Solana Mobile Fake Wallet on an emulator is enough.
 
