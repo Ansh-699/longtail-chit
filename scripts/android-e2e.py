@@ -51,6 +51,8 @@ def visible(label, tap=False):
             if not any(value.startswith(label) for value in values):
                 continue
             if tap:
+                if node.get("enabled") == "false":
+                    continue
                 x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
                 shell("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
             print("PASS", label, flush=True)
@@ -63,7 +65,10 @@ def visible(label, tap=False):
                         if n.get("text", "").startswith(("Unable to save", "Saved practice", "Signature not verified", "Could not", "Saving your bid", "Open a Mobile Wallet"))]
             print("Status", statuses, flush=True)
             print("Looking for", label, "package", device.app_current()["package"], "controls", [re.sub(r"[0-9.,]+", "#", b)[:45] for b in buttons[:10]], flush=True)
-            if label == "Place practice bid" and "Start practice" in buttons and not attempts:
+            if label == "Signed invitation" and "Verify an invitation" in buttons:
+                # Disconnect collapses the signed card. Only open a still-closed verifier.
+                device(packageName=PACKAGE, description="Verify an invitation").click_exists(timeout=1)
+            elif label == "Place practice bid" and "Start practice" in buttons and not attempts:
                 device(description="Start practice").click_exists(timeout=0.3)
             else:
                 width, height = device.window_size()
@@ -100,6 +105,7 @@ visible("Share proposal")
 invitation = visible("chit1.")
 assert ".CHIT-5-10-AUCTION." in invitation
 visible("Disconnect", tap=True)
+visible("Connect Solana wallet")
 visible("Verify an invitation", tap=True)
 field = device(packageName=PACKAGE, description="Signed invitation")
 for code, outcome in [
