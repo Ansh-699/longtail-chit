@@ -1,6 +1,6 @@
 # Chit
 
-[Practice in your browser](https://chit.ansht.in) with simulated credits. Bids and outcomes stay on this device. [Watch a practice bid and the first payout · 6 seconds](docs/preview.mp4?raw=1) · [Cloudflare build and verification](deploy/cloudflare/README.md)
+[Practice in your browser](https://chit.ansht.in) with live CoinGecko conversions for simulated credits. Bids and outcomes stay on this device. [Watch a practice bid and the first payout · 6 seconds](docs/preview.mp4?raw=1) · [Cloudflare build and verification](deploy/cloudflare/README.md)
 
 A savings circle for Android (Solana Seeker) whose rounds are sealed-bid auctions. Built for the Long Tail Seeker track.
 
@@ -16,13 +16,17 @@ The narrated video follows the default five-round auction in an earlier version 
 
 ## Try a circle without a wallet
 
-After [setup](#setup), run `cd mobile && pnpm demo:web`. Open [Practice](http://127.0.0.1:8799/practice) and select **Start offline practice**. The default circle has five members. Bid up to 30%, wait one minute or choose **Settle round now**. Review each payout, held amount and dividend under **Rounds**. Open **Members** to check who has won. Each member wins once. The final balance shows how much you paid and received.
+Open [Practice](https://chit.ansht.in/practice) and choose USD, INR, NGN, gold or BTC. Chit shows the value of each contribution and the pot using the latest [CoinGecko prices](https://chit.ansht.in/v1/units). Each credit represents one simulated USDC. You can change the display unit at any time. Round history uses the displayed rate for every payout.
 
-**Customize or enter code** lets you choose three or five members, dues of 5, 10, 25 or 100 credits, and either an auction or a random draw. Try `CHIT-3-25-DRAW` under [Use a code](http://127.0.0.1:8799/join). Codes share settings only. Each player has a separate game with bots. Progress survives a refresh. **Practice again** starts a new circle with the same rules.
+Select **Start practice**. The default circle has five members. Bid up to 30%, wait one minute or choose **Settle round now**. Review each payout, held amount and dividend under **Rounds**. Open **Members** to check who has won. Each member wins once. The final balance shows how much you paid and received.
+
+**Customize or enter code** lets you choose three or five members, dues of 5, 10, 25 or 100 credits, and either an auction or a random draw. Try `CHIT-3-25-DRAW` under [Use a code](https://chit.ansht.in/join). Codes share settings only. Each player has a separate game with bots. Progress survives a refresh. **Practice again** starts a new circle with the same rules.
 
 The browser scene shows one character per seat. After each round, the winner moves to the front and wears a crown. Use the pause button to stop movement. The scene starts paused if your device requests reduced motion. The Android app displays the seats and winner using native SVG.
 
-Practice uses simulated credits and prepaid dues. It requires no wallet or network and leaves repayment records unchanged. An Android build with missing app or contract identifiers opens the same simulation. Configured devnet practice needs a funded wallet and `chitd` as described in the [runbook](docs/runbook.md).
+Practice uses prepaid credits and leaves repayment records unchanged. You can play without a wallet or a network connection. If prices are unavailable or five minutes old, Chit hides the conversions and offers **Retry rates**. After [setup](#setup), run `cd mobile && pnpm demo:web` for the [local credit-only demo](http://127.0.0.1:8799/practice) or follow the [Worker instructions](deploy/cloudflare/README.md) to test live rates locally.
+
+An Android build with missing app or contract identifiers opens the same simulation. Configured devnet practice needs a funded wallet and `chitd` as described in the [runbook](docs/runbook.md).
 
 <img src="docs/screenshots/practice.png" width="270" alt="Practice bid with immediate payout, holdback and dividend"> <img src="docs/screenshots/setup.png" width="270" alt="Practice settings and shareable code"> <img src="docs/screenshots/draw.png" width="250" alt="Three-seat practice circle with a random draw">
 
@@ -34,7 +38,7 @@ For an already running demo, use `SITE=http://127.0.0.1:8799 pnpm test:browser`.
 
 ### Android practice build
 
-The [Chit practice APK workflow](.github/workflows/practice-apk.yml) builds an ARM64 Android app named **Chit Practice** with the Expo template test key. Its artifact is `chit-practice-arm64`. It starts in offline practice and uses the separate package `in.ansht.chit.practice`. No wallet, Firebase project, program address or Privy app is configured. Use this build only to try simulated circles. Signing for distribution, connected devnet tests, private rollup tests and hands-on Seeker verification remain open.
+The [Chit practice APK workflow](.github/workflows/practice-apk.yml) builds an ARM64 Android app named **Chit Practice** with the Expo template test key. Its artifact is `chit-practice-arm64`. It starts in practice, reads live prices from the practice Worker and uses the separate package `in.ansht.chit.practice`. No wallet, Firebase project, program address or Privy app is configured. Use this build only to try simulated circles. Signing for distribution, connected devnet tests, private rollup tests and hands-on Seeker verification remain open.
 
 ## Screenshots
 
@@ -46,12 +50,13 @@ Fixture data, not a cluster: these are the app's real screens (`mobile/src/app`)
 
 ## The parts
 
-| Part | Path | Local status, 12 Dec 2026 |
+| Part | Path | Local status, 13 Dec 2026 |
 | --- | --- | --- |
 | Program (Pinocchio, `no_std`, on rollup-kit) | `programs/chit` | Built for SBF; every instruction runs in LiteSVM, the delegation paths against MagicBlock's real delegation program |
 | TypeScript client | `clients/chit` | Reproduces the program's fixtures byte for byte |
 | Service `chitd` (Rust, on feed-kit) | `services/chitd` | Unit tests and mock RPC coverage for four funded practice joins. CoinGecko calls checked live. Cluster operation remains unverified |
-| Worker (Cloudflare) | `worker` | Handlers tested; every route answered on a local workerd; never deployed |
+| Practice site (Cloudflare) | `deploy/cloudflare/` | Separate read-only Worker serving the Expo app and five live CoinGecko rates |
+| Connected Worker (Cloudflare) | `worker` | Handlers tested; every route answered on a local workerd; never deployed |
 | App logic | `mobile/core` | Type-checked and tested without Expo, on the workspace's install and on the app's, both `@solana/kit` 8.6.0 |
 | App (Expo Router, Android) | `mobile/` | Started from Solana Mobile's official `expo-kit-pinocchio` template; installed, type-checked, linted, its Android JavaScript bundle built and scanned for keys; screens rendered on the web for the screenshots; a separate practice APK workflow, no physical device test |
 | End-to-end script | `scripts/local-e2e.mjs` | Run on MagicBlock's own validators on this machine (11 Dec, round 5): a whole circle passes with sealed bids (48 of 48 checks), with commit and reveal (44 of 44) and on Hydra's crank (54 of 54 sealed, 50 of 50 commit and reveal), a stranger funding every address the rollup makes before it does |
@@ -127,7 +132,7 @@ cargo test -p chitd                                             # 43, and 2 live
 # 4. TypeScript: the client, the Worker, the app's logic
 pnpm install
 pnpm -r typecheck
-pnpm -r test                                                    # client 65, Worker 44 (+2 live, skipped), app logic 72
+pnpm -r test                                                    # client 65, Worker 53 (+2 live, skipped), app logic 75
 
 # 5. The Worker on a local workerd (no key needed: the keyless API answers /v1/units)
 pnpm --filter chit-worker dev                                   # http://127.0.0.1:8787/v1/units
@@ -137,7 +142,7 @@ pnpm --filter chit-worker dev                                   # http://127.0.0
 #    app's own @solana/kit 8
 (cd mobile && pnpm install && pnpm typecheck && pnpm lint:check && pnpm format:check && pnpm export:android)
 bash scripts/bundle-scan.sh mobile/dist/android
-pnpm test:mobile:app                                            # 72, on mobile/node_modules
+pnpm test:mobile:app                                            # 75, on mobile/node_modules
 
 # 7. The web demo the screenshots come from
 (cd mobile && pnpm demo:web)                                    # http://127.0.0.1:8799/ and /circle/<address>?bidding
@@ -178,7 +183,7 @@ A circle's contribution is fixed in a unit, not in USDC: "5,000 rupees a round".
 
 **The data rule.** CoinGecko's terms allow a cache of at most 24 hours and nothing derived beyond it. So:
 
-* API responses live in memory only: one poll in `chitd`, 60 seconds (units) or 5 minutes (tokens) in the Worker. Nothing is written to disk, KV or a database.
+* API responses live in memory only: one poll in `chitd`, 60 seconds (units) or 5 minutes (tokens) in the Worker. The practice site separately caches the five conversions at Cloudflare for up to 120 seconds. It never writes prices to local storage, KV or a database.
 * Reference values live in `Ref` and `Live`, ephemeral rollup accounts that are overwritten each post and cannot be committed. No price reaches mainnet.
 * Mainnet holds only what the circle itself decided: who paid how many atoms, who won at what discount.
 * Test fixtures keep the real shape with invented values (`services/chitd/fixtures/*.sample.json`); round 1's one recorded response was replaced.
@@ -285,4 +290,4 @@ Licence: Apache-2.0.
 
 GitHub Actions checks out [rollup-kit](https://github.com/Ansh-699/rollup-kit) as a sibling directory at `8ee6af97ba10b9f2fcca111fc0630cd52971e1ca`. The repository secret `ROLLUP_KIT_SSH_KEY` holds a dedicated read-only key. To reproduce locally, clone the kit beside this project, check out the pinned revision and run `pnpm install --frozen-lockfile` in the kit first.
 
-The offline practice APK uses the unchanged web client at `4c217c6103290fd692b6999d3050cae23ed1667e`. The newer kit adds a Rust check for the live reporter.
+The practice APK uses the unchanged web client at `4c217c6103290fd692b6999d3050cae23ed1667e`. The newer kit adds a Rust check for the live reporter.

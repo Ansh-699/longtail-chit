@@ -60,7 +60,7 @@ try {
   assert.equal(await page.getByText("Sign out").count(),0);
   await page.goto(site);
   await page.getByText("Try a practice circle with bots").click();
-  await press("Start offline practice");
+  await press("Start practice");
   const practice = page.getByRole("slider",{name:"Practice discount"});
   await practice.press("ArrowUp");
   assert.equal(await practice.getAttribute("aria-valuetext"), "11%");
@@ -119,7 +119,7 @@ try {
   await invite.fill("CHIT-3-25-DRAW");
   await press("Apply code");
   await page.getByText("Circle settings updated.").waitFor();
-  await press("Start offline practice");
+  await press("Start practice");
   await page.getByText("75.00 pot", {exact:true}).waitFor();
   assert.equal(await page.getByText("Place practice bid").count(),0);
   await shot("draw");
@@ -134,7 +134,7 @@ try {
   assert.equal(await page.getByText(/^[1-3]\. \w+ · 0%$/).count(),3);
   await shot("draw-complete");
   await press("New settings");
-  await page.getByText("Start offline practice").waitFor();
+  await page.getByText("Start practice").waitFor();
   assert.deepEqual(errors, []);
   console.log("Chit passed at 320, 390 and 1280px. Read-only circle, activity, record, auction, replay, shared setup, draw, reload and totals verified.");
 } finally {
