@@ -60,6 +60,14 @@ try {
   assert.equal(await page.getByText("Sign out").count(),0);
   await page.goto(site);
   await page.getByText("Try a practice circle with bots").click();
+  if (process.env.CHIT_SCREENSHOTS === "1") {
+    await page.setViewportSize({width:1440,height:1030});
+    await page.getByRole("button",{name:"Pause circle animation"}).waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    await page.waitForTimeout(500);
+    await shot("practice-home");
+    await page.setViewportSize({width:390,height:840});
+  }
   await press("Start practice");
   const practice = page.getByRole("slider",{name:"Practice discount"});
   await practice.press("ArrowUp");
@@ -135,6 +143,10 @@ try {
   await shot("draw-complete");
   await press("New settings");
   await page.getByText("Start practice").waitFor();
+  await page.waitForFunction(() => !localStorage.getItem("chit.practice.v1"));
+  await page.reload();
+  await page.getByRole("button",{name:"Start practice"}).waitFor();
+  assert.equal(await page.getByText("Circle complete · your total").count(),0);
   assert.deepEqual(errors, []);
   console.log("Chit passed at 320, 390 and 1280px. Read-only circle, activity, record, auction, replay, shared setup, draw, reload and totals verified.");
 } finally {

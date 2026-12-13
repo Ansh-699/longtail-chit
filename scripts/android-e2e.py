@@ -48,7 +48,7 @@ def visible(label, tap=False):
                 x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
                 shell("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
             print("PASS", label, flush=True)
-            return
+            return next(v for v in values if v.startswith(label))
         if time.monotonic() >= scan:
             # Some phones expose only the visible slice of a React Native ScrollView.
             buttons = [n.get("content-desc", "") for n in tree.iter("node")
@@ -79,13 +79,32 @@ device = u2.connect()
 device.jsonrpc.setConfigurator({"waitForIdleTimeout": 0, "waitForSelectorTimeout": 0})
 restart()
 visible("Live rates")
+visible("Weekly budget")
+budget = device(packageName=PACKAGE, description="Weekly budget")
+budget.set_text("1", timeout=5)
+visible("Over budget by")
+budget.set_text("100000", timeout=5)
+visible("Fits today")
 visible("Connect Solana wallet", tap=True)
 authorize_demo()
 visible("Sign proposal", tap=True)
 authorize_demo()
 visible("Signature verified")
 visible("Share proposal")
+invitation = visible("chit1.")
+assert ".CHIT-5-10-AUCTION." in invitation
 visible("Disconnect", tap=True)
+visible("Verify an invitation", tap=True)
+field = device(packageName=PACKAGE, description="Signed invitation")
+for code, outcome in [
+    (invitation.replace("-10-AUCTION", "-25-AUCTION"), "Invalid or expired proposal"),
+    (invitation, "Signature verified"),
+]:
+    visible("Signed invitation")
+    field.set_text(code, timeout=5)
+    visible("Verify and preview terms", tap=True)
+    visible(outcome)
+print("PASS signed terms and tamper refusal", flush=True)
 visible("Start practice", tap=True)
 visible("Place practice bid", tap=True)
 visible("Your bid is 10%")

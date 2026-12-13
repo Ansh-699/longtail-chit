@@ -1,16 +1,14 @@
-# Chit
+# Chit · Long Tail Seeker
 
-[Practice in your browser](https://chit.ansht.in) with live CoinGecko conversions for simulated credits. Bids and outcomes stay on this device. [Watch a practice bid and the first payout · 6 seconds](docs/preview.mp4?raw=1) · [Cloudflare build and verification](deploy/cloudflare/README.md)
+**Decide whether you can afford the next five weeks before you join a savings circle.** An organizer sets the amount and signs the terms on Android. Each friend can verify that the invitation is unchanged and compare the weekly payment with their own budget. A signature never moves funds.
 
-A savings circle for Android (Solana Seeker) whose rounds are sealed-bid auctions. Built for the Long Tail Seeker track.
+[Practice in your browser](https://chit.ansht.in) · [Android wallet instructions](#android-wallet-and-practice-build) · [Solana devnet evidence](#public-devnet-evidence--13-december-2026) · [Architecture](docs/architecture.md)
 
-Members pay a fixed contribution each period into a vault the program holds. Each round, members who want the pot bid a discount. The largest discount wins the pot less the discount, and the discount is shared among the others. Each seat wins once. A circle is denominated in a unit CoinGecko prices (dollars, rupees, naira, a gram of gold, bitcoin) and paid in USDC.
+A circle of five contributes 10 credits each. If you win the 50-credit pot with a 10% discount, the other four receive 1.25 each. You get 22.50 today and 22.50 in stages as later rounds settle. Each person wins once. Practice uses simulated credits and bots. The Android planner signs a weekly proposal separately.
 
-The program holds the money and records repayment for real circles. Commit and reveal is the default. It keeps amounts hidden during bidding, then exposes the discounts that members reveal. Private rollup mode is experimental. Bid transactions can still identify who participated. See [sealed bids](docs/architecture.md).
+**Privacy.** Commit and reveal hides discounts until members reveal them. Bid transactions can identify participants. A private MagicBlock book is experimental. The installed practice app stores its simulated game and preferred currency locally. Connected builds keep real bids and session keys in secure storage.
 
-[One-minute walkthrough](docs/chit.mp4) · [English captions](docs/chit.srt)
-
-The narrated video follows the default five-round auction in an earlier version of the interface.
+**What the screenshots show.** The browser test blocks outside traffic to exercise the credit-only fallback. On the [live site](https://chit.ansht.in), the Cloudflare Worker supplies the five exchange rates.
 
 ![Five practice members around a shared pot of credits](docs/screenshots/practice-home.png)
 
@@ -48,14 +46,6 @@ The Android app lets an organizer sign a weekly savings proposal through Mobile 
 Signed proposals contain the organizer's public wallet address, group rules and review period. They exclude exchange rates, balances and personal budgets. Verifying a proposal previews its terms without joining a group. Simulated rounds use credits and run independently on each phone. Production custody, Privy sign-in and push delivery require the separate connected build.
 
 For a faster rerun, use `gh workflow run practice-apk.yml -f apk_run=<build-run-id>`. The workflow accepts a verified main-branch build from this repository with matching mobile, client, package and workflow files, including the rollup-kit pin. A failed emulator check can be retried after fixing the test scripts if package verification and upload both passed. It checks the artifact SHA-256 and APK signature before installation. Omit the input to build from scratch. Changes under `mobile/` and `clients/chit/` rebuild automatically.
-
-## Screenshots
-
-| Circles | A circle while bidding | Record |
-| --- | --- | --- |
-| ![The Circles tab: a 100 USD circle in round 2 of 3, its next contribution in USDC, a countdown and the member's balance](docs/screenshots/circles.png) | ![A circle with round 2 open: seats, balance, the bid slider with what the bidder would receive, and what the bid keeps private](docs/screenshots/circle-bidding.png) | ![The Record tab: one circle finished, three rounds paid on time, no defaults](docs/screenshots/record.png) |
-
-Fixture data, not a cluster: these are the app's real screens (`mobile/src/app`), built for the web with `pnpm demo:web` in `mobile/` and photographed with headless Chrome. They render accounts the Chit program wrote in its LiteSVM tests (`clients/chit/fixtures/chit.json`) with their times moved to the present; the middle one also opens round 2 for the fixture's second member, as `tick` would. The prices are the fixture's (1 USDC a dollar). These images come from the web export. Physical device testing remains open.
 
 ## The parts
 
@@ -121,6 +111,23 @@ More in [docs/architecture.md](docs/architecture.md); costs in [docs/cost.md](do
 
 ## Setup
 
+Start from a new directory. For the browser and Android clients you need Node 24.10 or newer and pnpm 10. The browser test uses Chrome. Run these commands for an offline rehearsal without a wallet or service credentials.
+
+```sh
+git clone https://github.com/Ansh-699/longtail-rollup-kit.git rollup-kit
+git -C rollup-kit checkout 393ccc8f37169e34152902b6f7e5bac47e758cb0
+git clone https://github.com/Ansh-699/longtail-chit.git chit
+(cd rollup-kit && pnpm install --frozen-lockfile)
+cd chit
+pnpm install --frozen-lockfile
+(cd mobile && pnpm install --frozen-lockfile)
+pnpm test:browser
+```
+
+For live deployment, [environment variables](.env.example) belong on the service or Worker. [Build the Android app](mobile/README.md) with the separate Expo dependencies. The [Cloudflare guide](deploy/cloudflare/README.md) covers the live exchange-rate endpoint.
+
+### Full program and service checks
+
 Needs Rust (stable), the Solana CLI 4.x (for `cargo-build-sbf`; this ran on 4.4.1 with platform-tools v1.57), Node 24.10 or newer and pnpm 10. Chit depends on [rollup-kit](../rollup-kit) by path: clone both repositories into the same folder, so that `rollup-kit` sits beside `chit`. CI pins the sibling checkout at `8ee6af97ba10b9f2fcca111fc0630cd52971e1ca`.
 
 ```sh
@@ -141,7 +148,7 @@ cargo test -p chitd                                             # 43, and 2 live
 # 4. TypeScript: the client, the Worker, the app's logic
 pnpm install
 pnpm -r typecheck
-pnpm -r test                                                    # client 65, Worker 53 (+2 live, skipped), app logic 75
+pnpm -r test                                                    # client 65, Worker 53 (+2 live, skipped), app logic 77
 
 # 5. The Worker on a local workerd (no key needed: the keyless API answers /v1/units)
 pnpm --filter chit-worker dev                                   # http://127.0.0.1:8787/v1/units
@@ -151,7 +158,7 @@ pnpm --filter chit-worker dev                                   # http://127.0.0
 #    app's own @solana/kit 8
 (cd mobile && pnpm install && pnpm typecheck && pnpm lint:check && pnpm format:check && pnpm export:android)
 bash scripts/bundle-scan.sh mobile/dist/android
-pnpm test:mobile:app                                            # 75, on mobile/node_modules
+pnpm test:mobile:app                                            # 77, on mobile/node_modules
 
 # 7. The web demo the screenshots come from
 (cd mobile && pnpm demo:web)                                    # http://127.0.0.1:8799/ and /circle/<address>?bidding
@@ -283,7 +290,6 @@ Still to verify
 
 * Public commit costs beyond the free allowance and sustained operation across validator restarts.
 * The private rollup on MagicBlock's TEE endpoint. Locally, Chit's sealed book was unreadable to every wallet through the query filtering service, but the run read results from the rollup's own port, which the real private rollup keeps inside a TEE: that the operator cannot read the book is unshown. `CommitReveal` circles need nothing from it.
-* The draw on MagicBlock's default VRF queue. No local oracle serves it (a request there went unanswered for 90 s), so the local runs used the queue of the local `vrf-oracle`, in a `local-vrf` build that refuses the default queue instead. The deployed build's draw, on the default queue, needs devnet.
 * Ephemeral accounts across a rollup restart: if they are dropped, so are an open round's bids (never published), and `seal` makes the book again at a fresh nonce, `init_ref` `Ref` too (the program's side is LiteSVM tests). A restart that drops some but not others leaves a crank whose `tick` names accounts that are gone: it fails until Hydra parks it, its rent lost, and `schedule` makes a new one; `chitd` reads `Ref`'s nonce only when it starts.
 * The way out on a rollup: the unwind needs a circle stalled for at least a day, which a local run cannot wait for, so it ran in LiteSVM only (its commit, undelegation and crank cancel are `finish`'s, which did run on the local rollup).
 * `COMMIT_RESERVE` (0.001 SOL) is MagicBlock's documented price of a paid commit, not a measured one: every local commit was free, and draining a circle's 0.03 SOL on a local rollup takes spending no instruction does, so the crank's wait at the reserve ran in LiteSVM only.
