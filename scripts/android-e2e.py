@@ -19,7 +19,9 @@ def restart():
 
 
 def visible(label, tap=False):
-    deadline = time.monotonic() + 40
+    deadline = time.monotonic() + 35
+    scan = time.monotonic() + 2
+    attempts = 0
     while time.monotonic() < deadline:
         try:
             tree = ET.fromstring(device.dump_hierarchy())
@@ -38,12 +40,26 @@ def visible(label, tap=False):
                 shell("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
             print("PASS", label, flush=True)
             return
+        if time.monotonic() >= scan:
+            # Some phones expose only the visible slice of a React Native ScrollView.
+            buttons = [n.get("content-desc", "") for n in tree.iter("node")
+                       if n.get("package") == PACKAGE and n.get("class") == "android.widget.Button"]
+            print("Looking for", label, "controls", [re.sub(r"[0-9.,]+", "#", b)[:45] for b in buttons[:10]], flush=True)
+            if label == "Place practice bid" and "Start practice" in buttons and not attempts:
+                device(description="Start practice").click(timeout=1)
+            else:
+                width, height = device.window_size()
+                up = label.startswith(("Round ", "You paid", "Circle complete")) != bool(attempts % 3 == 2)
+                start, end = (0.26, 0.72) if up else (0.72, 0.26)
+                device.swipe(width // 2, int(height * start), width // 2, int(height * end), 0.35)
+            attempts += 1
+            scan = time.monotonic() + 2
         time.sleep(0.3)
     raise RuntimeError("Missing on Android: " + label)
 
 
 # Keep both the current round and its controls visible in the scroll view.
-shell("wm", "size", "1080x3000")
+shell("wm", "size", "1080x2400")
 shell("wm", "density", "320")
 # Android's shell dump waits for an idle interval longer than the
 # countdown's one-second tick. Read the active accessibility tree directly.
