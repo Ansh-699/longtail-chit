@@ -44,9 +44,9 @@ def visible(label, tap=False):
             # Some phones expose only the visible slice of a React Native ScrollView.
             buttons = [n.get("content-desc", "") for n in tree.iter("node")
                        if n.get("package") == PACKAGE and n.get("class") == "android.widget.Button"]
-            print("Looking for", label, "controls", [re.sub(r"[0-9.,]+", "#", b)[:45] for b in buttons[:10]], flush=True)
+            print("Looking for", label, "package", device.app_current()["package"], "controls", [re.sub(r"[0-9.,]+", "#", b)[:45] for b in buttons[:10]], flush=True)
             if label == "Place practice bid" and "Start practice" in buttons and not attempts:
-                device(description="Start practice").click(timeout=1)
+                device(description="Start practice").click_exists(timeout=0.3)
             else:
                 width, height = device.window_size()
                 up = label.startswith(("Round ", "You paid", "Circle complete")) != bool(attempts % 3 == 2)
@@ -54,7 +54,7 @@ def visible(label, tap=False):
                 device.swipe(width // 2, int(height * start), width // 2, int(height * end), 0.35)
             attempts += 1
             scan = time.monotonic() + 2
-        time.sleep(0.3)
+        time.sleep(0.5)
     raise RuntimeError("Missing on Android: " + label)
 
 
