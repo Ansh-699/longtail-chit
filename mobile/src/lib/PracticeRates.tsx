@@ -5,7 +5,7 @@ import { equivalent, freshRates, potOf, type Setup } from '../../core/practice.t
 import { workerClient, type Units } from '../../core/worker.ts'
 import { Options } from './controls.tsx'
 import { Attribution, Button } from './parts.tsx'
-import { extra, store } from './platform.ts'
+import { extra, practiceStore as store } from './platform.ts'
 import { color, ui } from './theme.ts'
 
 const key = 'chit.practice.currency'

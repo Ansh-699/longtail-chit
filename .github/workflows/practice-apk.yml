@@ -106,3 +106,11 @@ jobs:
       - name: Run the installed APK through a circle and two cold restarts
         timeout-minutes: 12
         run: bash chit/scripts/emulate-apk.sh
+      - name: Save disposable emulator recording for review
+        if: github.event.repository.private
+        uses: actions/upload-artifact@v4
+        with:
+          name: circle-review
+          path: circle.mp4
+          if-no-files-found: warn
+          retention-days: 1

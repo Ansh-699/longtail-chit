@@ -29,7 +29,7 @@ import { countdown } from '../../core/model.ts'
 import { Bar, Button } from './parts.tsx'
 import { DiscountSlider, Options, Seats, ShareCode } from './controls.tsx'
 import CircleScene from './CircleScene'
-import { store } from './platform.ts'
+import { practiceStore as store } from './platform.ts'
 import { color, ui, seatsPalette } from './theme.ts'
 
 const KEY = 'chit.practice.v1'
@@ -351,9 +351,9 @@ export default function PracticeCircle({
     }
   }, [])
   useEffect(() => {
-    if (!loaded || warning) return
+    if (!loaded || !game || warning) return
     writes.current = writes.current
-      .then(() => (game ? store.setItem(KEY, JSON.stringify(game)) : store.deleteItem(KEY)))
+      .then(() => store.setItem(KEY, JSON.stringify(game)))
       .then(() => setSavedGame(game))
       .catch(() => setWarning('Unable to save on this device. Keep the app open to finish.'))
   }, [game, loaded, warning])
@@ -369,6 +369,16 @@ export default function PracticeCircle({
   const bid = preview(discount, round, setup)
   const remaining = (game?.deadline ?? now) - now
   const pot = potOf(setup)
+  const discard = () => {
+    writes.current = writes.current
+      .then(() => store.deleteItem(KEY))
+      .catch(() => setWarning('Could not remove saved practice from this device.'))
+    setGame(null)
+    setSavedGame(null)
+    confirmReset(false)
+    customize(true)
+    scroll.current?.scrollTo({ y: 0 })
+  }
   const start = () => {
     const current = clock()
     setWarning('')
@@ -416,18 +426,7 @@ export default function PracticeCircle({
           </Svg>
         }
       />
-      {game ? (
-        <Button
-          label="New settings"
-          quiet
-          onPress={() => {
-            setGame(null)
-            customize(true)
-          }}
-        />
-      ) : (
-        settings
-      )}
+      {game ? <Button label="New settings" quiet onPress={discard} /> : settings}
     </View>
   )
   const scene = (
@@ -669,17 +668,7 @@ export default function PracticeCircle({
                         label={reset ? 'Keep playing' : 'Change practice settings'}
                         onPress={() => confirmReset(!reset)}
                       />
-                      {reset && (
-                        <Button
-                          label="Discard and configure"
-                          onPress={() => {
-                            setGame(null)
-                            confirmReset(false)
-                            customize(true)
-                            scroll.current?.scrollTo({ y: 0 })
-                          }}
-                        />
-                      )}
+                      {reset && <Button label="Discard and configure" onPress={discard} />}
                     </View>
                   )}
                 </View>

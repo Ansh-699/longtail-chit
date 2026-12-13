@@ -7,6 +7,7 @@
  * encoding) installs react-native-quick-crypto as `crypto` before anything
  * else loads.
  */
+import AsyncStorage from '@react-native-async-storage/async-storage'
 import { install } from '@solana/webcrypto-ed25519-polyfill'
 import { address, createSolanaRpc, type Address } from '@solana/kit'
 import type { Sha256 } from 'chit-client'
@@ -29,6 +30,25 @@ export const store: SecureStore = {
   getItem: (key) => ExpoSecureStore.getItemAsync(key),
   setItem: (key, value) => ExpoSecureStore.setItemAsync(key, value),
   deleteItem: (key) => ExpoSecureStore.deleteItemAsync(key),
+}
+
+// Only simulated practice and its display preference may leave SecureStore.
+const practiceKey = (key: string) => key === 'chit.practice.v1' || key === 'chit.practice.currency'
+export const practiceStore: SecureStore = {
+  async getItem(key) {
+    if (!practiceKey(key)) throw new Error('Invalid practice key')
+    return (await AsyncStorage.getItem(key)) ?? store.getItem(key)
+  },
+  async setItem(key, value) {
+    if (!practiceKey(key)) throw new Error('Invalid practice key')
+    await AsyncStorage.setItem(key, value)
+    if ((await AsyncStorage.getItem(key)) !== value) throw new Error('Practice save failed')
+  },
+  async deleteItem(key) {
+    if (!practiceKey(key)) throw new Error('Invalid practice key')
+    await store.deleteItem(key)
+    await AsyncStorage.removeItem(key)
+  },
 }
 
 // Copied into its own ArrayBuffer: TypeScript 6 types `digest` for those only.

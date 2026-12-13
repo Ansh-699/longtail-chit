@@ -45,4 +45,16 @@ echo "fef985bb36a33b1952504b6be3c7c8b16acc61deeed6dcd151f9d72f5685d150  $fake" |
 adb install -t "$fake"
 adb install -t chit-practice-arm64.apk
 python3 -m pip install --quiet uiautomator2==3.11.1
+# Only record this fresh CI emulator and the disposable Fake Wallet.
+if [[ ${RUNNER_ENVIRONMENT:-} == github-hosted ]]; then
+  adb shell wm size 1080x2400
+  adb shell wm density 320
+  adb shell screenrecord --size 720x1600 --bit-rate 3000000 --time-limit 175 /sdcard/circle.mp4 &
+  capture=$!
+fi
 python3 chit/scripts/android-e2e.py || { adb logcat -d -s AndroidRuntime:E ReactNativeJS:E; exit 1; }
+if [[ -n ${capture:-} ]]; then
+  adb shell pkill -INT -x screenrecord || true
+  wait "$capture" || true
+  adb pull /sdcard/circle.mp4 circle.mp4 || true
+fi

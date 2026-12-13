@@ -84,6 +84,8 @@ export const store: SecureStore = {
     key.startsWith('chit.practice.') ? localStorage.removeItem(key) : void memory.delete(key),
 }
 
+export const practiceStore = store
+
 export const sha256: Sha256 = async (bytes) =>
   new Uint8Array(await crypto.subtle.digest('SHA-256', bytes as BufferSource))
 export const notifications: Notifications = { requestPermission: async () => false, deviceToken: async () => '' }
