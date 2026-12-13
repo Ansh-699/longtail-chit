@@ -4,6 +4,11 @@ set -euo pipefail
 sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -1)
 test -x "$sdkmanager"
 export PATH="$(dirname "$sdkmanager"):$ANDROID_HOME/platform-tools:$PATH"
+# The uploaded APK is self-contained. The native build and emulator
+# image together exceed the hosted runner's free disk space.
+if [[ ${RUNNER_ENVIRONMENT:-} == github-hosted && -s chit-practice-arm64.apk ]]; then
+  rm -rf -- chit/mobile/android/app/build chit/mobile/android/app/.cxx chit/mobile/node_modules "$HOME/.gradle/caches"
+fi
 sudo chown "$USER" /dev/kvm
 image="system-images;android-34;google_apis;x86_64"
 sdkmanager "emulator" "$image"
