@@ -1,5 +1,24 @@
 # Architecture
 
+"Mainnet" in this file means Solana, the base layer, as opposed to the rollup. The only deployment is on Solana devnet, with test tokens that have no value. [runbook.md](runbook.md#the-devnet-deployment-14-dec-2026) lists its addresses.
+
+## What runs where (devnet, 14 Dec 2026)
+
+```
+Android app --wallet (Mobile Wallet Adapter)--> Solana devnet: join + deposit + open_session in one approval; return funds
+            --session key (24 h, on the phone)--> rollup devnet-as: place_bid, reveal_bid, pay_due, request_withdrawal
+            --HTTPS--> chit.ansht.in   (site Worker): POST /v1/faucet, GET /v1/units
+            --HTTPS--> api.ansht.in/chit (chitd):     GET /status: the open table, the bots, the price feed
+Website (read-only, no wallet) --browser--> chitd /status, Solana devnet RPC, the rollup's RPC
+chitd on a VM, service key --> Solana devnet: create_circle, start, activate, top-ups, pay, close_circle (a daily lamport budget)
+                           --> rollup: post_ref, seal, credit, schedule, a late tick, finish
+         two bot keys      --> Solana devnet: join + deposit, close_receipt; rollup: bids and reveals
+MagicBlock                 --> VRF oracle: on_draw on Solana; Hydra crank: tick in the rollup; committor: commits to Solana
+Faucet key (site Worker)   --> Solana devnet: SOL and test tokens to a new wallet, counted in the FaucetLedger Durable Object
+```
+
+One person and two bots sit at a hosted table: three seats, three rounds of 120 s, bids sealed by commit and reveal, about seven minutes from the join to the last payout. The app's transaction code ran this from a script on 14 Dec 2026. The README lists the transactions and says how far the Android build itself has been run.
+
 ## Layers
 
 | Layer | What lives there | Why |
@@ -160,6 +179,8 @@ The validator is the large trust: while a circle is delegated, its ledger is wha
 
 A member who wins early and stops paying costs the others what their stake, their held payout and their guarantor do not cover. The holdback bounds it; it does not remove it. A default is written to the wallet's record, and a real circle admits no wallet with one.
 
+On devnet the reporter key is also the organiser of every hosted table, and the two bots are ordinary members whose keys the service holds. A test-token table makes no Seeker check and writes no record, so a default there costs nobody anything but test tokens.
+
 ## Off chain
 
 **chitd** (`services/chitd`). Decisions are pure functions; the loops around them only read and send.
@@ -167,17 +188,22 @@ A member who wins early and stops paying costs the others what their stake, thei
 * `reporter.rs`: CoinGecko responses (through feed-kit's typed `simple_prices`, `onchain_pools_multi` and `onchain_token_info`) to readings. One feed-kit `Reporters` loop posts every slot when its value moved 10 bps or is 120 s old, walks a jump in under the cap, and stops a slot whose source is stale. The other token is priced on its own side of its pool, base or quote. Its source time is the older of the USDC conversion and the pool snapshot. A failed hourly token information refresh marks the mint as refused. The feed discards prices older than the configured source age, capped below one day.
 * `scheduler.rs`: `decide(view) -> Vec<Action>` from both layers' copies of a circle, its receipts, `Live` and the crank. It uses the program's own `owed`, `ready`, `opens_at` and `closes_at`. Everything it asks for is permissionless and idempotent. `fee_payer(view, lamports, policy)` goes first: a circle running in the rollup with less than `TOPUP_BELOW_SOL` above its rent-exempt minimum there gets `TOPUP_SOL` from the reporter key (MagicBlock's delegated lamports transfer, sent on mainnet), not more than once in 120 s and never below the key's 0.1 SOL reserve. The sponsor is checked the same way each pass. Balances and top-ups are on `/status` (`scheduler.feePayers`).
 * `live.rs` (tests only, ignored by default): every CoinGecko call chitd makes, against the real API.
-* `bots.rs` and `runner.rs` let four bots fill a five-seat practice circle. The scheduler checks the circle's owner, address and practice terms, then combines join and deposit in a single base transaction per bot. Each bot derives its private bid and salt from a signature over the circle, book nonce and round, so a restart does not lose a commitment. The scheduler checks the book before committing or revealing. In private mode it remembers submitted bids in memory. With bots configured it polls every two seconds. `CHIT_REPORT_ONLY=1` disables the scheduler during a scripted rehearsal.
-* `mobile/core/practice.ts` simulates a separate offline circle with prepaid dues. The client computes the payout, holdback and four dividends. The device stores simulated bids, order and round outcomes. The Android schedule widget stores the chosen contribution and dates only.
-* `push.rs`: `events(before, after)`: round opened, balance short, won, dividend, defaulted. Posted to the Worker.
+* `host.rs`: with `HOST_TABLES=1` the service key (the reporter key) organises test-token tables on fixed terms (`TABLE`: three seats, a 120 s period and window, commit and reveal), keeps one open, and closes each 600 s after it finished and was paid, for its rent. `host_moves` is the pure decision. The app offers the same terms (`mobile/core/chain.ts`).
+* `spend.rs`: one lamport budget for each UTC day (`HOST_DAILY_LAMPORTS`) over every transaction the service key pays for on Solana, kept in `STATE_DIR/host.json` so a restart cannot spend it twice. A landed transaction is charged what it took from the key, less the rent `close_circle` returns. The numbers of one table are in [cost.md](cost.md#on-devnet-14-dec-2026).
+* `bots.rs` and `runner.rs`: two bots take the other seats of a table, only on the table's terms and only once a person holds a seat. Each sends join and deposit in a single base transaction and closes its receipt once it is paid. A bot derives its private bid and salt from a signature over the circle, book nonce and round, so a restart does not lose a commitment. The scheduler checks the book before committing or revealing. In private mode it remembers submitted bids in memory. The scheduler looks every 10 s, and every 2 s while someone sits at a table. `CHIT_REPORT_ONLY=1` disables the scheduler during a scripted rehearsal.
+* On Solana the scheduler sends `start`, `activate`, top-ups, `pay` and `close_circle` only for circles the service key organises. A circle someone else organises sends its own from the app.
+* `mobile/core/practice.ts` simulates a separate offline circle with prepaid dues: the tutorial. The client computes the payout, holdback and four dividends. The device stores simulated bids, order and round outcomes. The Android schedule widget stores the chosen contribution and dates only.
+* `push.rs`: `events(before, after)`: round opened, balance short, won, dividend, defaulted. Posted to the Worker when `WORKER_URL` is set. The VM's environment leaves it unset (`services/chitd/deploy/chit.env.example`), and no deployed Worker serves the push routes: nothing is delivered.
 * `tee.rs`: the private rollup's challenge and login.
 * `ix.rs`: instruction builders, compared with the same fixture as the TypeScript client.
 
 **Attribution.** Wherever CoinGecko data is shown: "Data by CoinGecko API" linked to https://www.coingecko.com/en/api, and "On-chain data provided by GeckoTerminal" linked to https://www.geckoterminal.com where it comes from the `/onchain` endpoints. In the app it is `<Attribution />` (and the widget's line), in the Worker's responses an `attribution` list of `{ text, url }`, in chitd's `/status` the same list. `mobile/core/test/attribution.test.ts` reads the app's screens and fails when one shows a price without it.
 
-**Worker** (`worker`). Holds the CoinGecko key, the attester key and the Firebase service account. A wallet proves itself by signing a stateless HMAC nonce. A device registers for push by a signature of a session key that is live on chain for the wallet, so nobody can point another wallet's messages at their own phone.
+**Worker.** One Worker is deployed: the site Worker `longtail-chit` (`deploy/cloudflare/worker.mjs`) at `chit.ansht.in`. It serves the read-only website, `GET /v1/units` (five rates from one CoinGecko `simple/price` call, with the CoinGecko key as its secret) and the devnet faucet at `/v1/faucet`. The faucet's limits are counted in `FaucetLedger`, a SQLite-backed Durable Object: 3 drips a wallet, 6 a client, 10 drips that carry SOL and 20 CI drips a UTC day ([runbook.md](runbook.md#the-faucet)).
 
-**App** (`mobile`). Started from Solana Mobile's official `expo-kit-pinocchio` template, with the Privy wiring of `sample-expo-kit-privy` ([mobile/README.md](../mobile/README.md)). `core/` is the logic with every platform module passed in: `model.ts` turns decoded accounts into what the screens show; `chain.ts` reads both layers and composes steps (which layer, who signs, which instructions); `session.ts` keeps the session key in secure storage. The phone wallet, through the template's `@wallet-ui/react-native-kit`, signs mainnet transactions only; the session key signs every rollup transaction; Privy is login only.
+`worker/` is the library those routes come from. Its other routes are not served in this deployment: the Genesis Token attestation (it would hold the attester key) and push (it would hold the Firebase service account). In that code a wallet proves itself by signing a stateless HMAC nonce, and a device registers for push by a signature of a session key that is live on chain for the wallet, so nobody can point another wallet's messages at their own phone.
+
+**App** (`mobile`). Started from Solana Mobile's official `expo-kit-pinocchio` template, with the Privy wiring of `sample-expo-kit-privy` ([mobile/README.md](../mobile/README.md)). `core/` is the logic with every platform module passed in: `model.ts` turns decoded accounts into what the screens show; `chain.ts` reads both layers and composes steps (which layer, who signs, which instructions); `session.ts` keeps the session key in secure storage. The phone wallet, through the template's `@wallet-ui/react-native-kit`, signs mainnet transactions only; the session key (24 hours, in the phone's secure storage) signs every rollup transaction. Privy is off in the devnet build: connecting the wallet is the whole sign-in. With `CHIT_WEB=1` the app builds as the read-only website: its `.web.tsx` screens, with `mobile/web/` standing in for the wallet and the native modules.
 
 ## Tests
 
@@ -221,4 +247,5 @@ That first pass also showed a trap worth knowing: with one shared cargo target d
 * **Nonces in the rollup's addresses** (round 5): see "Addresses nobody can block". `Sponsor` keeps `Ref`'s nonce in its padding; `Circle` keeps two nonces in its reserved bytes.
 * **A way out** (round 5): `finish` unwinds a circle that stalled; see "A circle that can never go on".
 * **The crank's authority is the circle** (round 5), so `finish` cancels it and its rent comes back; it had none, and a crank whose `tick` can only fail after the finish ran until Hydra parked it.
+* **The deployed layout** (14 Dec 2026). The design had a Worker of its own for prices, attestation and push, and a member who brings SOL. The deployment has one Worker (the site's), which also serves a faucet; a service key that hosts three-seat tables with two bots so that one person can play a whole circle; a daily budget on that key; and Seeker-verified circles, Privy and push switched off. See "What runs where".
 * **The other token's pool side** (round 2). The design priced it as the pool's base token; it is now priced from whichever side holds it, and refused when the pool does not hold it.

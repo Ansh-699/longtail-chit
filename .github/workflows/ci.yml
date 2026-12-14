@@ -177,6 +177,12 @@ jobs:
       - name: The app's logic on the app's kit (8), as bundled
         working-directory: chit
         run: pnpm install --frozen-lockfile && pnpm test:mobile:app
-      - name: Practice circle through five rounds in Chrome
+      # The read-only website is the same screens built with CHIT_WEB=1 (mobile/web/ holds its stand-ins).
+      - name: Export the website
+        run: pnpm export:web
+        working-directory: chit/mobile
+      # Served by mobile/web/serve.mjs under the site Worker's page rules; the service, the RPC and
+      # the rollup are answered from canned replies, so nothing reaches a network.
+      - name: The website in headless Chrome against canned devnet replies
         working-directory: chit
-        run: pnpm test:browser
+        run: WEB_DIR=mobile/dist/web pnpm test:browser

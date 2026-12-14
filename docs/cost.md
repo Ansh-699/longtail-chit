@@ -1,6 +1,38 @@
 # Cost
 
-Measured on 9 Dec 2026 in LiteSVM against the built `chit.so`, and the compute units again on 10 Dec 2026 against the round-2 build (163,648 bytes): two rows moved with rollup-kit's round-2 changes (its commit encoder and the bounded crank `schedule` now calls). After the review fixes of 10 Dec (165,416 bytes) a settlement costs about 300 units more (it clears each seat's withdrawal flag and reads the other token's price again) and a withdrawal 3 to 5. The table is the round-5 build of 11 Dec (178,792 bytes; round 4's was 167,312): the accounts the rollup makes are at nonces (each creating instruction finds its addresses' bumps, and `tick`, `pay_due` and `schedule` load the sponsor to find `Ref`), `finish` cancels the crank or unwinds a stalled circle, and the crank's `tick` checks the circle can pay the settlement's commit. Nothing here was measured on a cluster. What the rollup charges was measured on 10 Dec 2026 on MagicBlock's own validators run on this machine: see "On a local rollup" at the end. Those are local numbers, not devnet's.
+Measured on 9 Dec 2026 in LiteSVM against the built `chit.so`, and the compute units again on 10 Dec 2026 against the round-2 build (163,648 bytes): two rows moved with rollup-kit's round-2 changes (its commit encoder and the bounded crank `schedule` now calls). After the review fixes of 10 Dec (165,416 bytes) a settlement costs about 300 units more (it clears each seat's withdrawal flag and reads the other token's price again) and a withdrawal 3 to 5. The table is the round-5 build of 11 Dec (178,792 bytes; round 4's was 167,312): the accounts the rollup makes are at nonces (each creating instruction finds its addresses' bumps, and `tick`, `pay_due` and `schedule` load the sponsor to find `Ref`), `finish` cancels the crank or unwinds a stalled circle, and the crank's `tick` checks the circle can pay the settlement's commit. The compute units are LiteSVM's. What the rollup charges was first measured on 10 and 11 Dec 2026 on MagicBlock's own validators run on this machine: see the "On a local rollup" sections at the end. Those are local numbers. One hosted table was then measured on Solana devnet on 14 Dec 2026: see "On devnet" next. "Mainnet" in this file means Solana, the base layer; nothing is deployed to Solana mainnet.
+
+## On devnet (14 Dec 2026)
+
+Read back from public RPC (`getTransaction`, `getAccountInfo`, `getMinimumBalanceForRentExemption`) for the hosted table `Ab8S1i9WWBYvVAZthjRd75YPyGnPMZ4QN5p8UKh5JHMX`: three seats, three rounds of 120 s, commit and reveal, joined by one new wallet and the two bots. Program `88bkScXT2iBrrxqXhAREdpYgS3wCRhqQ1saKTsuYZvyx`, rollup `devnet-as.magicblock.app`.
+
+**Rent.** Devnet answers 2,575 lamports a byte, with 128 bytes of overhead an account: `getMinimumBalanceForRentExemption(0)` is 329,600 and `(6000)` is 15,779,600, on both `rpc.magicblock.app/devnet` and `api.devnet.solana.com`. The local runs below were charged 6,960 a byte. Ask the cluster before quoting a rent: `chitd` (`services/chitd/src/scheduler.rs:74`) and the dry run of `scripts/devnet-fund.mjs` still count at 6,960.
+
+**What the table took from the service key**, which organises it and pays for everything `chitd` sends on Solana:
+
+| Transaction | Lamports | Comes back |
+| --- | ---: | --- |
+| `create_circle`: `Circle` 15,779,600, `Book` 4,449,600, vault 754,475, prefund 30,000,000, fee 5,000 | 50,988,675 | at `close_circle`, all but the emptied book's 329,600 and the fee |
+| `start`: 500,000 to MagicBlock's VRF queue, fee 5,000 | 505,000 | no |
+| `activate`: 3,222,480 into two accounts of the delegation program, fee 5,000 | 3,227,480 | not to the service key: nothing returned by the time the table closed |
+| one top-up of the circle in the rollup: 20,000,000 reached the circle, 3,000,000 stayed in accounts the transfer made, fee 5,000 | 23,005,000 | the 20,000,000 at `close_circle` |
+| `pay`, once a seat, each creating the member's token account if it is missing | 15,000 | no |
+| `close_circle` | -70,591,987 | |
+| **Net, one table** | **7,149,168** | |
+
+The table ran from 10:41:28 UTC (the member's join) to 10:48:07 (the last `pay`) and was closed at 10:58:15, ten minutes after it finished (`HOST_CLOSE_AFTER_S`).
+
+**In the rollup** the circle spent 57,088 lamports: what `seal` takes for `Live` (3,968) and the book of bids (53,120), the same as on the local rollup. This is worked out from balances, not read step by step: the circle went in with 45,779,600, took the 20,000,000 top-up and came back with 65,722,512. The crank's 16,480 was refunded at `finish`. The three settlements, the finish and their commits cost the circle nothing. Every rollup transaction of the member (two bids committed, two revealed) had a fee of 0.
+
+**The service's daily budget.** `chitd` charges 27,653,360 lamports of `HOST_DAILY_LAMPORTS` (60,000,000) for such a table, because the top-up counts in full although 20,000,000 of it returns at close. Two tables can be played in a UTC day at the default budget. The table did not need the top-up; why it is sent, and how to raise the budget, is in [runbook.md](runbook.md#the-hosts-daily-budget).
+
+**The member and the faucet.** The faucet sent the new wallet 5,000,000 lamports and 100 test tokens and paid 754,475 for its token account and a 5,000 fee: 5,759,475 lamports. Joining cost the member 1,220,400 lamports (`Receipt` 618,000, `Session` 597,400, fee 5,000), both rents returned when the member closed them. **Return test funds** sent the faucet 5,744,475 lamports and 101.170218 test tokens. After the whole journey the faucet was 15,000 lamports down, three fees, and 1.170218 test tokens up, the member's gain at the table.
+
+**The VRF oracle** answered `start` with one callback that drew the order and three more that failed (custom error 1) in the next second. They are the oracle's own transactions and cost Chit nothing; they show as failed in the circle's history on an explorer.
+
+**The program.** Its data account is 180,797 bytes and holds 465,881,875 lamports (0.466 SOL); the program account holds 422,300.
+
+**CoinGecko.** `GET /status` showed `coingeckoBudget.plannedPerMonth` 43,200: one `simple/price` call every 60 s (`POLL_SECONDS=60`), against a monthly budget of 500,000. No second token is configured on the VM, so the two `/onchain` polls are not made there.
 
 ## Compute units
 
@@ -31,24 +63,24 @@ Measured on 9 Dec 2026 in LiteSVM against the built `chit.so`, and the compute u
 
 Two limits cannot be raised by the sender: a crank's instruction runs with the default 200,000 units, and a post-commit action with the 120,000 rollup-kit asks for. `tick` at its worst and `pay` are both more than ten times under. What the real Magic, delegation, permission and Hydra programs spend inside their own calls is not in these numbers, except for the delegation program in `activate`. Clients send `activate` with a 400,000 unit limit all the same.
 
-## Rent (mainnet)
+## Rent on Solana
 
-At 6,960 lamports per byte for two years of rent exemption, 128 bytes of overhead per account:
+`(bytes + 128)` times the cluster's rate. The first column of lamports is devnet's 2,575 a byte, asked on 14 Dec 2026; the second is the 6,960 a byte the local validator charged in the runs of 10 and 11 Dec.
 
-| Account | Bytes | SOL | Paid by | Returned |
-| --- | ---: | ---: | --- | --- |
-| `Circle` | 6,000 | 0.04265 | organiser | at `close_circle` |
-| `Book` | 1,600 | 0.01203 | organiser | at `close_circle`, less 0.00089 kept by the empty book |
-| vault (per mint) | 165 | 0.00204 | organiser | at `close_circle` |
-| `Receipt` | 112 | 0.00167 | member or guarantor | at `close_receipt` (or `leave`) |
-| `Session` | 104 | 0.00161 | member | at `close_session` |
-| `Record` | 96 | 0.00156 | attester | never: it is the wallet's history |
-| `Config` | 272 | 0.00278 | admin | never |
-| `Sponsor` | 24 (now keeping `Ref`'s nonce in its padding: no larger) | 0.00106 | admin | never |
+| Account | Bytes | Lamports at 2,575 | Lamports at 6,960 | Paid by | Returned |
+| --- | ---: | ---: | ---: | --- | --- |
+| `Circle` | 6,000 | 15,779,600 | 42,650,880 | organiser | at `close_circle` |
+| `Book` | 1,600 | 4,449,600 | 12,026,880 | organiser | at `close_circle`, less what the empty book keeps: 329,600 or 890,880 |
+| vault (per mint) | 165 | 754,475 | 2,039,280 | organiser | at `close_circle` |
+| `Receipt` | 112 | 618,000 | 1,670,400 | member or guarantor | at `close_receipt` (or `leave`) |
+| `Session` | 104 | 597,400 | 1,614,720 | member | at `close_session` |
+| `Record` | 96 | 576,800 | 1,559,040 | attester | never: it is the wallet's history |
+| `Config` | 272 | 1,030,000 | 2,784,000 | admin | never |
+| `Sponsor` | 24 (now keeping `Ref`'s nonce in its padding: no larger) | 391,400 | 1,057,920 | admin | never |
 
-Creating a circle costs the organiser about 0.057 SOL of rent, all but 0.00089 of it returned when the circle closes (the book stays behind, empty, so the circle's address can never hold a new circle that would honour the old one's receipts), plus 0.03 SOL the circle takes into the rollup for its own fees (below). Joining costs a member 0.0033 SOL (receipt and session), returned.
+On devnet, creating a circle costs the organiser 20,983,675 lamports of rent (0.021 SOL), all but 329,600 of it returned when the circle closes (the book stays behind, empty, so the circle's address can never hold a new circle that would honour the old one's receipts), plus 0.03 SOL the circle takes into the rollup for its own fees (below). Joining costs a member 1,215,400 lamports (receipt and session), returned.
 
-Deploying the program: about 1.25 SOL for 178,792 bytes (the round-5 build) at the same rate.
+Deploying the program: the devnet program's data account, 180,797 bytes, holds 465,881,875 lamports (0.466 SOL). The round-5 build of 178,792 bytes was about 1.25 SOL at 6,960 a byte.
 
 ## In the rollup
 
@@ -71,13 +103,13 @@ Whatever the circle does not spend comes back: on the local rollup the circle re
 
 | Poll | Every | Calls a month |
 | --- | --- | ---: |
-| unit prices (`simple/price`, one call for all five units) | 30 s on a paid plan, 300 s on a demo key | 86,400 or 8,640 |
-| the other token's pool | the same | 86,400 or 8,640 |
-| the other token's info | 1 h | 720 |
+| unit prices (`simple/price`, one call for all five units) | 60 s on the VM (`POLL_SECONDS=60`); by default 30 s on a paid plan, 300 s on a demo key | 43,200; by default 86,400 or 8,640 |
+| the other token's pool (only with `ALT_MINT` and `ALT_POOL`; not set on the VM) | the same | the same |
+| the other token's info (the same condition) | 1 h | 720 |
 
 `chitd` hands this plan to feed-kit's budget at startup and refuses to start when it does not fit the month. A demo key (10,000 calls a month) carries the unit prices at 300 s but not a second token as well: set `POLL_SECONDS=600` or use a paid plan. The program accepts a reference value for 300 seconds, so with a 300 s poll a single failed call leaves the next round waiting; 120 s or less is what a live deployment wants.
 
-The Worker adds at most one `simple/price` call a minute and two calls per token every five minutes, however many phones ask.
+The site Worker (`deploy/cloudflare/worker.mjs`, `GET /v1/units`) makes one `simple/price` call when the Cloudflare location that serves a request holds no fresh copy; a copy lives at most 120 s, however many phones ask. The token routes of `worker/` (two calls a token every five minutes) are not served in this deployment.
 
 ## On a local rollup (11 Dec 2026, round 5)
 

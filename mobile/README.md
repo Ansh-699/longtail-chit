@@ -24,7 +24,7 @@ The files were taken from the templates repository at that commit, which is what
 
 **From `sample-expo-kit-privy`:** `polyfill.js` (`fast-text-encoding`, then `react-native-quick-crypto`), the `jose` fix in `metro.config.js`, the Privy packages and their peers at the sample's versions, and the sign-in: Privy writes a Sign-In-With-Solana message naming the app's scheme, the wallet signs it through Mobile Wallet Adapter, Privy issues the session.
 
-**Added for Chit:** the screens in `src/app` (three tabs, a circle, create, join, practice), `src/lib` (app state, platform modules, shared parts, theme), the home screen widget `src/widgets/NextDue.tsx`, the web demo in `demo/`, `eas.json`, and `core/`, the app's tested logic.
+**Added for Chit:** the screens in `src/app` (three tabs, a circle, create, join, practice), `src/lib` (app state, platform modules, shared parts, theme), the home screen widget `src/widgets/NextDue.tsx`, the read-only website's stand-ins in `web/`, `eas.json`, and `core/`, the app's tested logic.
 
 ## How it signs
 
@@ -41,7 +41,7 @@ src/features/       network/ (the template's network provider)
 src/lib/            app.tsx (state, the wallet, react-query reads), platform.ts, parts.tsx, Screen.tsx, theme.ts
 src/widgets/        NextDue.tsx
 core/               the logic: chain, model, session, service, log, transport, tee, push, wallet, worker; test/
-demo/               the web demo's stand-ins (CHIT_DEMO=1)
+web/                the read-only website (CHIT_WEB=1): platform.ts and stand-ins for the native-only modules; serve.mjs serves a build locally
 ```
 
 `core/` is also a package of the repository's own pnpm workspace (`chit-mobile-core`), so its tests run without Expo. That install gives it a `node_modules` of its own; the app's `tsconfig.json` maps the kit and the two clients to this app's packages, and Metro, which watches only this folder, resolves them here anyway, so the app has one kit.
@@ -59,16 +59,17 @@ pnpm install            # this folder is its own pnpm root (pnpm-workspace.yaml)
 pnpm typecheck
 pnpm lint:check && pnpm format:check
 pnpm export:android     # the Android JavaScript bundle, in dist/android
-pnpm demo:web           # screens on fixtures and offline practice at http://127.0.0.1:8799/practice
+pnpm export:web         # the read-only website (CHIT_WEB=1), in dist/web
+node web/serve.mjs 8799 # serves dist/web at http://127.0.0.1:8799 under the site Worker's page rules
 pnpm android            # a development build on a device (needs the Android SDK)
 pnpm build:preview      # an APK through EAS (needs an Expo account)
 ```
 
 From the repository root: `pnpm test:mobile` (the logic, on the workspace's install), `pnpm test:mobile:app` (the same tests on this install) and `bash scripts/bundle-scan.sh mobile/dist/android`.
 
-From the repository root, `pnpm test:browser` verifies practice in Chrome at 320, 390 and 1280 pixels, including auctions, shared settings, draws, reload and replay. See the [browser test guide](../README.md#browser-regression-test) for options.
+From the repository root, `pnpm test:browser` loads the website in headless Chrome at 390 pixels, with the service, the RPC and the rollup answered from canned replies. See the [browser test guide](../README.md#browser-regression-test) for what it checks and its options.
 
-The demo defaults to a five-seat offline auction at [/practice](http://127.0.0.1:8799/practice). Place a bid, wait one minute or settle the round immediately, then inspect each payout under **Rounds** and check **Members** for winners. Choose three or five members, 5, 10, 25 or 100 credits per member, and either an auction or a random draw. Enter `CHIT-3-25-DRAW` at [/join](http://127.0.0.1:8799/join) to try a three-round draw. A code shares the setup only. Each person plays separately with bots. Refreshing restores progress. This simulation has no network, wallet or funds. The Android app reaches the same simulation only from its link, as `/tutorial`, under a banner that says it is simulated. A build whose `extra` lacks the program, validator, test-token mint or an endpoint shows one screen saying so, never the simulation.
+The simulated circle is the website's `/tutorial` page (`/practice` redirects to it; [/tutorial](http://127.0.0.1:8799/tutorial) on the local server). It defaults to a five-seat auction. Place a bid, wait one minute or settle the round immediately, then inspect each payout under **Rounds** and check **Members** for winners. **Customize or enter code** offers three or five members, 5, 10, 25 or 100 credits per member, and either an auction or a random draw; `CHIT-3-25-DRAW` is a three-round draw. A code shares the setup only. Each person plays separately with bots. Refreshing restores progress. This simulation has no network, wallet or funds. The Android app reaches the same simulation only from its link, as `/tutorial`, under a banner that says it is simulated. A build whose `extra` lacks the program, validator, test-token mint or an endpoint shows one screen saying so, never the simulation.
 
 The app reads its cluster, program, validator, public endpoints, mints, the service key (`hostAddress`), the faucet's address and its feature switches from `extra` in `app.json`, which holds the devnet deployment and no secret. The bots are not there: they are read from `chitd`'s `/status` when a screen needs them. `features.seekerCircles` and `features.push` are off, and the screens say so. Set `rollupLogin` to match the validator. For push, `app.config.js` reads the Firebase client file from the EAS file variable `GOOGLE_SERVICES_JSON`. The widget task handler in `src/widgets/NextDue.tsx` reads the chosen schedule from secure storage and opens the app when tapped. It stores no quotes.
 
