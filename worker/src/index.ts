@@ -10,6 +10,8 @@
  * | `POST /v1/sgt/verify` | a wallet | attests its Seeker Genesis Token |
  * | `POST /v1/push/register` | a session key | registers a device for its wallet |
  * | `POST /v1/push/send` | the service | delivers round events |
+ * | `POST /v1/faucet` | a wallet | devnet SOL and practice tokens for one table |
+ * | `GET /v1/faucet` | anyone | the faucet's address, balances and today's count, cached 15 s |
  */
 import { address, createKeyPairSignerFromBytes, createSolanaRpc } from "@solana/kit";
 import { attest } from "chit-client";
@@ -17,10 +19,14 @@ import { execute, keyPairSigner } from "rollup-kit-web";
 
 import { isService, issueNonce } from "./auth.ts";
 import * as coingecko from "./coingecko.ts";
+import * as faucet from "./faucet.ts";
 import * as push from "./push.ts";
 import * as sgt from "./sgt.ts";
 
-export interface Env extends coingecko.CgEnv, push.PushEnv, sgt.SgtEnv {
+/** The faucet's Durable Object class: `wrangler.jsonc` binds it as `FAUCET_LEDGER`. */
+export { FaucetLedger } from "./ledger.ts";
+
+export interface Env extends coingecko.CgEnv, push.PushEnv, sgt.SgtEnv, faucet.FaucetEnv {
   TOKEN_POOLS?: string;
   HELIUS_RPC_URL?: string;
   ATTESTER_KEYPAIR_JSON?: string;
@@ -30,6 +36,8 @@ export interface Deps {
   fetch: coingecko.Fetch;
   now: () => number;
   chain: sgt.SgtChain;
+  /** Waits between looks at a sent transaction. Default: a timer. */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
@@ -53,6 +61,8 @@ export async function handle(request: Request, env: Env, deps: Deps): Promise<Re
   const now = deps.now();
   try {
     if (route === "GET /healthz") return json({ ok: true });
+    if (route === "POST /v1/faucet") return await faucet.drip(request, env, deps);
+    if (route === "GET /v1/faucet") return await faucet.status(env, deps);
     if (route === "GET /v1/units") return json(await coingecko.units(env, deps.fetch, now));
     if (request.method === "GET" && url.pathname.startsWith("/v1/token/")) {
       const mint = url.pathname.slice("/v1/token/".length);
