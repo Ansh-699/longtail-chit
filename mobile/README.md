@@ -87,4 +87,4 @@ Download and unzip the `chit-devnet-arm64` artifact from a successful run. Keep 
 
 ## Not verified
 
-The devnet build has not run on an emulator or a phone yet: the workflow above is how it is first run. On a physical phone, with a real wallet, these still need a person: Mobile Wallet Adapter's sign-and-send from a wallet other than the Fake Wallet, the session key on Hermes, the keyboard on a real keyboard app, the camera, a reminder notification and the widget. Privy's sign-in is switched off and was never run.
+The devnet build has run on an Android emulator with the Fake Wallet only (the workflow above; the root README's "Deployed state" names the runs). It has not run on a phone. On a physical phone, with a real wallet, these still need a person: Mobile Wallet Adapter's sign-and-send from a wallet other than the Fake Wallet, the session key on a phone's Hermes, the keyboard on a real keyboard app, the camera, a reminder notification and the widget. Privy's sign-in is switched off and was never run.
