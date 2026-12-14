@@ -355,7 +355,7 @@ It is built on [rollup-kit](../rollup-kit), a sibling repository written in the 
 ### Not verified
 
 * **The devnet Android app has run on an emulator only.** The emulator journey (`scripts/android-e2e.py`) passed once, on 14 Dec 2026 ([Deployed state](#deployed-state)), after one run that stopped at its 24th check because the confirmation of a return was drawn off screen. It has not run on a physical phone.
-* **No physical phone, no Seeker, no real wallet app.** Only Solana Mobile's Fake Wallet on an emulator. What a real wallet answers to sign-and-send, the session key on Hermes, the camera, a reminder notification and the widget have never executed.
+* **No physical phone, no Seeker, no real wallet app.** Only Solana Mobile's Fake Wallet on an emulator. What a real wallet app answers to sign-and-send, the camera, a reminder notification and the widget have never executed. The session key has signed on the emulator's JavaScript engine only.
 * **No push.** Firebase is not configured, `features.push` is off, and the push routes are not deployed.
 * **Seeker-verified circles are switched off in the devnet build.** Test-token tables make no Seeker check and write no repayment record. Nobody has attested a Genesis Token on a cluster.
 * **Bids are hidden by commit and reveal on devnet, not by a TEE.** A bid is a hash until the last quarter of the round, then public, and a bidder can decline to reveal after seeing others reveal. The private rollup path, where no wallet can read the book, was shown only on a local rollup: there the run read results from the rollup's own port, which the real private rollup keeps inside a TEE, so that the operator cannot read the book is unshown.
