@@ -9,7 +9,7 @@
  * | one wallet | 3 drips per UTC day, and one request at a time |
  * | one client (an IPv4 address or an IPv6 /64) | 6 drips per UTC day |
  * | drips that carry SOL, all members together | `FAUCET_DAILY_MEMBERS` per UTC day |
- * | drips asked for with the service token | `FAUCET_DAILY_CI` per UTC day |
+ * | drips asked for with the service token (`Authorization: Bearer`) | `FAUCET_DAILY_CI` per UTC day |
  *
  * A service drip skips the per-client rule and is not counted as a
  * member's. A reservation is settled once its transaction is sent, or

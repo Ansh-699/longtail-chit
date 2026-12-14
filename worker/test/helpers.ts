@@ -1,4 +1,4 @@
-import { getAddressDecoder, getAddressEncoder, getBase58Decoder, type Address } from "@solana/kit";
+import { createKeyPairSignerFromPrivateKeyBytes, getAddressDecoder, getAddressEncoder, getBase58Decoder, type Address } from "@solana/kit";
 import { readFileSync } from "node:fs";
 
 import type { Fetch } from "../src/coingecko.ts";
@@ -22,6 +22,13 @@ export async function wallet() {
 }
 
 export const addressBytes = (a: string) => new Uint8Array(getAddressEncoder().encode(a as Address));
+
+/** A fresh faucet key in the solana-keygen format, made at run time so no key sits in the tree. */
+export async function faucetKey() {
+  const seed = crypto.getRandomValues(new Uint8Array(32));
+  const { address } = await createKeyPairSignerFromPrivateKeyBytes(seed);
+  return { address, json: JSON.stringify([...seed, ...addressBytes(address)]) };
+}
 
 export function kv(): KV & { map: Map<string, string> } {
   const map = new Map<string, string>();

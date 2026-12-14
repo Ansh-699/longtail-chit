@@ -39,7 +39,7 @@ import {
 } from "@solana/kit";
 import { ataPda, createAtaInstruction, Data, instruction, r, rs, TOKEN_PROGRAM_ID, transferInstruction, w } from "rollup-kit-web";
 
-import { sameText } from "./auth.ts";
+import { isService } from "./auth.ts";
 import type { Fetch } from "./coingecko.ts";
 import { CLIENT_DAILY, ledgerOf, WALLET_DAILY, type Ledger, type LedgerEnv, type LedgerNamespace, type Refusal, type Reserved } from "./ledger.ts";
 
@@ -302,8 +302,8 @@ export async function drip(request: Request, env: FaucetEnv, deps: FaucetDeps): 
   const wallet = await walletOf(request);
   const self = faucet.signer.address;
   if (!wallet || wallet === self) return refuse(400, "That is not a Solana wallet address.");
-  const token = request.headers.get("x-service-token");
-  const service = !!env.SERVICE_TOKEN && !!token && sameText(token, env.SERVICE_TOKEN);
+  // `Authorization: Bearer <SERVICE_TOKEN>`, as on every service route. Anything else is a member.
+  const service = isService(request, env.SERVICE_TOKEN);
 
   let walletAta: Address, faucetAta: Address;
   let held: (Account | null)[];

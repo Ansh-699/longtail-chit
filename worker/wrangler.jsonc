@@ -1,49 +1,34 @@
-// Chit's Worker, `chit-api`: unit prices, nonces, Genesis Token attestation,
-// push, and the devnet faucet. Nothing in this file is a secret.
+// NOT DEPLOYED. `worker/` is a library of routes; this file only lets
+// `pnpm --filter chit-worker dev` run them locally (`wrangler dev --local`).
 //
-// The operator creates, once, before the first `wrangler deploy`:
-//   1. The KV namespace for push device tokens:
-//        wrangler kv namespace create PUSH
-//      and puts the id it prints in `kv_namespaces` below. It is the only
-//      id in this file that has to be filled in.
-//   2. Nothing for the faucet. The Durable Object class `FaucetLedger` and
-//      its SQLite storage come from `migrations`, the rate limiter from
-//      `ratelimits` (its `namespace_id` is a number we choose, unique in the
-//      account), and `chit-api.ansht.in` from `routes` (the zone `ansht.in`
-//      has to be in the same account; the deploy adds the DNS record).
+// Cloudflare deployments go to the existing Worker projects on ansht.in
+// only, so there is no `chit-api` Worker and no domain of its own. The
+// faucet (`src/faucet.ts`, `src/ledger.ts`) is served by the site Worker
+// `longtail-chit` on https://chit.ansht.in: see `deploy/cloudflare/`, which
+// holds the bindings, the vars and the list of secrets that matter.
 //
-// Secrets, each set with `wrangler secret put <NAME>`:
-//   FAUCET_KEYPAIR_JSON   the faucet key, as solana-keygen writes it
-//   HELIUS_RPC_URL        a devnet RPC address (it holds a key)
-//   SERVICE_TOKEN         shared with chitd and CI; signs nonces
-//   COINGECKO_API_KEY     for /v1/units
-// Later only: ATTESTER_KEYPAIR_JSON, FCM_SERVICE_ACCOUNT_JSON.
+// The other routes here (units, nonce, Genesis Token, push) are served
+// nowhere in this round. See README.md for why.
 //
-// The Worker can be deployed before the faucet's secrets exist: until
-// FAUCET_KEYPAIR_JSON and HELIUS_RPC_URL are both set, the faucet routes
-// answer 503 "The faucet is not open yet." and every other route works.
+// Do not run `wrangler deploy` with this file. It has no route, and the KV
+// id below is deliberately not a real one.
 {
   "$schema": "https://unpkg.com/wrangler/config-schema.json",
-  "name": "chit-api",
+  "name": "chit-worker-local",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
   "workers_dev": false,
   "preview_urls": false,
-  "observability": { "enabled": true },
-  "routes": [{ "pattern": "chit-api.ansht.in", "custom_domain": true }],
   "kv_namespaces": [
-    // Device tokens by wallet. See 1 above.
-    { "binding": "PUSH", "id": "REPLACE_WITH_PUSH_KV_NAMESPACE_ID" }
+    // Push device tokens. Local runs keep them on disk under .wrangler/.
+    { "binding": "PUSH", "id": "LOCAL_ONLY_NOT_A_NAMESPACE" }
   ],
   "durable_objects": {
     // The faucet's counters: one instance, named "chit" (src/ledger.ts).
     "bindings": [{ "name": "FAUCET_LEDGER", "class_name": "FaucetLedger" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FaucetLedger"] }],
-  "ratelimits": [
-    // In front of the faucet: 5 requests a minute from one client.
-    { "name": "FAUCET_LIMIT", "namespace_id": "7301", "simple": { "limit": 5, "period": 60 } }
-  ],
+  "ratelimits": [{ "name": "FAUCET_LIMIT", "namespace_id": "7302", "simple": { "limit": 5, "period": 60 } }],
   "vars": {
     // public | demo | pro
     "COINGECKO_PLAN": "demo",
@@ -51,9 +36,9 @@
     "CHIT_PROGRAM_ID": "88bkScXT2iBrrxqXhAREdpYgS3wCRhqQ1saKTsuYZvyx",
     // The practice mint (6 decimals) the faucet hands out.
     "PRACTICE_MINT": "5sYiBVVjatb6gm8MukVScD91yQPWVRwo4Tjp2rSJCWwa",
-    // Faucet drips a UTC day that take SOL from the faucet, for members.
+    // Member drips a UTC day that take SOL from the faucet.
     "FAUCET_DAILY_MEMBERS": "10",
-    // Faucet drips a UTC day asked for with the service token (CI).
+    // Drips a UTC day asked for with the service token (CI).
     "FAUCET_DAILY_CI": "20",
     // The pool each accepted token is priced from, "mint:pool,mint:pool".
     "TOKEN_POOLS": ""

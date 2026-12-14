@@ -16,5 +16,37 @@
       "pattern": "chit.ansht.in",
       "custom_domain": true
     }
-  ]
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "FAUCET_LEDGER",
+        "class_name": "FaucetLedger"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "FaucetLedger"
+      ]
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "FAUCET_LIMIT",
+      "namespace_id": "7301",
+      "simple": {
+        "limit": 5,
+        "period": 60
+      }
+    }
+  ],
+  "vars": {
+    "CHIT_PROGRAM_ID": "88bkScXT2iBrrxqXhAREdpYgS3wCRhqQ1saKTsuYZvyx",
+    "PRACTICE_MINT": "5sYiBVVjatb6gm8MukVScD91yQPWVRwo4Tjp2rSJCWwa",
+    "FAUCET_DAILY_MEMBERS": "10",
+    "FAUCET_DAILY_CI": "20"
+  }
 }

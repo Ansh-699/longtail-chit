@@ -1,15 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fixture } from "./helpers.ts";
+import { faucetKey, fixture } from "./helpers.ts";
 import { unitsFrom } from "../src/coingecko.ts";
 
 const site = "https://chit.ansht.in/v1/units";
 const env = { COINGECKO_API_KEY: "test-server-only" };
 const at = 1_796_817_600;
-let raw, cache, upstream, request;
+let raw, cache, upstream, request, handler, module;
 
 beforeEach(async () => {
   vi.resetModules();
-  const { default: handler } = await import("../../deploy/cloudflare/worker.mjs");
+  module = await import("../../deploy/cloudflare/worker.mjs");
+  handler = module.default;
   request = (method = "GET", query = "", config = env) => handler.fetch(new Request(site + query, {method}), config);
   vi.useFakeTimers({toFake: ["Date"]});
   vi.setSystemTime(at * 1000);
@@ -88,5 +89,51 @@ describe("public practice prices", () => {
     expect(upstream).toHaveBeenCalledTimes(1);
     vi.setSystemTime((at + 45) * 1000);
     expect((await request()).status).toBe(200);
+  });
+});
+
+describe("the faucet on the site Worker", () => {
+  const faucet = (method, config, init = {}) => handler.fetch(new Request("https://chit.ansht.in/v1/faucet", {method, ...init}), config);
+  const post = (config, wallet) => faucet("POST", config, {headers: {"cf-connecting-ip": "203.0.113.7"}, body: JSON.stringify({wallet})});
+
+  it("is not open until its secrets and bindings exist, and leaves the rest of the site as it was", async () => {
+    for (const config of [env, {...env, FAUCET_KEYPAIR_JSON: (await faucetKey()).json, HELIUS_RPC_URL: "https://rpc.example"}]) {
+      for (const reply of [await faucet("GET", config), await post(config, "11111111111111111111111111111112")]) {
+        expect(reply.status).toBe(503);
+        expect(reply.headers.get("access-control-allow-origin")).toBe(null);
+        expect(await reply.json()).toEqual({error: "The faucet is not open yet."});
+      }
+    }
+    expect((await request("POST")).status).toBe(405);
+    expect((await handler.fetch(new Request("https://chit.ansht.in/", {method: "POST"}), env)).headers.get("allow")).toBe("GET, HEAD");
+    expect((await handler.fetch(new Request("https://chit.ansht.in/v1/faucet/"), env)).status).toBe(404);
+    expect((await request()).status).toBe(200);
+    expect(upstream).toHaveBeenCalledTimes(1);
+  });
+
+  it("serves the faucet's routes once it is configured, and nothing but GET and POST", async () => {
+    const key = await faucetKey();
+    const today = {members: 3, membersCap: 10, ci: 0, ciCap: 20};
+    const config = {
+      ...env,
+      FAUCET_KEYPAIR_JSON: key.json,
+      HELIUS_RPC_URL: "https://rpc.example/?api-key=not-a-real-key",
+      PRACTICE_MINT: "5sYiBVVjatb6gm8MukVScD91yQPWVRwo4Tjp2rSJCWwa",
+      FAUCET_LEDGER: {idFromName: name => name, get: () => ({fetch: async () => Response.json(today)})},
+      FAUCET_LIMIT: {limit: async () => ({success: true})},
+    };
+    upstream.mockImplementation(async () => Response.json({jsonrpc: "2.0", id: 1, result: {value: [{lamports: 200_000_000, owner: "11111111111111111111111111111111", data: ["", "base64"]}, null]}}));
+    const reply = await faucet("GET", config);
+    expect([reply.status, reply.headers.get("cache-control"), reply.headers.get("x-content-type-options")]).toEqual([200, "public, max-age=15", "nosniff"]);
+    expect(await reply.json()).toEqual({address: key.address, lamports: 200_000_000, tokens: 0, dripsToday: 3, dailyCap: 10});
+    expect(upstream.mock.calls[0][0]).toBe(config.HELIUS_RPC_URL);
+
+    const refused = await post(config, "not-an-address");
+    expect([refused.status, await refused.json()]).toEqual([400, {error: "That is not a Solana wallet address."}]);
+    for (const method of ["PUT", "DELETE", "OPTIONS", "HEAD"]) {
+      const other = await faucet(method, config);
+      expect([other.status, other.headers.get("allow"), other.headers.get("access-control-allow-origin")]).toEqual([405, "GET, POST", null]);
+    }
+    expect(typeof module.FaucetLedger).toBe("function");
   });
 });

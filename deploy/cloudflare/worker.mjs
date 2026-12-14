@@ -1,4 +1,8 @@
 import { unitsFrom, plan, UNITS, USER_AGENT } from "../../worker/src/coingecko.ts";
+import { drip, status } from "../../worker/src/faucet.ts";
+
+// The faucet's counters: a Durable Object class, bound as FAUCET_LEDGER in wrangler.json.
+export { FaucetLedger } from "../../worker/src/ledger.ts";
 
 const quotePath = "/v1/units";
 const ids = ["usd-coin", "bitcoin", "pax-gold"];
@@ -72,12 +76,32 @@ async function rates(request, env) {
   }
 }
 
+// The devnet faucet, the one route that takes a POST. The Android app calls it natively and the
+// web from this origin, so it sends no CORS headers. Its limits and replies are worker/src/faucet.ts.
+const faucetPath = "/v1/faucet";
+async function faucet(request, env) {
+  if (request.method !== "GET" && request.method !== "POST") {
+    return new Response(null, {status: 405, headers: {Allow: "GET, POST"}});
+  }
+  const deps = { fetch: (input, init) => fetch(input, init), now: clock };
+  let reply;
+  try {
+    reply = request.method === "POST" ? await drip(request, env, deps) : await status(env, deps);
+  } catch {
+    reply = Response.json({error: "The faucet is not available right now."}, {status: 503, headers: {"Cache-Control": "no-store"}});
+  }
+  const headers = new Headers(reply.headers);
+  headers.set("X-Content-Type-Options", "nosniff");
+  return new Response(reply.body, {status: reply.status, headers});
+}
+
 // The practice web build is an Expo SPA. Deep links must load the app shell.
 const screens = new Set(["/practice", "/create", "/join", "/record", "/settings", "/(tabs)", "/(tabs)/record", "/(tabs)/settings"]);
 const policy = "default-src 'self'; base-uri 'none'; form-action 'self'; connect-src 'self'; frame-src 'none'; frame-ancestors 'none'; img-src 'self' data: blob:; font-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'";
 
 export default {
   async fetch(request, env) {
+    if (new URL(request.url).pathname === faucetPath) return faucet(request, env);
     if (!["GET", "HEAD"].includes(request.method)) {
       return new Response(null, {status: 405, headers: {Allow: "GET, HEAD"}});
     }

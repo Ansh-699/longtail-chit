@@ -4,7 +4,7 @@
  * balances), the real `FaucetLedger` class over `node:sqlite`, and a clock
  * the test turns by hand.
  */
-import { createKeyPairSignerFromPrivateKeyBytes, getBase58Decoder, getBase64Encoder, getCompiledTransactionMessageDecoder, getTransactionDecoder, type Address } from "@solana/kit";
+import { getBase58Decoder, getBase64Encoder, getCompiledTransactionMessageDecoder, getTransactionDecoder, type Address } from "@solana/kit";
 import { DatabaseSync } from "node:sqlite";
 import { ATA_PROGRAM_ID, ataPda, SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID } from "rollup-kit-web";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { amounts, clientKey, CONFIRM_MS, CONFIRM_POLLS, DEVNET_GENESIS, EMPTY, forget, NOT_OPEN } from "../src/faucet.ts";
 import { handle, type Deps, type Env } from "../src/index.ts";
 import { FaucetLedger, type LedgerNamespace, type LedgerState } from "../src/ledger.ts";
-import { addressBytes, kv, NOW, PROGRAM, SECRET, wallet } from "./helpers.ts";
+import { addressBytes, faucetKey, kv, NOW, PROGRAM, SECRET, wallet } from "./helpers.ts";
 
 const MINT = "5sYiBVVjatb6gm8MukVScD91yQPWVRwo4Tjp2rSJCWwa" as Address;
 const RPC = "https://rpc.example/?api-key=not-a-real-key";
@@ -21,13 +21,6 @@ const IP = "203.0.113.7";
 const FEE = 5_000n;
 /** What the fake cluster asks for a token account. The faucet never reads it. */
 const RENT = 754_475n;
-
-/** A fresh faucet key in the solana-keygen format, made here so no key sits in the tree. */
-async function faucetKey() {
-  const seed = crypto.getRandomValues(new Uint8Array(32));
-  const { address } = await createKeyPairSignerFromPrivateKeyBytes(seed);
-  return { address, json: JSON.stringify([...seed, ...addressBytes(address)]) };
-}
 
 interface Drip {
   signature: string;
@@ -234,7 +227,7 @@ async function world(vars: Partial<Env> = {}) {
   /** `POST /v1/faucet`. A new minute for the rate limit each time unless `minute` is false. */
   const post = (to: unknown, options: { ip?: string; token?: string; raw?: string; minute?: boolean } = {}) => {
     if (options.minute !== false) limited.clear();
-    const headers: Record<string, string> = { "cf-connecting-ip": options.ip ?? IP, ...(options.token ? { "x-service-token": options.token } : {}) };
+    const headers: Record<string, string> = { "cf-connecting-ip": options.ip ?? IP, ...(options.token ? { authorization: `Bearer ${options.token}` } : {}) };
     return ask(new Request("https://chit.example/v1/faucet", { method: "POST", headers, body: options.raw ?? JSON.stringify({ wallet: to }) }));
   };
   const get = (path = "/v1/faucet") => ask(new Request(`https://chit.example${path}`));

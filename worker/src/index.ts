@@ -1,5 +1,9 @@
 /**
- * Chit's Worker.
+ * Chit's Worker routes. This round only the faucet is served, by the site
+ * Worker (`deploy/cloudflare/worker.mjs`, which imports `faucet.ts` and
+ * `ledger.ts` and has its own `/v1/units`). The other routes here stay in
+ * the code and under test, unserved: Seeker-verified circles and push are
+ * switched off in the devnet build. See `README.md`.
  *
  * | Route | Who | What |
  * | --- | --- | --- |
@@ -23,7 +27,7 @@ import * as faucet from "./faucet.ts";
 import * as push from "./push.ts";
 import * as sgt from "./sgt.ts";
 
-/** The faucet's Durable Object class: `wrangler.jsonc` binds it as `FAUCET_LEDGER`. */
+/** The faucet's Durable Object class, bound as `FAUCET_LEDGER`. */
 export { FaucetLedger } from "./ledger.ts";
 
 export interface Env extends coingecko.CgEnv, push.PushEnv, sgt.SgtEnv, faucet.FaucetEnv {
