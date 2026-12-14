@@ -1,7 +1,7 @@
 /**
  * The session key: generated on the phone, kept in secure storage, and
- * authorised once on mainnet in the same transaction as `join`. After that
- * it signs everything in the rollup, so paying, bidding and asking for a
+ * authorised on mainnet for a day in the same transaction as `join`. Until
+ * then it signs everything in the rollup, so paying, bidding and asking for a
  * withdrawal need no wallet prompt. A withdrawal only ever pays the
  * owner's own token account, so the key cannot move funds elsewhere.
  *
@@ -17,10 +17,10 @@ export interface SecureStore {
   deleteItem(key: string): Promise<void>;
 }
 
-/** Thirty days: the longest grant the program allows. */
-export const SESSION_SECONDS = CONSTANTS.maxSessionSeconds;
-/** A session this close to its end is replaced at the next mainnet transaction. */
-export const RENEW_BEFORE_SECONDS = 3 * 24 * 3_600;
+/** A day: long enough for a table and the evening after it, short for a key that sits on a phone (the program allows thirty days). */
+export const SESSION_SECONDS = 24 * 3_600;
+/** A session this close to its end is replaced at the next mainnet transaction: an hour, several tables' worth. */
+export const RENEW_BEFORE_SECONDS = 3_600;
 
 interface Stored {
   owner: string;

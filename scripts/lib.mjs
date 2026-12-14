@@ -3,7 +3,8 @@
 // run signs with throwaway keys made on the spot and reads no key file.
 //
 //   node scripts/devnet-e2e.mjs                      # print the plan
-//   CHIT_PROGRAM_ID=<id> node scripts/devnet-e2e.mjs --send --keypair <file> --validator <key> ...
+//   CHIT_PROGRAM_ID=<id> node scripts/devnet-e2e.mjs --send --service <chitd url> --worker <Worker url>
+//   CHIT_PROGRAM_ID=<id> node scripts/devnet-e2e.mjs --journey rehearsal --send --keypair <file> --validator <key> ...
 import { address, generateKeyPairSigner } from "@solana/kit";
 import * as chit from "chit-client";
 import { ZERO_ADDRESS } from "rollup-kit-web";
@@ -87,3 +88,5 @@ export async function rollupFor(o, signer) {
 }
 
 export { devnetOnly } from "rollup-kit-web/scripts";
+/** Solana devnet's genesis hash: what `devnetOnly` compares with. */
+export const DEVNET_GENESIS = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";

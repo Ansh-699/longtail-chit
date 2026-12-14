@@ -1,4 +1,5 @@
 import { address } from "@solana/kit";
+import * as chit from "chit-client";
 import { CONSTANTS, OPCODES, sessionPda, toHex } from "chit-client";
 import { describe, expect, it } from "vitest";
 
@@ -14,7 +15,10 @@ describe("the session key", () => {
     const store = memoryStore();
     const { session: made, open } = await session.newSession(store, PROGRAM, owner, NOW);
     expect(made.owner).toBe(owner);
-    expect(made.expiresAt).toBe(NOW + CONSTANTS.maxSessionSeconds);
+    // A day, well inside what the program allows.
+    expect(made.expiresAt).toBe(NOW + 86_400);
+    expect(session.SESSION_SECONDS).toBeLessThan(CONSTANTS.maxSessionSeconds);
+    expect(chit.toHex(open.data!.slice(33, 41))).toBe(chit.toHex(chit.u64le(NOW + 86_400)));
     expect(made.pda).toBe(await sessionPda(PROGRAM, owner, made.key.address));
     // The instruction the wallet signs: open_session for this key, every action bit.
     expect(open.programAddress).toBe(PROGRAM);
@@ -40,7 +44,7 @@ describe("the session key", () => {
     expect(a.session.key.address).not.toBe(b.session.key.address);
   });
 
-  it("is not used once it has expired, and is renewed three days before", async () => {
+  it("is not used once it has expired, and is renewed an hour before", async () => {
     const store = memoryStore();
     const { session: made } = await session.newSession(store, PROGRAM, owner, NOW);
     const end = made.expiresAt;
@@ -51,9 +55,13 @@ describe("the session key", () => {
     const kept = await session.ensureSession(store, PROGRAM, owner, NOW + 1_000);
     expect([kept.session.key.address, kept.open]).toEqual([made.key.address, null]);
     // Inside the renewal margin: a new key and the instruction that opens it.
-    const renewed = await session.ensureSession(store, PROGRAM, owner, end - session.RENEW_BEFORE_SECONDS + 10);
+    expect(session.RENEW_BEFORE_SECONDS).toBe(3_600);
+    const late = await session.ensureSession(store, PROGRAM, owner, end - 3_600 - 61);
+    expect([late.session.key.address, late.open]).toEqual([made.key.address, null]);
+    const renewed = await session.ensureSession(store, PROGRAM, owner, end - 3_600 - 60);
     expect(renewed.session.key.address).not.toBe(made.key.address);
     expect(renewed.open?.data?.[0]).toBe(OPCODES.openSession);
+    expect(renewed.session.expiresAt).toBe(end - 3_600 - 60 + 86_400);
   });
 
   it("reopens the grant after the wallet declined or closed the previous one", async () => {

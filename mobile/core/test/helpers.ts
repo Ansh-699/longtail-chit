@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import type { Address, Rpc, SolanaRpcApi } from "@solana/kit";
+import { getAddressEncoder, type Address, type Rpc, type SolanaRpcApi } from "@solana/kit";
 import { fromHex } from "chit-client";
 
 import type { SecureStore } from "../session.ts";
@@ -22,11 +22,18 @@ export function memoryStore(): SecureStore & { map: Map<string, string> } {
 export interface FakeAccount {
   data: Uint8Array;
   owner: string;
+  /** 1,000,000 unless given. */
+  lamports?: bigint;
 }
 
-/** An RPC that serves `getMultipleAccounts` from a map and counts the calls. */
+/**
+ * An RPC that serves `getMultipleAccounts` from a map and counts the
+ * calls, and `getProgramAccounts` from the same map, by owner, size and
+ * the bytes at an offset, as the real filters do.
+ */
 export function fakeRpc(accounts: Map<string, FakeAccount>) {
   const calls: string[][] = [];
+  const served = (account: FakeAccount) => ({ data: [Buffer.from(account.data).toString("base64"), "base64"], lamports: account.lamports ?? 1_000_000n, owner: account.owner });
   const rpc = {
     getMultipleAccounts: (keys: string[]) => ({
       send: async () => {
@@ -34,9 +41,18 @@ export function fakeRpc(accounts: Map<string, FakeAccount>) {
         return {
           value: keys.map((key) => {
             const account = accounts.get(key);
-            return account ? { data: [Buffer.from(account.data).toString("base64"), "base64"], lamports: 1_000_000n, owner: account.owner } : null;
+            return account ? served(account) : null;
           }),
         };
+      },
+    }),
+    getProgramAccounts: (program: string, options: { filters: [{ dataSize: bigint }, { memcmp: { offset: bigint; bytes: Address } }] }) => ({
+      send: async () => {
+        const [{ dataSize }, { memcmp }] = options.filters;
+        const wanted = getAddressEncoder().encode(memcmp.bytes);
+        return [...accounts]
+          .filter(([, account]) => account.owner === program && account.data.length === Number(dataSize) && wanted.every((byte, i) => account.data[Number(memcmp.offset) + i] === byte))
+          .map(([pubkey, account]) => ({ pubkey, account: served(account) }));
       },
     }),
   };

@@ -9,7 +9,7 @@
  */
 import { getBase64Encoder, type Address, type Instruction, type Rpc, type SolanaRpcApi } from "@solana/kit";
 import * as chit from "chit-client";
-import { SESSION_SIZE, decodeSession, actor, computeUnitLimit, DELEGATION_PROGRAM_ID, execute, fetchAccounts, newNonce, sendWithWallet, tryDecode, ZERO_ADDRESS, type Actor, type Executed, type SessionKey, type SigningWallet } from "rollup-kit-web";
+import { SESSION_SIZE, decodeSession, actor, computeUnitLimit, Data, DELEGATION_PROGRAM_ID, execute, fetchAccounts, instruction, newNonce, rs, sendWithWallet, TOKEN_PROGRAM_ID, transferInstruction, tryDecode, view as viewOf, w, ZERO_ADDRESS, type Actor, type Executed, type FetchedAccount, type SessionKey, type SigningWallet } from "rollup-kit-web";
 
 import type { PendingBid } from "./session.ts";
 import { sender, type PhoneWallet } from "./wallet.ts";
@@ -82,10 +82,12 @@ export async function readRecord(rpcs: Rpcs, config: ChainConfig, wallet: Addres
 }
 
 /** Restore a wallet's circles and manage all session grants, even those
- * created on another device. Recheck PDA and owner after the RPC filter. */
+ * created on another device. Recheck PDA and owner after the RPC filter.
+ * Read at `confirmed`, as a send is: a grant opened a moment ago is there. */
 async function owned(rpc: Rpcs["l1"], program: Address, wallet: Address, size: number, offset: number) {
   const rows = await rpc.getProgramAccounts(program, {
     encoding: "base64",
+    commitment: "confirmed",
     filters: [
       { dataSize: BigInt(size) },
       { memcmp: { offset: BigInt(offset), bytes: wallet as never, encoding: "base58" } },
@@ -114,6 +116,30 @@ export async function walletGrants(rpc: Rpcs["l1"], program: Address, wallet: Ad
   return grants.sort((a,b) => Number(b.expiresAt - a.expiresAt));
 }
 
+/** Accounts as Solana has them at `confirmed`, the commitment a send waits for; `null` where there is none. */
+async function accountsNow(rpc: Rpcs["l1"], keys: readonly Address[]): Promise<(FetchedAccount | null)[]> {
+  const out: (FetchedAccount | null)[] = [];
+  for (let at = 0; at < keys.length; at += 100) {
+    const { value } = await rpc.getMultipleAccounts(keys.slice(at, at + 100), { encoding: "base64", commitment: "confirmed" }).send();
+    for (const account of value) out.push(account ? { data: new Uint8Array(getBase64Encoder().encode(account.data[0])), lamports: BigInt(account.lamports), owner: account.owner } : null);
+  }
+  return out;
+}
+
+/** An SPL token account of `mint` that `owner` holds: its atoms and whether it is frozen. `null` for anything else. */
+function tokenAccount(account: FetchedAccount | null, mint: Address, owner: Address): { amount: bigint; frozen: boolean } | null {
+  if (account?.owner !== TOKEN_PROGRAM_ID || account.data.length < 165) return null;
+  const v = viewOf(account.data, 165);
+  const state = v.u8(108);
+  return state !== 0 && v.key(0) === mint && v.key(32) === owner ? { amount: v.u64(64), frozen: state === 2 } : null;
+}
+
+/** What `wallet` holds on Solana: lamports, and atoms of the test token. Zeros for a wallet that was never funded. */
+export async function walletFunds(rpc: Rpcs["l1"], config: ChainConfig, wallet: Address): Promise<{ lamports: bigint; tokens: bigint }> {
+  const [account, token] = await accountsNow(rpc, [wallet, await chit.ataPda(wallet, config.practiceMint)]);
+  return { lamports: account?.lamports ?? 0n, tokens: tokenAccount(token, config.practiceMint, wallet)?.amount ?? 0n };
+}
+
 export type Layer = "l1" | "rollup";
 
 /** One transaction: its layer decides who signs it. */
@@ -123,27 +149,74 @@ export interface Step {
   instructions: Instruction[];
 }
 
-/** The practice circle of the Practice screen: five seats, one-minute rounds, the valueless practice mint. */
-export function practiceTerms(now: number, id: bigint): chit.Terms {
-  return {
-    id,
-    unit: 0,
-    seatsMax: 5,
-    mode: chit.MODE.auction,
-    sealing: chit.SEALING.commitReveal,
-    altIndex: chit.CONSTANTS.noAlt,
-    contributionUnits: 10_000_000n,
-    stake: 5_000_000n,
-    period: 60,
-    window: 40,
-    onTime: 20,
-    fillDeadline: now + 600,
-    maxDiscountBps: 3_000,
-    lateBps: 500,
-    holdbackBps: 2_000,
-    holdbackNewBps: 5_000,
-  };
+/**
+ * The table: three seats (one person, two bots), two-minute rounds that
+ * stay open the whole period, so a committed bid is revealed in the last
+ * 30 s and a table takes about six minutes, in test tokens. The same
+ * constants as `TABLE` in `services/chitd/src/host.rs`, which the service
+ * creates its tables from and its bots recognise one by.
+ */
+export const TABLE = {
+  unit: 0,
+  seatsMax: 3,
+  mode: chit.MODE.auction,
+  sealing: chit.SEALING.commitReveal,
+  altIndex: chit.CONSTANTS.noAlt,
+  contributionUnits: 10_000_000n,
+  stake: 5_000_000n,
+  period: 120,
+  window: 120,
+  onTime: 60,
+  maxDiscountBps: 3_000,
+  lateBps: 500,
+  holdbackBps: 2_000,
+  holdbackNewBps: 5_000,
+} as const;
+
+/**
+ * The table's terms for a circle created at `now` with this `id`, open to
+ * members for `fillSeconds`. `practiceTerms(now, BigInt(now), fillSeconds)`
+ * is the service's `table_terms(now, fill_seconds)`: a table it hosts waits
+ * 30 days for a person, one a member hosts ten minutes for the bots.
+ */
+export function practiceTerms(now: number, id: bigint, fillSeconds = 600): chit.Terms {
+  return { id, ...TABLE, fillDeadline: now + fillSeconds };
 }
+
+/** True for a circle on the table's terms, as the service's bots decide it (`is_table`): they join no other. */
+export function isTable(circle: chit.Circle): boolean {
+  return (circle.flags & chit.CONSTANTS.circleFlags.practice) !== 0 && circle.unit === TABLE.unit && circle.seatsMax === TABLE.seatsMax &&
+    circle.contributionUnits === TABLE.contributionUnits && circle.stake === TABLE.stake && circle.period === BigInt(TABLE.period) &&
+    circle.window === BigInt(TABLE.window) && circle.mode === TABLE.mode && circle.altIndex === TABLE.altIndex;
+}
+
+/**
+ * Why `view` is not a table of `host` (the service key) that a member can
+ * join now, or `null` when it is: on Solana and forming, organised by
+ * `host`, on the table's terms in the test token, with a seat free.
+ */
+export function openTableProblem(config: ChainConfig, view: CircleView | null, host: Address, now: number): string | null {
+  if (!view) return "No circle at this address.";
+  const c = view.committed;
+  if (c.organiser !== host) return "Chit's devnet service does not organise this circle.";
+  if (!isTable(c) || c.mint !== config.practiceMint || c.mint === ZERO_ADDRESS) return "This circle is not on the open table's terms.";
+  if (view.delegated || c.status !== chit.STATUS.forming) return "This table has already started.";
+  if (c.seats >= c.seatsMax) return "This table is full.";
+  if (now > Number(c.fillDeadline)) return "This table is no longer taking members.";
+  return null;
+}
+
+/** Every round of a circle paid for up front, and a tenth more: a late round costs 5% on top. */
+export const prepaidDeposit = (due: bigint, seatsMax: number): bigint => (due * BigInt(seatsMax) * 11n) / 10n;
+
+/**
+ * What a member deposits with `join`, given this round's contribution
+ * `due`. A test-token circle is prepaid, so the one approval that joins
+ * covers every round and what is unused returns at the end; any other
+ * circle takes its first round.
+ */
+export const joinDeposit = (circle: Pick<chit.Circle, "flags" | "seatsMax">, due: bigint): bigint =>
+  circle.flags & chit.CONSTANTS.circleFlags.practice ? prepaidDeposit(due, circle.seatsMax) : due;
 
 /** Whether `terms` are inside what the program accepts, and the first reason they are not. */
 export function termsProblem(terms: chit.Terms, now: number): string | null {
@@ -169,7 +242,7 @@ export async function createSteps(config: ChainConfig, a: { organiser: Address; 
   return { circle, steps: [{ layer: "l1", label: "Create the circle", instructions }] };
 }
 
-/** Join with one mainnet transaction: the stake, a first deposit and the session key. */
+/** Join with one mainnet transaction: the stake, the deposit (`joinDeposit`) and the session key. */
 export async function joinSteps(config: ChainConfig, a: { wallet: Address; circle: Address; mint: Address; deposit: bigint; openSession: Instruction | null }): Promise<Step[]> {
   const instructions = [await chit.join(config.program, { wallet: a.wallet, circle: a.circle, mint: a.mint })];
   if (a.deposit > 0n) instructions.push(await chit.deposit(config.program, { wallet: a.wallet, circle: a.circle, mint: a.mint, k: 0, amount: a.deposit }));
@@ -336,4 +409,173 @@ export async function circleStep(config: ChainConfig, view: CircleView, wallet: 
     case "closeReceipt":
       return base("Reclaim receipt rent", await chit.closeReceipt(program, { circle, wallet }));
   }
+}
+
+/** Where a transaction can be looked up: Solana Explorer, pointed at the rollup's own RPC for a rollup one. */
+export function explorerUrl(layer: Layer, signature: string, cluster: ChainConfig["cluster"], rollupRpcUrl: string): string {
+  const base = `https://explorer.solana.com/tx/${signature}`;
+  // Without its query: a private rollup's carries the login token.
+  if (layer === "rollup") return `${base}?cluster=custom&customUrl=${encodeURIComponent(rollupRpcUrl.split("?")[0].replace(/\/+$/, ""))}`;
+  return cluster === "solana:devnet" ? `${base}?cluster=devnet` : base;
+}
+
+/**
+ * What the committed circle owes `receipt` in token `k`, in all: the
+ * program's `owed` (`programs/chit/src/custody.rs`). `pay` sends this less
+ * what the receipt was already paid.
+ */
+export function receiptOwed(circle: chit.Circle, receipt: chit.Receipt, k: 0 | 1): bigint {
+  const { status: STATUS, seatStatus, receiptKind, maxSeats } = chit.CONSTANTS;
+  if (receipt.seat >= maxSeats) return 0n;
+  if (circle.status === STATUS.cancelled) return receipt.deposited[k];
+  // Past `seatsMax` the program reads a seat nobody ever took.
+  const seat = circle.seat[receipt.seat];
+  if (receipt.kind === receiptKind.guarantor) {
+    if (seat?.guarantor !== receipt.wallet) return receipt.deposited[k];
+    return k === 0 && circle.status === STATUS.closed ? seat.guarantee : 0n;
+  }
+  if (!seat || seat.status === seatStatus.vacant || seat.member !== receipt.wallet) return 0n;
+  const uncredited = circle.status === STATUS.closed && receipt.deposited[k] > seat.credited[k] ? receipt.deposited[k] - seat.credited[k] : 0n;
+  const owed = seat.withdrawn[k] + uncredited;
+  return owed > chit.U64_MAX ? chit.U64_MAX : owed;
+}
+
+/**
+ * Whether `close_receipt` would take `receipt` now. `circle` is the copy
+ * Solana has, or `null` once the circle account is gone (its vaults were
+ * empty when it closed). "running": the circle is not over, so more can
+ * still be owed. "unpaid": it is over and `pay` has not sent everything.
+ */
+export function receiptState(circle: chit.Circle | null, receipt: chit.Receipt): "settled" | "running" | "unpaid" {
+  if (!circle) return "settled";
+  const orphan = receipt.kind === chit.CONSTANTS.receiptKind.guarantor && receipt.seat < chit.CONSTANTS.maxSeats && circle.seat[receipt.seat]?.guarantor !== receipt.wallet;
+  if (!orphan && circle.status !== chit.STATUS.closed && circle.status !== chit.STATUS.cancelled) return "running";
+  return receiptOwed(circle, receipt, 0) > receipt.paid[0] || receiptOwed(circle, receipt, 1) > receipt.paid[1] ? "unpaid" : "settled";
+}
+
+/** Solana's fee for a transaction with one signature and no priority fee. */
+export const SIGNATURE_FEE = 5_000n;
+/** Receipts and session grants one "return funds" transaction can close and stay under Solana's 1,232 bytes. */
+const RETURN_CLOSES_MAX = 10;
+
+export interface ReturnFundsParts {
+  wallet: Address;
+  /** Takes the test tokens back, into its token account. */
+  faucet: Address;
+  /** Takes the SOL; the faucet unless given. */
+  sweepTo?: Address;
+  /** Circles whose receipt of the wallet is closed. */
+  receipts: readonly Address[];
+  /** Session keys whose grant is closed. */
+  sessions: readonly Address[];
+  /** Atoms in the wallet's test-token account; `null` when it has none. */
+  tokens: bigint | null;
+  /** What the last instruction sends: everything the wallet holds once the rents are back and the fee is paid. */
+  lamports: bigint;
+}
+
+/**
+ * The instructions of "Return test funds", in the order they must run:
+ * close each receipt, close each session grant, send every test token to
+ * the faucet's token account, close the wallet's own, and send every
+ * lamport left to the faucet. It reads nothing and checks nothing:
+ * `returnFundsStep` decides whether they may be sent and with what amounts.
+ */
+export async function returnFundsInstructions(config: ChainConfig, a: ReturnFundsParts): Promise<Instruction[]> {
+  const instructions: Instruction[] = [];
+  for (const circle of a.receipts) instructions.push(await chit.closeReceipt(config.program, { wallet: a.wallet, circle }));
+  for (const key of a.sessions) instructions.push(await chit.closeSession(config.program, { owner: a.wallet, key }));
+  if (a.tokens !== null) {
+    const own = await chit.ataPda(a.wallet, config.practiceMint);
+    // SPL Token `Transfer` (3), then `CloseAccount` (9): its rent comes back to the wallet and leaves with the rest.
+    if (a.tokens > 0n) instructions.push(instruction(TOKEN_PROGRAM_ID, new Data(3).u64(a.tokens), [w(own), w(await chit.ataPda(a.faucet, config.practiceMint)), rs(a.wallet)]));
+    instructions.push(instruction(TOKEN_PROGRAM_ID, new Data(9), [w(own), w(a.wallet), rs(a.wallet)]));
+  }
+  instructions.push(transferInstruction(a.wallet, a.sweepTo ?? a.faucet, a.lamports));
+  return instructions;
+}
+
+export type ReturnFunds =
+  | {
+      step: Step;
+      reason: null;
+      /** Lamports the faucet (or `sweepTo`) receives: the wallet is left with none. */
+      lamports: bigint;
+      /** Test-token atoms the faucet receives. */
+      tokens: bigint;
+      /** Circles whose receipt the step closes. */
+      receipts: Address[];
+      /** Session keys whose grant the step closes. */
+      sessions: Address[];
+    }
+  | { step: null; reason: string };
+
+/**
+ * "Return test funds": one Solana transaction that leaves the wallet with
+ * nothing. It closes the wallet's receipts (those of `circles`, the ones
+ * the phone remembers, and any other Solana finds), closes every session
+ * grant, returns the test tokens and the SOL to the faucet
+ * (`returnFundsInstructions`).
+ *
+ * It refuses, with the reason and no step, while a receipt of the wallet
+ * is in a circle that is not over or has not been paid in full: `pay` only
+ * pays the wallet's own token account, which this closes, and a circle's
+ * vault cannot be closed while it holds a member's tokens. Every rent is
+ * read from the account that holds it. Forget the stored session once the
+ * step has landed (`forgetSession`).
+ */
+export async function returnFundsStep(rpc: Rpcs["l1"], config: ChainConfig, a: { wallet: Address; faucet: Address; circles: readonly Address[]; sweepTo?: Address; fee?: bigint }): Promise<ReturnFunds> {
+  const refuse = (reason: string): ReturnFunds => ({ step: null, reason });
+  const { program, practiceMint } = config;
+  if (a.wallet === a.faucet || a.wallet === a.sweepTo) return refuse("This wallet is where the funds go back to.");
+  const [found, grants] = await Promise.all([walletReceipts(rpc, program, a.wallet), walletGrants(rpc, program, a.wallet)]);
+  const circles = [...new Set([...a.circles, ...found])];
+  const receiptKeys = await Promise.all(circles.map((circle) => chit.receiptPda(program, circle, a.wallet)));
+  const sessionKeys = await Promise.all(grants.map((grant) => chit.sessionPda(program, a.wallet, grant.key)));
+  const [ownToken, faucetToken] = await Promise.all([chit.ataPda(a.wallet, practiceMint), chit.ataPda(a.faucet, practiceMint)]);
+  // One read, so every balance is of the same moment.
+  const accounts = await accountsNow(rpc, [a.wallet, ownToken, faucetToken, ...circles, ...receiptKeys, ...sessionKeys]);
+  const [wallet, own, theirs] = accounts;
+  const at = (group: number, index: number) => accounts[3 + group * circles.length + index];
+
+  let lamports = wallet?.lamports ?? 0n;
+  const receipts: Address[] = [];
+  for (const [index, circle] of circles.entries()) {
+    const held = at(1, index);
+    const receipt = held?.owner === program ? tryDecode(held, chit.decodeReceipt) : null;
+    if (!held || receipt?.wallet !== a.wallet || receipt.circle !== circle) continue;
+    // As `close_receipt` reads it: no data, no circle; else the committed copy, delegated or not.
+    const main = at(0, index);
+    let state: chit.Circle | null = null;
+    if (main && main.data.length > 0) {
+      state = main.owner === program || main.owner === DELEGATION_PROGRAM_ID ? tryDecode(main, chit.decodeCircle) : null;
+      if (!state) return refuse("One of your circles could not be read. Try again in a moment.");
+    }
+    const settled = receiptState(state, receipt);
+    if (settled === "running") return refuse("A circle you are in has not finished. Return test funds once it is over.");
+    if (settled === "unpaid") return refuse("A finished circle has not paid you yet. Return test funds once its payout has arrived.");
+    receipts.push(circle);
+    lamports += held.lamports;
+  }
+  const sessions: Address[] = [];
+  for (const [index, grant] of grants.entries()) {
+    const held = accounts[3 + 2 * circles.length + index];
+    if (held?.owner !== program) continue;
+    sessions.push(grant.key);
+    lamports += held.lamports;
+  }
+  if (receipts.length + sessions.length > RETURN_CLOSES_MAX) return refuse("Too many receipts and session keys for one transaction. Reclaim some from their circle pages or revoke keys in Settings first.");
+
+  const token = tokenAccount(own, practiceMint, a.wallet);
+  if (token?.frozen) return refuse("Your test-token account is frozen.");
+  if (token && token.amount > 0n && !tokenAccount(theirs, practiceMint, a.faucet)) return refuse("The faucet has no token account to take the test tokens back.");
+  if (token && own) lamports += own.lamports;
+
+  // The fee is taken before any rent comes back.
+  const fee = a.fee ?? SIGNATURE_FEE;
+  if ((wallet?.lamports ?? 0n) < fee) return refuse("This wallet holds too little SOL to pay the transaction fee.");
+  lamports -= fee;
+  const tokens = token?.amount ?? 0n;
+  const instructions = await returnFundsInstructions(config, { wallet: a.wallet, faucet: a.faucet, sweepTo: a.sweepTo, receipts, sessions, tokens: token ? tokens : null, lamports });
+  return { step: { layer: "l1", label: "Return test funds", instructions }, reason: null, lamports, tokens, receipts, sessions };
 }

@@ -92,7 +92,7 @@ describe("what the app sends", () => {
     expect(steps[0].layer).toBe("l1");
   });
 
-  it("creates, takes a seat, funds all five practice rounds and authorizes one session in a single signature", async () => {
+  it("creates a table, takes a seat, funds every round and authorizes one session in a single signature", async () => {
     const open = await chit.openSession(PROGRAM, { owner: organiser, key: session.signer, expiresAt: inputs.sessionExpiresAt });
     const { steps } = await chain.createSteps(config, { organiser, terms: chain.practiceTerms(1_800_000_000, 1n), mint: config.practiceMint, deposit: 100_000_000n, openSession: open });
     expect(steps.length).toBe(1);
@@ -227,7 +227,7 @@ describe("a rollup step and its signer", () => {
     await chain.run({ l1: l1.rpc, rollup: rollup.rpc }, config, { wallet, session: keyPairSigner(ensured.session.key) }, steps);
     expect(asked.length).toBe(1);
     expect(signedBy(rollup.calls.sent[0])).toEqual([[ensured.session.key.address, true]]);
-    // A session still good for days is used as it is.
+    // A session still good for hours is used as it is.
     const kept = await ensureSession(store, PROGRAM, phone.address, now);
     expect(kept.open).toBeNull();
     expect((await chain.withSession(phone.address, kept, now, (who) => chain.withdrawSteps(config, view, who, config.usdcMint, 0, 1n))).length).toBe(1);
@@ -238,9 +238,9 @@ describe("terms", () => {
   const now = 1_800_000_000;
   const good = chain.practiceTerms(now, 7n);
 
-  it("offers a practice circle the program accepts", () => {
+  it("offers a table the program accepts", () => {
     expect(chain.termsProblem(good, now)).toBeNull();
-    expect([good.seatsMax, good.period, good.window]).toEqual([5, 60, 40]);
+    expect([good.seatsMax, good.period, good.window]).toEqual([3, 120, 120]);
   });
 
   it("says what is wrong with terms the program would refuse", () => {
@@ -249,9 +249,9 @@ describe("terms", () => {
     expect(problem({ seatsMax: 33 })).toContain("3 to 32 seats");
     expect(problem({ contributionUnits: 0 })).toContain("more than zero");
     expect(problem({ period: 59 })).toContain("period");
-    expect(problem({ window: 61 })).toContain("inside the period");
+    expect(problem({ window: 121 })).toContain("inside the period");
     expect(problem({ window: 19 })).toContain("inside the period");
-    expect(problem({ onTime: 41 })).toContain("on-time");
+    expect(problem({ onTime: 121 })).toContain("on-time");
     expect(problem({ onTime: 0 })).toContain("on-time");
     expect(problem({ fillDeadline: now })).toContain("has passed");
     expect(problem({ maxDiscountBps: 4_001 })).toContain("40%");
