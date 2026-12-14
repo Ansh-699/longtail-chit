@@ -4,7 +4,7 @@ import { closeReceipt, receiptPda, decodeReceipt, seatOf } from 'chit-client'
 import { confirmSignature, fetchAccounts, tryDecode } from 'rollup-kit-web'
 import type { Address } from '@solana/kit'
 import { useRouter } from 'expo-router'
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 
 import { useApp, useCircle, useFunds, useLog, useNow, useService } from '../../lib/app.tsx'
@@ -283,10 +283,11 @@ export default function Circles() {
   const log = useLog()
   const [scan, setScan] = useState('')
   const [returned, setReturned] = useState(false)
+  const page = useRef<React.ComponentRef<typeof ScrollView>>(null)
   const router = useRouter()
   const holds = !!funds.data && (funds.data.lamports > 0n || funds.data.tokens > 0n)
   return (
-    <ScrollView style={ui.screen} contentContainerStyle={ui.content}>
+    <ScrollView ref={page} style={ui.screen} contentContainerStyle={ui.content}>
       <Status />
       <Text style={[ui.muted, { marginBottom: 12 }]}>
         {extra.cluster === 'solana:devnet' ? 'Solana devnet · test tokens with no value' : 'Solana'}
@@ -331,7 +332,16 @@ export default function Circles() {
               </View>
             )}
           </View>
-          {holds && !!extra.faucetAddress && <ReturnFunds owner={wallet.address} onDone={() => setReturned(true)} />}
+          {holds && !!extra.faucetAddress && (
+            <ReturnFunds
+              owner={wallet.address}
+              onDone={() => {
+                setReturned(true)
+                // The confirmation is at the top of the page and the button that asked for it at the bottom.
+                page.current?.scrollTo({ y: 0, animated: true })
+              }}
+            />
+          )}
         </>
       )}
       <View style={{ gap: 10, marginBottom: 14 }}>
