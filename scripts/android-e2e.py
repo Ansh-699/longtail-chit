@@ -280,17 +280,24 @@ def approve(label, button="btn_authorize", then=None):
         if time.monotonic() >= deadline:
             raise RuntimeError("No wallet request on Android: " + label)
         time.sleep(0.5)
-    deadline, taps, quiet = time.monotonic() + 240, 0, 0
+    deadline, taps, quiet, hidden = time.monotonic() + 240, 0, 0, 0
     while time.monotonic() < deadline:
         if wallet_button(*buttons) is None:
             # Between its two screens the wallet shows no button and stays in front. The request is over once the app is back.
-            back = front() == PACKAGE and (then is None or look(then) is not None)
+            ours = front() == PACKAGE
+            back = ours and (then is None or look(then) is not None)
             quiet = quiet + 1 if back else 0
             if quiet >= 3:
                 return
+            # The app keeps its place on the page while the wallet is in front, and the result can be drawn on a part
+            # of the page that is off screen (run 49279211480: "Test funds returned" sits at the top, the button that
+            # asked for it at the bottom). Turn the page toward it, as someone looking for the result would.
+            hidden = hidden + 1 if ours and not back else 0
+            if hidden and hidden % 6 == 0:
+                swipe(screen(), not then.startswith(ABOVE))
             time.sleep(0.5)
             continue
-        quiet = 0
+        quiet = hidden = 0
         # The wallet draws its screen before the request reaches it. A tap before then does nothing,
         # so wait for the wording to settle and approve until this screen closes.
         last, same, limit = None, 0, time.monotonic() + 10
