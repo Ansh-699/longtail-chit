@@ -4,13 +4,13 @@ The Chit app for the Solana Seeker: savings circles whose rounds are sealed-bid 
 
 ## Built on Solana Mobile's official template
 
-This app is built on Solana Mobile's official **`expo-kit-pinocchio`** template ([solana-mobile/templates](https://github.com/solana-mobile/templates) at commit `44efac78c3391a896c84e4521917995bc7f057cf`, 1 Dec 2026), with the Privy login wiring taken from the **`sample-expo-kit-privy`** template at the same commit. The equivalent command is:
+This app is built on Solana Mobile's official **`expo-kit-pinocchio`** template ([solana-mobile/templates](https://github.com/solana-mobile/templates) at commit `44efac78c3391a896c84e4521917995bc7f057cf`, 1 Dec 2026), with the Privy login wiring taken from the **`sample-expo-kit-privy`** template at the same commit. The template's create command, in the form the templates repository's README gives:
 
 ```sh
-npx solana-mobile@latest create chit-mobile --template expo-kit-pinocchio
+npx solana-mobile@latest create -t expo-kit-pinocchio
 ```
 
-The files were taken from the templates repository at that commit, which is what the CLI (`solana-mobile` 0.6.0) copies, and the CLI's one edit was applied: its rename rule, the template's name to "Chit" under `src/app`.
+That command was not run for this folder. The files were taken from the templates repository at that commit (its folder `mobile/expo-kit-pinocchio`), which is what the CLI (`solana-mobile` 0.6.0) copies, and the CLI's one edit was applied: its rename rule, the template's name to "Chit" under `src/app`.
 
 Chit's first screens were written on 9 Dec 2026 without the template. On 10 Dec this folder was moved onto it in three steps:
 
@@ -20,7 +20,7 @@ Chit's first screens were written on 9 Dec 2026 without the template. On 10 Dec 
 | Remove the template's `hello_world` program | The example program removed (below)                                                                                    |
 | Port Chit onto the template                 | Chit's screens and logic on the template; the work after it installs, type-checks, lints, formats and bundles it       |
 
-Those three steps are commits of the working repository. The public repository is a snapshot with its own history and does not hold them. What can be checked in either: `package.json` names the template and its commit, every script and dependency kept from the template is as the template has it, and `.prettierrc`, `src/features/network/network-provider.tsx` and `src/features/network/use-network.tsx` are still the template's own files, unchanged.
+Those three steps are commits of the working repository. The public repository is a snapshot with its own history and does not hold them. What can be checked in either: `package.json` names the template and its commit, every script and dependency kept from the template is as the template has it, and `.prettierrc`, `LICENSE`, `src/features/network/network-provider.tsx` and `src/features/network/use-network.tsx` are still the template's own files, unchanged. On 14 Dec 2026 the four were compared with the template's folder at that commit and were the same byte for byte.
 
 **Removed, and why.** The template ships a Pinocchio example program, `hello_world` (`program/`: the program, its Codama IDL and generated client), with the `codama` and `@codama/renderers-js` devDependencies, the `codama:js` and `program:*` scripts, a counter screen that calls it and `@solana/transaction-confirmation`, which only that screen used. Chit's program is [`programs/chit`](../programs/chit) at the repository root, built and tested there, and the app reaches it through [`clients/chit`](../clients/chit), so all of that went. So did the template's example home screen, account hooks, address link, network switcher, utilities and `og-image.png`, which Chit does not use: Chit runs on the one cluster its build names.
 
@@ -32,8 +32,8 @@ Those three steps are commits of the working repository. The public repository i
 
 ## How it signs
 
-- **The phone wallet** signs and sends mainnet transactions only (creating and joining a circle, deposits, opening a session), through Mobile Wallet Adapter with `useMobileWallet()`. Its `signAndSendTransactions`, the method Mobile Wallet Adapter 2.0 requires of every wallet, signs and sends; the app then waits until the cluster confirms the signature and explains a failure in the program's words (`core/wallet.ts`, `sendWithWallet`). Only a wallet that answers that it has no such method (JSON-RPC `-32601`) is asked to sign alone (`signTransactions`), and [rollup-kit](../../rollup-kit)'s `execute` sends. The app waits for the wallet's answer until it is back in front.
-- **The session key** lives in `expo-secure-store`, is authorised once on mainnet in the same transaction as joining, and then signs every rollup transaction (paying, bidding, asking for a withdrawal) and the private rollup's login, with no wallet prompt. A withdrawal only ever pays the owner's own token account.
+- **The phone wallet** signs and sends transactions on Solana devnet (the base layer) only: creating and joining a circle, deposits, opening a session. It does so through Mobile Wallet Adapter with `useMobileWallet()`. Its `signAndSendTransactions`, the method Mobile Wallet Adapter 2.0 requires of every wallet, signs and sends; the app then waits until the cluster confirms the signature and explains a failure in the program's words (`core/wallet.ts`, `sendWithWallet`). Only a wallet that answers that it has no such method (JSON-RPC `-32601`) is asked to sign alone (`signTransactions`), and [rollup-kit](https://github.com/Ansh-699/longtail-rollup-kit)'s `execute` sends. The app waits for the wallet's answer until it is back in front.
+- **The session key** lives in `expo-secure-store`, is authorised once on Solana devnet (the base layer) in the same transaction as joining, and then signs every rollup transaction (paying, bidding, asking for a withdrawal) and the private rollup's login, with no wallet prompt. A withdrawal only ever pays the owner's own token account.
 - **Privy** is off in the devnet build: `extra` names no Privy app, so connecting the wallet is the whole sign-in and nothing is signed for it. `src/lib/privy-login.tsx` holds the sample's sign-in and mounts, with `PrivyProvider`, only when both Privy ids are set.
 - **The wallet's own endpoint.** A phone wallet submits a transaction once, with the slot the app read the blockhash at as its minimum. So for a transaction the wallet sends, the app reads the blockhash and that slot at `confirmed` from the cluster's public endpoint (`extra.l1RpcFallbackUrl`), where Solana Mobile's Fake Wallet sends, and waits for the confirmation on its own endpoint (`core/chain.ts` `forWalletSend`). A step the wallet reports it could not submit is offered once more with a new blockhash.
 
