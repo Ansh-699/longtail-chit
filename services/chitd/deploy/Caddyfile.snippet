@@ -1,0 +1,13 @@
+# Goes inside the existing `api.ansht.in { ... }` site block of the VM's
+# Caddyfile. Nothing else in the Caddyfile changes: no new site, no global
+# option, no other route of that block.
+#
+# handle_path strips the /chit prefix, so https://api.ansht.in/chit/status
+# reaches chitd's /status and /chit/healthz its /healthz. The header lets the
+# app's web build and the site read them from another origin; both routes are
+# public, read-only GETs.
+# Then: caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy
+handle_path /chit/* {
+	header Access-Control-Allow-Origin "*"
+	reverse_proxy 127.0.0.1:8805
+}

@@ -20,7 +20,7 @@ jobs:
           repository: ${{ github.repository_owner }}/rollup-kit
           ssh-key: ${{ secrets.ROLLUP_KIT_SSH_KEY }}
           persist-credentials: false
-          ref: 8ee6af97ba10b9f2fcca111fc0630cd52971e1ca
+          ref: 653b91a022e0a3da1eba3ff4c58be076f8f50b1f
           path: rollup-kit
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
@@ -56,6 +56,57 @@ jobs:
         working-directory: chit
         run: cargo test -p chitd
 
+  # The binary the VM runs (docs/runbook.md, "Install chitd on the VM"). Built
+  # with the deployed program's address and never with `local-vrf`.
+  chitd-release:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: chit
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/rollup-kit
+          ssh-key: ${{ secrets.ROLLUP_KIT_SSH_KEY }}
+          persist-credentials: false
+          ref: 653b91a022e0a3da1eba3ff4c58be076f8f50b1f
+          path: rollup-kit
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+
+      - name: Build the release binary
+        working-directory: chit
+        env:
+          CHIT_PROGRAM_ID: 88bkScXT2iBrrxqXhAREdpYgS3wCRhqQ1saKTsuYZvyx
+        run: cargo build --release --locked -p chitd
+
+      # With an empty environment the binary says what it misses and exits 1,
+      # before it reads a key or opens a connection. (A binary that cannot
+      # load exits 126 or 127.)
+      - name: Stage the binary, its checksum and the deploy files
+        working-directory: chit
+        run: |
+          set +e
+          refusal="$(env -i target/release/chitd 2>&1)"
+          code=$?
+          set -e
+          echo "$refusal"
+          test "$code" -eq 1
+          test -n "$refusal"
+          out="$RUNNER_TEMP/chitd-linux-x86_64"
+          mkdir -p "$out"
+          cp target/release/chitd "$out/"
+          cp services/chitd/deploy/longtail-chitd.service services/chitd/deploy/chit.env.example services/chitd/deploy/Caddyfile.snippet "$out/"
+          (cd "$out" && sha256sum chitd > chitd.sha256 && sha256sum -c chitd.sha256)
+          ls -l "$out"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chitd-linux-x86_64
+          path: ${{ runner.temp }}/chitd-linux-x86_64
+          if-no-files-found: error
+
   typescript:
     runs-on: ubuntu-24.04
     steps:
@@ -67,7 +118,7 @@ jobs:
           repository: ${{ github.repository_owner }}/rollup-kit
           ssh-key: ${{ secrets.ROLLUP_KIT_SSH_KEY }}
           persist-credentials: false
-          ref: 8ee6af97ba10b9f2fcca111fc0630cd52971e1ca
+          ref: 653b91a022e0a3da1eba3ff4c58be076f8f50b1f
           path: rollup-kit
       - uses: pnpm/action-setup@v4
         with:
@@ -85,7 +136,9 @@ jobs:
         working-directory: chit
       - name: The scripts' dry runs
         working-directory: chit
-        run: node scripts/deploy.mjs && node scripts/devnet-e2e.mjs && node scripts/spike-sealed.mjs && node scripts/local-e2e.mjs
+        run: |
+          node scripts/deploy.mjs && node scripts/devnet-e2e.mjs && node scripts/spike-sealed.mjs && node scripts/local-e2e.mjs
+          node scripts/devnet-fund.mjs --service 11111111111111111111111111111111 --bots 11111111111111111111111111111111,11111111111111111111111111111111 --faucet 11111111111111111111111111111111
 
   app:
     runs-on: ubuntu-24.04
@@ -98,7 +151,7 @@ jobs:
           repository: ${{ github.repository_owner }}/rollup-kit
           ssh-key: ${{ secrets.ROLLUP_KIT_SSH_KEY }}
           persist-credentials: false
-          ref: 8ee6af97ba10b9f2fcca111fc0630cd52971e1ca
+          ref: 653b91a022e0a3da1eba3ff4c58be076f8f50b1f
           path: rollup-kit
       - uses: pnpm/action-setup@v4
         with:

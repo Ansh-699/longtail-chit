@@ -1,0 +1,33 @@
+# chitd on the shared VM: the reference reporter, the scheduler, the table
+# host, the practice bots and the status API on 127.0.0.1:8805 (Caddy
+# publishes it, Caddyfile.snippet). One process; there is no separate bot
+# runner. Install steps: docs/runbook.md, "Install chitd on the VM".
+[Unit]
+Description=Chit service (reference reporter, scheduler, table host, practice bots, status API)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=longtail
+# Variable names in chit.env.example; the file itself is not in the repository.
+EnvironmentFile=/etc/longtail/chit.env
+ExecStart=/opt/longtail/chit/chitd
+# The service also exits on purpose when a private rollup token is ending.
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+# The key files live here; the service only reads them.
+ReadOnlyPaths=/etc/longtail/chit
+# STATE_DIR: the host's daily count, its daily budget and its recent tables.
+# The only place the service writes; its log goes to the journal.
+ReadWritePaths=/var/lib/longtail/chit
+# The VM also hosts unrelated production sites: this service may not take
+# more than 512 MB or half a core from them.
+MemoryMax=512M
+CPUQuota=50%
+
+[Install]
+WantedBy=multi-user.target

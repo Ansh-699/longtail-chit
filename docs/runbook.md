@@ -68,12 +68,69 @@ For an alternate token, set `ALT_INDEX` to 0 or 1, `ALT_MINT` to the registered 
    node scripts/deploy.mjs --keypair "$REPORTER_FILE" --ref-only --send
    ```
 
-6. Install `services/chitd/deploy/chitd.service` and supply its environment outside the checkout. Run with `CHIT_REPORT_ONLY=1` so that only the reporter and status server run. Verify that the USD slot's `lastLandedAt` advances on `GET /status`. Leave other schedulers off for this test so they cannot mask a failed action or compete with Hydra.
+6. Install `chitd` as a systemd unit ([Install chitd on the VM](#install-chitd-on-the-vm)) and supply its environment outside the checkout. For this test add `CHIT_REPORT_ONLY=1` to that environment so that only the reporter and status server run. Verify that the USD slot's `lastLandedAt` advances on `GET /status`. Leave other schedulers off for this test so they cannot mask a failed action or compete with Hydra.
 7. Run `node scripts/devnet-e2e.mjs --keypair "$PRACTICE_AUTHORITY_FILE" --send`. The script checks devnet genesis, program configuration and authorities, funds three seats by default, waits for the VRF and delegation, tops up the circle if needed and drives a Hydra auction. It checks the winning seat and discount, looks for a failed payment against a frozen test wallet, thaws it in a cleanup block, sends two retries and checks the payment lands once. It verifies the vault and aggregate wallet balances and recovers receipt and fresh token account rents on success. Each run uses throwaway member keys. An interrupted run can strand test tokens or rent. Keep the printed circle address for recovery.
 8. For private mode use a separate deployment and validator. Set `TEE_LOGIN=1` and `TEE_RPC_URL=https://devnet-tee.magicblock.app`. Repeat the rehearsal with `--sealing tee`. The first round checks a bidder and a fresh outsider through separate authenticated sessions. Both must read the public circle and receive a missing account for the sealed book. An RPC error fails the check. A standalone `scripts/spike-sealed.mjs --circle <address> --seat <index> --keypair <member-file> --send` submits a 7% bid in an open TEE practice circle. Keep commit and reveal as the default until the private deployment passes.
 9. For ordinary app operation unset `CHIT_REPORT_ONLY` and restart the service. Supply `BOT_KEYPAIRS_JSON` as an array of four different test keypair arrays. Each bot needs its own practice token account with 105 tokens plus SOL for receipt rent and transaction fees. The organiser also needs 105 tokens and about 0.1 devnet SOL. This covers five tokens of stake and 100 deposited against dues. Allow more for parallel circles and monitor balances after each run. The bot scheduler polls every two seconds to catch the ten-second reveal window.
 10. Create the Worker's KV namespace, put its id and the program id in `worker/wrangler.jsonc`, set service secrets with `wrangler secret put`, deploy and check `GET /v1/units`.
 11. Configure `mobile/app.json` with public identifiers, the validator and the matching endpoints. Use `rollupLogin: false` for the ordinary rollup. Register the native app in Privy. For notifications set the EAS file variable `GOOGLE_SERVICES_JSON`. See [mobile build notes](../mobile/README.md) before creating an APK. Test wallet login, join, bid, reveal, withdrawal, push and the pinned schedule on a Seeker.
+
+## Install chitd on the VM
+
+The VM is x86_64, Ubuntu 24.04 (glibc 2.39) and also hosts unrelated production sites: these steps add one binary, one env file, three key files, one state directory, one systemd unit and one Caddy route, and change nothing else. Nothing is compiled there. The CI job `chitd-release` (`.github/workflows/ci.yml`) builds the binary on `ubuntu-24.04` with `CHIT_PROGRAM_ID` set to the devnet deployment and without `local-vrf`, and uploads the artifact `chitd-linux-x86_64`: `chitd`, `chitd.sha256` and the three files of `services/chitd/deploy`.
+
+On the operator machine:
+
+```sh
+gh run download <run-id> -R <owner>/chit -n chitd-linux-x86_64 -D chitd-linux-x86_64
+(cd chitd-linux-x86_64 && sha256sum -c chitd.sha256)
+scp -r chitd-linux-x86_64 <vm>:
+```
+
+On the VM, as root, from that directory. The steps assume the `longtail` user and group exist (`id longtail`) and that nothing listens on 8805 (`ss -ltn | grep 8805` prints nothing); they do not create the account. `mkdir -p` leaves a directory that is already there as it is.
+
+```sh
+mkdir -p /opt/longtail /etc/longtail /var/lib/longtail
+install -d -o root -g longtail -m 0750 /opt/longtail/chit /etc/longtail/chit
+install -d -o longtail -g longtail -m 0750 /var/lib/longtail/chit
+install -o root -g longtail -m 0750 chitd /opt/longtail/chit/chitd
+install -o root -g longtail -m 0640 chit.env.example /etc/longtail/chit.env      # first install only: it overwrites
+install -o longtail -g longtail -m 0600 <reporter.json> /etc/longtail/chit/reporter.json
+install -o longtail -g longtail -m 0600 <bot1.json> /etc/longtail/chit/bot1.json
+install -o longtail -g longtail -m 0600 <bot2.json> /etc/longtail/chit/bot2.json
+install -o root -g root -m 0644 longtail-chitd.service /etc/systemd/system/longtail-chitd.service
+systemctl daemon-reload && systemctl enable --now longtail-chitd
+```
+
+* The artifact does not keep the executable bit; `install -m 0750` sets it.
+* `/etc/longtail/chit.env`: fill in `COINGECKO_API_KEY` before the unit starts (on a demo key also set `COINGECKO_PLAN=demo` and `POLL_SECONDS=270`); every other line of `chit.env.example` has a working devnet value. `WORKER_URL` and `WORKER_SERVICE_TOKEN` stay unset until push exists.
+* The key files are the service key (`reporter.json`: it posts reference values, hosts the tables and pays for everything `chitd` sends on Solana) and the two practice bots, which pay their own fees. Each must be mode 0600: a key file that group or others can read is refused. The unit mounts `/etc/longtail/chit` read-only for the service.
+* The unit runs `chitd` (no arguments) as `longtail` with `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true`, `NoNewPrivileges=true`, `MemoryMax=512M` and `CPUQuota=50%` (half a core), and restarts it after 3 s. It is one process: there is no separate bot runner. The only place it may write is `STATE_DIR`, `/var/lib/longtail/chit`; both that directory and `/etc/longtail/chit` must exist before the unit starts. Its log is `journalctl -u longtail-chitd`.
+* Check: `systemctl status longtail-chitd`, then `curl -fsS http://127.0.0.1:8805/status`. `/healthz` answers 503 once no reference post has landed for 240 s (twice `POST_WHEN_AGE_S`), counted from the service's start until the first one lands.
+* Caddy: paste `Caddyfile.snippet` (`handle_path /chit/* { header Access-Control-Allow-Origin "*"; reverse_proxy 127.0.0.1:8805 }`) inside the existing `api.ansht.in` site block and change nothing else in the Caddyfile. Then `caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy` and `curl -fsS https://api.ansht.in/chit/status`.
+* Upgrade: install the new binary over the old one and `systemctl restart longtail-chitd`; leave `/etc/longtail/chit.env` as it is. Remove: `systemctl disable --now longtail-chitd`, take the route out of the Caddyfile and reload Caddy.
+
+## Fund the service key, bots and faucet
+
+`scripts/devnet-fund.mjs` tops accounts up from the admin wallet, which must be the practice mint's authority. It brings each account up to its target and never past it, so it can be run again whenever a balance is low: one transaction an account, and none for an account already at its target.
+
+| Account | SOL | Practice tokens |
+| --- | --- | --- |
+| service key (`--service`, `--service-sol`) | 0.45 | none |
+| each bot (`--bots a,b`, `--bot-sol`) | 0.02 | 2,000 |
+| faucet (`--faucet`, `--faucet-sol`) | 0.20 | 1,000,000 |
+
+```sh
+export L1_RPC_URL=https://rpc.magicblock.app/devnet PRACTICE_MINT=<practice mint>
+node scripts/devnet-fund.mjs --service <pubkey> --bots <bot1>,<bot2> --faucet <pubkey>            # dry run: reads nothing
+node scripts/devnet-fund.mjs --service <pubkey> --bots <bot1>,<bot2> --faucet <pubkey> --read     # the plan for the balances as they are
+node scripts/devnet-fund.mjs --keypair "$ADMIN_FILE" --service <pubkey> --bots <bot1>,<bot2> --faucet <pubkey> --send
+```
+
+* The dry run reads nothing and takes every account as empty, so its total is the most a run can send: 0.69 SOL of transfers, three token accounts' rent and four fees. `--read` reads the balances and prints the plan for them; it signs and sends nothing and reads no key file.
+* `--send` refuses before sending anything unless the cluster's genesis is devnet's, the mint is a six-decimal SPL Token mint whose mint authority is `--keypair`, every recipient is a different account, and the admin wallet holds what the whole run needs. A SOL target above 1 is refused.
+* It prints the balances, then each transaction's signature, waits until every account is at its target and prints the total SOL spent: transfers, the rent of the token accounts it created and fees. A token account that is missing is created in the same transaction that mints into it.
+* When to run it: the service key is under 0.2 SOL or a bot is under 0.005 SOL.
 
 ## Wallet recovery
 

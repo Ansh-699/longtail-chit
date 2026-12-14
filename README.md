@@ -325,6 +325,6 @@ Licence: Apache-2.0.
 
 ### Private CI
 
-GitHub Actions checks out [rollup-kit](https://github.com/Ansh-699/rollup-kit) as a sibling directory at `8ee6af97ba10b9f2fcca111fc0630cd52971e1ca`. The repository secret `ROLLUP_KIT_SSH_KEY` holds a dedicated read-only key. To reproduce locally, clone the kit beside this project, check out the pinned revision and run `pnpm install --frozen-lockfile` in the kit first.
+GitHub Actions checks out [rollup-kit](https://github.com/Ansh-699/rollup-kit) as a sibling directory at `653b91a022e0a3da1eba3ff4c58be076f8f50b1f`. The repository secret `ROLLUP_KIT_SSH_KEY` holds a dedicated read-only key. To reproduce locally, clone the kit beside this project, check out the pinned revision and run `pnpm install --frozen-lockfile` in the kit first.
 
-The practice APK uses the unchanged web client at `4c217c6103290fd692b6999d3050cae23ed1667e`. The newer kit adds a Rust check for the live reporter.
+The APK workflow pins the same commit. The published practice APK was built with the kit at `4c217c6103290fd692b6999d3050cae23ed1667e`.

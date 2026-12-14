@@ -43,7 +43,7 @@ jobs:
         if: inputs.apk_run == ''
         with:
           repository: ${{ github.repository_owner }}/rollup-kit
-          ref: 4c217c6103290fd692b6999d3050cae23ed1667e
+          ref: 653b91a022e0a3da1eba3ff4c58be076f8f50b1f
           ssh-key: ${{ secrets.ROLLUP_KIT_SSH_KEY }}
           persist-credentials: false
           path: rollup-kit

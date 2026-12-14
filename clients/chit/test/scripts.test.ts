@@ -124,6 +124,72 @@ describe("deploy.mjs", () => {
   });
 });
 
+describe("devnet-fund.mjs", () => {
+  const service = "Gch4is93GQ1RDPSFdRuVPPbXHjYcjXEipVdJd98Ch7by";
+  const bots = ["mAGicPQYBMvcYveUZA5F5UNNwyHvfYh5xkLS2Fr1mev", "MAS1Dt9qreoRMQ14YQuhg8UTZMMzDdKhmkZMECCzk57"];
+  const faucet = "5pzSLNshtAK6AgMnvZv4Kvic8ZXHvVVPV4DmRKiikLzC";
+  const recipients = ["--service", service, "--bots", bots.join(","), "--faucet", faucet];
+
+  it("tops up the service key, two bots and the faucet to their targets, reading and sending nothing", async () => {
+    const { code, out } = await run("devnet-fund.mjs", ...recipients, "--keypair", "/nonexistent");
+    expect(code).toBe(0);
+    expect(steps(out)).toEqual([
+      `[dry-run] top up the service key ${service}: 0.45 SOL`,
+      `[dry-run] top up bot 1 ${bots[0]}: 0.02 SOL, 2000 practice tokens into a new token account`,
+      `[dry-run] top up bot 2 ${bots[1]}: 0.02 SOL, 2000 practice tokens into a new token account`,
+      `[dry-run] top up the faucet ${faucet}: 0.2 SOL, 1000000 practice tokens into a new token account`,
+    ]);
+    // The service key gets SOL only: one System transfer. A bot and the faucet
+    // get a transfer, an idempotent token account and a MintTo of whole tokens (six decimals).
+    const data = out.split("\n").filter((line) => line.startsWith("  program ")).map((line) => line.split("data ")[1]);
+    expect(data).toEqual([
+      "020000008074d21a00000000",
+      ...["0094357700000000", "0094357700000000"].flatMap((atoms) => ["02000000002d310100000000", "01", `07${atoms}`]),
+      "0200000000c2eb0b00000000", "01", "070010a5d4e8000000",
+    ]);
+    expect(out).toContain("Balances are not read in a dry run");
+    // 0.45 + 2 × 0.02 + 0.20, three token accounts and four fees.
+    expect(out).toContain("Total SOL a run would spend: 0.69613784 SOL (transfers 0.69 SOL, token account rent 0.00611784 SOL, fees 0.00002 SOL)");
+    expect(out).toContain("Dry run complete: nothing was sent.");
+  });
+
+  it("takes other SOL targets, and skips a transfer whose target is zero", async () => {
+    const { code, out } = await run("devnet-fund.mjs", ...recipients, "--service-sol", "0.3", "--bot-sol", "0", "--faucet-sol", "0.125");
+    expect(code).toBe(0);
+    expect(steps(out)).toEqual([
+      `[dry-run] top up the service key ${service}: 0.3 SOL`,
+      `[dry-run] top up bot 1 ${bots[0]}: 2000 practice tokens into a new token account`,
+      `[dry-run] top up bot 2 ${bots[1]}: 2000 practice tokens into a new token account`,
+      `[dry-run] top up the faucet ${faucet}: 0.125 SOL, 1000000 practice tokens into a new token account`,
+    ]);
+    expect(out).toContain("(transfers 0.425 SOL,");
+  });
+
+  it("runs with no argument at all, on placeholders", async () => {
+    const { code, out } = await run("devnet-fund.mjs");
+    expect(code).toBe(0);
+    for (const flag of ["--practice", "--service", "--bots", "--faucet"]) expect(out).toContain(`(no ${flag} given: using a placeholder address in this dry run)`);
+    expect(steps(out)).toHaveLength(4);
+  });
+
+  it("refuses a malformed address or amount before building transactions", async () => {
+    for (const [args, message] of [
+      [["--service", "nope"], "--service must be a base58 address"],
+      [["--bots", `${bots[0]},nope`], "--bots must be a base58 address"],
+      [["--faucet", "0x00"], "--faucet must be a base58 address"],
+      [["--practice", "nope"], "--practice must be a base58 address"],
+      [["--service-sol", "45"], "--service-sol must be a number of SOL from 0 to 1"],
+      [["--bot-sol", "1.5"], "--bot-sol must be a number of SOL from 0 to 1"],
+      [["--faucet-sol", "0.1234567891"], "--faucet-sol must be a number of SOL from 0 to 1"],
+    ] as const) {
+      const { code, out } = await run("devnet-fund.mjs", ...args);
+      expect(code).not.toBe(0);
+      expect(out).toContain(message);
+      expect(steps(out)).toEqual([]);
+    }
+  }, 15_000);
+});
+
 describe("devnet rehearsal", () => {
   it("initialises only Ref when the reporter has a separate key", async () => {
     const { code, out } = await run("deploy.mjs", "--ref-only", "--validator", "mAGicPQYBMvcYveUZA5F5UNNwyHvfYh5xkLS2Fr1mev");
