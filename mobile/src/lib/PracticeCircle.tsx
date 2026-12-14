@@ -83,7 +83,7 @@ function CircleRules({ setup, wide }: { setup: Setup; wide: boolean }) {
       fill: '#EEE6FF',
     },
     {
-      title: setup.mode === 'auction' ? 'Bid in private' : 'Draw the order',
+      title: setup.mode === 'auction' ? 'Bid sealed until the reveal' : 'Draw the order',
       text:
         setup.mode === 'auction'
           ? 'Offer the biggest discount to win early. The others split your discount.'
@@ -142,7 +142,7 @@ function CircleRules({ setup, wide }: { setup: Setup; wide: boolean }) {
   )
 }
 
-export function PracticeSetup({ setup, change }: { setup: Setup; change: (value: Setup) => void }) {
+function PracticeSetup({ setup, change }: { setup: Setup; change: (value: Setup) => void }) {
   const [code, setCode] = useState('')
   const [feedback, setFeedback] = useState('')
   return (
@@ -358,7 +358,9 @@ export default function PracticeCircle() {
   const finished = round === setup.seats
   const rates = usePracticeRates(now, game && !finished ? round : null)
   const { rate } = rates
-  const panel = <PracticeRates rates={rates} setup={setup} />
+  const panel = (
+    <PracticeRates rates={rates} setup={setup} unit="credits" offline="You can still practice with credits." />
+  )
   const won = results.some((r) => r.winner === 0)
   const { available, held, total } = earnings(results, 0, setup)
   const bid = preview(discount, round, setup)

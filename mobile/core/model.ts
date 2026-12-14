@@ -383,6 +383,24 @@ export function roundActions(circle: Circle, live: Live | null, now: number, me:
   };
 }
 
+/**
+ * What a member reads where the circle's organiser has a button. Anyone may
+ * send a circle's own steps, but a member has no reason to: Chit's devnet
+ * service sends every one for a table it hosts (`hosted`) and the rollup
+ * ones for any circle, and a crank opens and settles the rounds. The times
+ * are what devnet showed on 14 Dec 2026, so each says "usually". `null`
+ * when no step is waiting, and for a stalled circle, whose way out stays a
+ * button for everyone.
+ */
+export function memberWait(a: { draw: boolean; drawn: boolean; seal: boolean; tick: string | null; finish: boolean; stalled: boolean }, hosted: boolean): string | null {
+  if (a.stalled) return null;
+  if (a.draw || a.drawn) return hosted ? "Chit’s devnet service draws the order and starts the circle, usually within a minute." : "The organiser draws the order and starts the circle.";
+  if (a.seal) return "Chit’s devnet service opens the round’s accounts, usually within a minute.";
+  if (a.tick) return `${a.tick === "Settle round" ? "This round settles" : "The next round opens"} by itself, usually within 10 seconds. Chit’s devnet service steps in if it is 20 seconds late.`;
+  if (a.finish) return hosted ? "Chit’s devnet service finishes the circle and pays every seat on Solana, usually within a minute." : "Chit’s devnet service finishes the circle. Then collect your payout here.";
+  return null;
+}
+
 /** Reminders contain only the round and its scheduled time. Never copy
  * oracle data, bids, wallet balances or the private rollup token. */
 export function reminderFor(circle: Circle, now: number) {

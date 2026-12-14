@@ -131,7 +131,7 @@ export function WalletPlan({
                     ' late · ' +
                     record.data.defaults +
                     ' defaults'
-                  : 'No repayment record found. Test-token tables and the tutorial never write one.'}
+                  : 'No repayment record found. Test-token tables write none.'}
             </Text>
           )}
         </View>

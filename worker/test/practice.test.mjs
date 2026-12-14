@@ -165,19 +165,28 @@ describe("the website's pages", () => {
     expect((await page("/", "HEAD")).status).toBe(200);
   });
 
-  it("moves the old /practice address to the tutorial, and the root no longer redirects", async () => {
-    for (const path of ["/practice", "/practice/"]) {
+  it("moves the old /practice and /join addresses to the tutorial, and the root no longer redirects", async () => {
+    for (const path of ["/practice", "/practice/", "/join", "/join?c=CHIT-5-10-AUCTION"]) {
       const reply = await page(path);
-      expect([reply.status, reply.headers.get("location"), reply.headers.get("cache-control")]).toEqual([302, "https://chit.ansht.in/tutorial", "no-store, no-transform"]);
+      // The query, if any, travels with it.
+      expect([path, reply.status, reply.headers.get("location"), reply.headers.get("cache-control")]).toEqual([path, 302, "https://chit.ansht.in/tutorial" + path.replace(/^[^?]*/, ""), "no-store, no-transform"]);
     }
     expect(assets.fetch).not.toHaveBeenCalled();
     expect((await page("/")).status).toBe(200);
   });
 
-  it("has no other page: the app's wallet screens are not part of the website", async () => {
-    for (const path of ["/settings", "/join", "/create", "/plan", "/(tabs)", "/circle/not-an-address", "/circle/" + table + "/more", "/index.html", "/.env", "/metadata.json"]) {
-      expect([path, (await page(path)).status]).toEqual([path, 404]);
+  it("has no other page: the app's wallet screens are not part of the website, and an unknown address says so with the way home", async () => {
+    for (const path of ["/settings", "/create", "/plan", "/(tabs)", "/circle/not-an-address", "/circle/" + table + "/more", "/index.html", "/.env", "/metadata.json", "/.well-known/assetlinks.json"]) {
+      const reply = await page(path);
+      expect([path, reply.status, reply.headers.get("content-type"), reply.headers.get("cache-control")]).toEqual([path, 404, "text/html; charset=utf-8", "no-store, no-transform"]);
+      // The page runs under the site's own policy and needs none of it relaxed: no script, one font from this origin.
+      expect(reply.headers.get("content-security-policy")).toContain("script-src 'self'");
+      const body = await reply.text();
+      expect(body).toContain("<h1>This page does not exist</h1>");
+      expect(body).toContain('<a href="/">Chit on Solana devnet</a>');
+      expect(body).not.toMatch(/<script|https?:/);
     }
+    expect(await (await page("/settings", "HEAD")).text()).toBe("");
     expect(assets.fetch).not.toHaveBeenCalled();
     expect((await page("/%E0%A4%A")).status).toBe(400);
     for (const method of ["POST", "PUT", "DELETE"]) {
@@ -191,6 +200,9 @@ describe("the website's pages", () => {
       const reply = await page(path);
       expect([reply.status, await reply.text(), reply.headers.get("cache-control")]).toEqual([200, "file " + path, "public, max-age=31536000, immutable"]);
     }
+    // The icon's name never changes, so it is kept for a day only.
+    const icon = await page("/favicon.png");
+    expect([icon.status, await icon.text(), icon.headers.get("cache-control")]).toEqual([200, "file /favicon.png", "public, max-age=86400"]);
     expect((await page("/_expo/static/js/web/../../../.env")).status).toBe(404);
     expect((await page("/favicon.ico")).status).toBe(204);
   });

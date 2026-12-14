@@ -31,6 +31,9 @@ NOTICES = ("Signature not verified", "Could not", "Invalid or expired", "The fau
 SEATED = ("1 of 3 seats", "2 of 3 seats", "3 of 3 seats", "Round ")
 # How the app describes a transaction it sent (mobile/core/log.ts `sentLabel`).
 SENT = re.compile(r"^Transaction (.+) on (Solana devnet|MagicBlock rollup) (\S+)$")
+# The circle's own steps. Chit's devnet service sends them at the table it hosts, so the journey's wallet, a member
+# there, must never be offered one: the circle page shows them to the circle's organiser only.
+SERVICE_STEPS = ("Draw the order", "Start the circle", "Open round accounts", "Open round", "Settle round", "Finish circle")
 
 
 def shell(*args):
@@ -45,12 +48,16 @@ def restart():
     shell("am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
 
 
-def screen():
-    """Every node Android reports, or none while the screen is being redrawn."""
+def screen(member=True):
+    """Every node Android reports, or none while the screen is being redrawn. A `member` is never shown SERVICE_STEPS."""
     try:
-        return list(ET.fromstring(device.dump_hierarchy()).iter("node"))
+        nodes = list(ET.fromstring(device.dump_hierarchy()).iter("node"))
     except Exception:  # adb, the automation service and the XML can each fail mid-redraw
         return []
+    offered = [n.get("content-desc") for n in nodes if n.get("package") == PACKAGE and n.get("content-desc") in SERVICE_STEPS]
+    if member and offered:
+        raise RuntimeError("A member was offered the service's own step on Android: " + offered[0])
+    return nodes
 
 
 def front():
@@ -411,7 +418,7 @@ def service():
 def report():
     """Describe the screen where a step stopped. Digits and long codes stay out of the log."""
     try:
-        nodes = screen()
+        nodes = screen(member=False)
         board = keys(nodes)
         print("Stopped in", front(), "keyboard", len(board), "keys from", min([box(n)[1] for n in board], default=None),
               "shown" if "mInputShown=true" in shell("dumpsys", "input_method") else "hidden", flush=True)
@@ -464,6 +471,8 @@ def table(journey):
     press("Return test funds", "Confirm return of test funds")
     approve("Confirm return of test funds", "btn_send_transaction_to_cluster", "Test funds returned")
     visible("Test funds returned")
+    # One line about the funds: the return replaces what the faucet's drip left there.
+    assert look("Test funds sent") is None, "The home screen still says test funds were sent after they were returned"
     collect("Sent from this wallet", ("Faucet: devnet SOL and test tokens", "Return test funds"), journey["signatures"])
     restart()
     # The finished circle's card, and the wallet still connected, after a cold start.
@@ -475,6 +484,8 @@ def planner():
     """The planner signs a message and sends nothing. The keyboard must not cover the field being typed in."""
     press("Plan a weekly circle", "Set up your circle")
     visible("Signs a message with your wallet. Nothing is sent to Solana.")
+    # The planner is not the tutorial: its terms card has no practice code to share or enter.
+    assert look("Practice code") is None and look("Share practice code", True) is None, "The planner shows the tutorial's practice code"
     visible("Live rates", 90)
     visible("Weekly budget")
     enter("Weekly budget", "1")

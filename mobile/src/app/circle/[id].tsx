@@ -43,6 +43,7 @@ import {
   finishedSummary,
   history,
   memberName,
+  memberWait,
   money,
   organiserName,
   parseAmount,
@@ -167,6 +168,11 @@ function CirclePage({ address }: { address: Address }) {
   // Paid in full once the circle is over: only then is "received" the whole of it.
   const settled = !!receipt && receiptState(view.committed, receipt) === 'settled'
   const historyRows = history(circle, me)
+  // The circle's own steps are buttons for its organiser only. A member reads who sends them, and how soon.
+  const organises = me === circle.organiser
+  const waiting = organises
+    ? null
+    : memberWait({ ...actions, drawn: card.stage === 'drawn' }, circle.organiser === extra.hostAddress)
   const after = async (ok: boolean) => {
     refresh()
     return ok
@@ -358,7 +364,7 @@ function CirclePage({ address }: { address: Address }) {
             onPress={() => router.push(`/join?c=${address}` as never)}
           />
         )}
-        {(actions.draw || card.stage === 'drawn' || actions.seal) && (
+        {organises && (actions.draw || card.stage === 'drawn' || actions.seal) && (
           <Button
             label={
               actions.draw ? 'Draw the order' : card.stage === 'drawn' ? 'Start the circle' : 'Open round accounts'
@@ -373,8 +379,9 @@ function CirclePage({ address }: { address: Address }) {
             'Cancel unfilled circle',
             'Fewer than three members joined by the deadline. Everyone can collect their refund after cancellation.',
           )}
-        {actions.tick && control('tick', actions.tick)}
+        {organises && actions.tick && control('tick', actions.tick)}
         {actions.finish &&
+          (organises || actions.stalled) &&
           control(
             'finish',
             actions.stalled ? 'Close stalled circle' : 'Finish circle',
@@ -382,6 +389,11 @@ function CirclePage({ address }: { address: Address }) {
               ? 'This ends the circle early and distributes the remaining assets under its recovery rules.'
               : undefined,
           )}
+        {waiting && (
+          <Text accessibilityLiveRegion="polite" style={ui.text}>
+            {waiting}
+          </Text>
+        )}
         {actions.record && !view.delegated && control('record', 'Update repayment record')}
         {isGuarantor && (
           <View style={[ui.card, { gap: 8 }]}>

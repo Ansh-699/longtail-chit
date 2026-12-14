@@ -10,9 +10,39 @@ export const policy = "default-src 'self'; base-uri 'none'; form-action 'self'; 
 // The website is an Expo single-page app. These paths load its shell; a circle's page is its address.
 const screens = new Set(["/", "/tutorial", "/record"]);
 const circle = /^\/circle\/[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-// The simulation used to be the whole site, at /practice. It is the tutorial now.
-const moved = { "/practice": "/tutorial" };
+// The simulation used to be the whole site, at /practice, with its "Use a code" page at /join. It is the tutorial now.
+const moved = { "/practice": "/tutorial", "/join": "/tutorial" };
 const file = /^\/(?:_expo\/static\/[\w.\/\[\]-]+\.(js|css)|assets\/[\w.@\/-]+\.png)$/;
+// Files at the root of the build: the font and its licence, and the icon a wallet shows beside the app's name
+// (`identity` in mobile/src/app/_layout.tsx).
+const rootFiles = new Set(["/outfit-5.3.1.woff2", "/Outfit-OFL.txt", "/favicon.png"]);
+
+// What an address the website does not have answers: a page that says so, with the way home. No script, no request.
+const missing = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Page not found · Chit</title>
+<style>
+@font-face { font-family: Outfit; font-weight: 100 900; font-display: swap; src: url('/outfit-5.3.1.woff2') format('woff2'); }
+body { margin: 0; padding: 48px 18px; background: #FBF9FF; color: #241A43; font: 17px/1.5 Outfit, system-ui, sans-serif; }
+main { max-width: 720px; margin: 0 auto; }
+h1 { font-size: 30px; line-height: 36px; letter-spacing: -1px; margin: 0 0 12px; }
+p { margin: 0 0 12px; }
+a { color: #693CE5; }
+a:focus-visible { outline: 3px solid #7241F5; outline-offset: 3px; }
+</style>
+</head>
+<body>
+<main>
+<h1>This page does not exist</h1>
+<p>Chit’s website has no page at this address. The website is read-only: circles are joined from the Android app.</p>
+<p><a href="/">Chit on Solana devnet</a> · <a href="/tutorial">How a circle works (simulated tutorial)</a></p>
+</main>
+</body>
+</html>
+`;
 
 /** Answers a request for a page or a static file from `assets` (the Worker's ASSETS binding, or anything with its `fetch`). */
 export async function site(request, assets) {
@@ -33,11 +63,19 @@ export async function site(request, assets) {
   const screen = screens.has(path) || circle.test(path);
   if (screen) {
     url.pathname = "/index.html";
-  } else if (path === "/outfit-5.3.1.woff2" || path === "/Outfit-OFL.txt" || file.test(path) && !path.includes("..")) {
+  } else if (rootFiles.has(path) || file.test(path) && !path.includes("..")) {
     // Match the asset binding's canonical URL for Expo chunk names.
     url.pathname = path.split("/").map(encodeURIComponent).join("/");
+  } else if (path === "/favicon.ico") {
+    return new Response(null, {status: 204});
   } else {
-    return new Response(null, {status: path === "/favicon.ico" ? 204 : 404});
+    return new Response(request.method === "HEAD" ? null : missing, {status: 404, headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": policy,
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "Cache-Control": "no-store, no-transform",
+    }});
   }
   url.search = "";
   const asset = await assets.fetch(new Request(url, request));
@@ -46,6 +84,8 @@ export async function site(request, assets) {
   headers.set("Content-Security-Policy", policy);
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Referrer-Policy", "no-referrer");
-  headers.set("Cache-Control", screen ? "no-store, no-transform" : "public, max-age=31536000, immutable");
+  // The icon keeps one name for ever, so it gets a day; the hashed bundles and the versioned font get a year.
+  const life = url.pathname === "/favicon.png" ? "public, max-age=86400" : "public, max-age=31536000, immutable";
+  headers.set("Cache-Control", screen ? "no-store, no-transform" : life);
   return new Response(asset.body, { status: asset.status, headers });
 }

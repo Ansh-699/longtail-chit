@@ -27,11 +27,12 @@ export const useService = () =>
 export const useCircles = () =>
   useQuery({ queryKey: ['web', 'circles'], queryFn: () => listCircles(rpcs, chainConfig), refetchInterval: 30_000 })
 
-/** One circle from both layers, with no wallet's receipt, read again every 5 s. `null`: no circle at the address. */
-export const useCircleView = (address: Address) =>
+/** One circle from both layers, with no wallet's receipt, read again every 5 s. `null`: no circle at the address. Without an address nothing is read. */
+export const useCircleView = (address: Address | null) =>
   useQuery({
     queryKey: ['web', 'circle', address],
-    queryFn: () => readCircle(rpcs, chainConfig, address, null),
+    queryFn: () => readCircle(rpcs, chainConfig, address!, null),
+    enabled: !!address,
     refetchInterval: 5_000,
   })
 

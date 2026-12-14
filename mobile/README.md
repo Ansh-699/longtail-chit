@@ -2,21 +2,25 @@
 
 The Chit app for the Solana Seeker: savings circles whose rounds are sealed-bid auctions. What Chit is, its program and its services are in the [repository's README](../README.md); this file is about the app.
 
-## Started from Solana Mobile's official template
+## Built on Solana Mobile's official template
 
-This app was started from Solana Mobile's official **`expo-kit-pinocchio`** template ([solana-mobile/templates](https://github.com/solana-mobile/templates) at commit `44efac78c3391a896c84e4521917995bc7f057cf`, 1 Dec 2026), with the Privy login wiring taken from the **`sample-expo-kit-privy`** template at the same commit. The equivalent command is:
+This app is built on Solana Mobile's official **`expo-kit-pinocchio`** template ([solana-mobile/templates](https://github.com/solana-mobile/templates) at commit `44efac78c3391a896c84e4521917995bc7f057cf`, 1 Dec 2026), with the Privy login wiring taken from the **`sample-expo-kit-privy`** template at the same commit. The equivalent command is:
 
 ```sh
 npx solana-mobile@latest create chit-mobile --template expo-kit-pinocchio
 ```
 
-The files were taken from the templates repository at that commit, which is what the CLI (`solana-mobile` 0.6.0) copies, and the CLI's one edit was applied: its rename rule, the template's name to "Chit" under `src/app`. The history shows each step (hashes as on the branch `mobile-template`):
+The files were taken from the templates repository at that commit, which is what the CLI (`solana-mobile` 0.6.0) copies, and the CLI's one edit was applied: its rename rule, the template's name to "Chit" under `src/app`.
 
-| Commit                                                                            | What it does                                                                                                          |
-| --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `5420a44` mobile: start from Solana Mobile's official expo-kit-pinocchio template | The template exactly as the CLI writes it; `diff -r` against the template shows the renamed identity and nothing else |
-| `1e7ac0e` mobile: remove the template's hello_world program                       | The example program removed (below)                                                                                   |
-| `f2eb708` mobile: port Chit onto the template                                     | Chit's screens and logic on the template; the commits after it install, type-check, lint, format and bundle it        |
+Chit's first screens were written on 9 Dec 2026 without the template. On 10 Dec this folder was moved onto it in three steps:
+
+| Step                                        | What it did                                                                                                            |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Replace the folder with the template        | The template exactly as the CLI writes it; `diff -r` against the template showed the renamed identity and nothing else |
+| Remove the template's `hello_world` program | The example program removed (below)                                                                                    |
+| Port Chit onto the template                 | Chit's screens and logic on the template; the work after it installs, type-checks, lints, formats and bundles it       |
+
+Those three steps are commits of the working repository. The public repository is a snapshot with its own history and does not hold them. What can be checked in either: `package.json` names the template and its commit, every script and dependency kept from the template is as the template has it, and `.prettierrc`, `src/features/network/network-provider.tsx` and `src/features/network/use-network.tsx` are still the template's own files, unchanged.
 
 **Removed, and why.** The template ships a Pinocchio example program, `hello_world` (`program/`: the program, its Codama IDL and generated client), with the `codama` and `@codama/renderers-js` devDependencies, the `codama:js` and `program:*` scripts, a counter screen that calls it and `@solana/transaction-confirmation`, which only that screen used. Chit's program is [`programs/chit`](../programs/chit) at the repository root, built and tested there, and the app reaches it through [`clients/chit`](../clients/chit), so all of that went. So did the template's example home screen, account hooks, address link, network switcher, utilities and `og-image.png`, which Chit does not use: Chit runs on the one cluster its build names.
 
@@ -36,7 +40,7 @@ The files were taken from the templates repository at that commit, which is what
 ## Layout
 
 ```
-src/app/            routes: (tabs)/{index,record,settings}, circle/[id], create, join, practice (host your own table), tutorial, plan, _layout
+src/app/            routes: (tabs)/{index,record,settings}, circle/[id], create, join, practice (host your own table: switched off in the devnet build), tutorial, plan, _layout
 src/features/       network/ (the template's network provider)
 src/lib/            app.tsx (state, the wallet, react-query reads), platform.ts, parts.tsx, Screen.tsx, theme.ts
 src/widgets/        NextDue.tsx
@@ -69,9 +73,9 @@ From the repository root: `pnpm test:mobile` (the logic, on the workspace's inst
 
 From the repository root, `pnpm test:browser` loads the website in headless Chrome at 390 pixels, with the service, the RPC and the rollup answered from canned replies. See the [browser test guide](../README.md#browser-regression-test) for what it checks and its options.
 
-The simulated circle is the website's `/tutorial` page (`/practice` redirects to it; [/tutorial](http://127.0.0.1:8799/tutorial) on the local server). It defaults to a five-seat auction. Place a bid, wait one minute or settle the round immediately, then inspect each payout under **Rounds** and check **Members** for winners. **Customize or enter code** offers three or five members, 5, 10, 25 or 100 credits per member, and either an auction or a random draw; `CHIT-3-25-DRAW` is a three-round draw. A code shares the setup only. Each person plays separately with bots. Refreshing restores progress. This simulation has no network, wallet or funds. The Android app reaches the same simulation only from its link, as `/tutorial`, under a banner that says it is simulated. A build whose `extra` lacks the program, validator, test-token mint or an endpoint shows one screen saying so, never the simulation.
+The simulated circle is the website's `/tutorial` page (`/practice` and `/join` redirect to it; [/tutorial](http://127.0.0.1:8799/tutorial) on the local server). It defaults to a five-seat auction. Place a bid, wait one minute or settle the round immediately, then inspect each payout under **Rounds** and check **Members** for winners. **Customize or enter code** offers three or five members, 5, 10, 25 or 100 credits per member, and either an auction or a random draw; `CHIT-3-25-DRAW` is a three-round draw. A code shares the setup only. Each person plays separately with bots. Refreshing restores progress. This simulation has no network, wallet or funds. The Android app reaches the same simulation only from its link, as `/tutorial`, under a banner that says it is simulated. A build whose `extra` lacks the program, validator, test-token mint or an endpoint shows one screen saying so, never the simulation.
 
-The app reads its cluster, program, validator, public endpoints, mints, the service key (`hostAddress`), the faucet's address and its feature switches from `extra` in `app.json`, which holds the devnet deployment and no secret. The bots are not there: they are read from `chitd`'s `/status` when a screen needs them. `features.seekerCircles` and `features.push` are off, and the screens say so. Set `rollupLogin` to match the validator. For push, `app.config.js` reads the Firebase client file from the EAS file variable `GOOGLE_SERVICES_JSON`. The widget task handler in `src/widgets/NextDue.tsx` reads the chosen schedule from secure storage and opens the app when tapped. It stores no quotes.
+The app reads its cluster, program, validator, public endpoints, mints, the service key (`hostAddress`), the faucet's address and its feature switches from `extra` in `app.json`, which holds the devnet deployment and no secret. The bots are not there: they are read from `chitd`'s `/status` when a screen needs them. `features.seekerCircles` and `features.push` are off, and the screens say so. With `seekerCircles` off, "Host your own table" is off too: the root README's "Not verified" list says why. Set `rollupLogin` to match the validator. For push, `app.config.js` reads the Firebase client file from the EAS file variable `GOOGLE_SERVICES_JSON`. The widget task handler in `src/widgets/NextDue.tsx` reads the chosen schedule from secure storage and opens the app when tapped. It stores no quotes.
 
 The app uses two local file dependencies. Keep `../clients/chit` and the built `../../rollup-kit` available when installing from `mobile/`. A cloud build must include the sibling kit or fetch its pinned revision before installing. A checkout containing only this repo lacks that dependency. See the [runbook](../docs/runbook.md) for configured practice funding.
 
@@ -81,10 +85,10 @@ The [workflow](../.github/workflows/practice-apk.yml) (it keeps its file name) s
 
 The same job then installs the APK and Solana Mobile's Fake Wallet on an emulator and runs `scripts/android-e2e.py`: a new wallet takes the faucet's test funds, joins the table `chitd` hosts, bids against its two bots, is paid out and returns everything, then signs a plan and opens the tutorial. The script writes `journey.json`, and a second job runs `node scripts/verify-journey.mjs journey.json`, which reads every listed transaction back from Solana devnet and the rollup through public RPC.
 
-Download and unzip the `chit-devnet-arm64` artifact from a successful run. Keep this test build out of store submissions: a release needs its own signing key. The older practice APK (`in.ansht.chit.practice`) was built from an earlier tree and is a separate package.
+A published build is on the repository's [releases page](https://github.com/Ansh-699/longtail-chit/releases) as `chit-devnet-arm64.apk`, with a `SHA256SUMS` file beside it; the root README's "Deployed state" says whether one is published. A run of this workflow also keeps the APK as its `chit-devnet-arm64` artifact. Keep this test build out of store submissions: a release needs its own signing key. The older practice APK (`in.ansht.chit.practice`) was built from an earlier tree and is a separate package.
 
 `react-native-keyboard-controller` (1.22.7, the version Expo SDK 58 lists) keeps a focused field above the keyboard; `react-native-reanimated` and `react-native-worklets`, which it needs and which were already installed at the template's pinned versions, are now direct dependencies so that Babel applies the worklets plugin.
 
 ## Not verified
 
-The devnet build has run on an Android emulator with the Fake Wallet only (the workflow above; the root README's "Deployed state" names the runs). It has not run on a phone. On a physical phone, with a real wallet, these still need a person: Mobile Wallet Adapter's sign-and-send from a wallet other than the Fake Wallet, the session key on a phone's Hermes, the keyboard on a real keyboard app, the camera, a reminder notification and the widget. Privy's sign-in is switched off and was never run.
+The devnet build has run on an Android emulator with the Fake Wallet only (the workflow above; the root README's "Deployed state" names the runs). It has not run on a phone. Wallets show the app's identity as unverified: `chit.ansht.in` serves no app link file while the APK is signed with the template test key. On a physical phone, with a real wallet, these still need a person: Mobile Wallet Adapter's sign-and-send from a wallet other than the Fake Wallet, the session key on a phone's Hermes, the keyboard on a real keyboard app, the camera, a reminder notification and the widget. Privy's sign-in is switched off and was never run.

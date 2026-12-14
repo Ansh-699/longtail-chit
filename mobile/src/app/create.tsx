@@ -53,9 +53,7 @@ export default function Create() {
     return (
       <View style={[ui.screen, { gap: 12 }]}>
         <Text style={ui.title}>Seeker-verified circles are switched off in this devnet build</Text>
-        <Text style={ui.text}>
-          A test-token table needs no Seeker check: join the open table, or host your own, from the home screen.
-        </Text>
+        <Text style={ui.text}>A test-token table needs no Seeker check: join the open table from the home screen.</Text>
       </View>
     )
   return <NewCircle />

@@ -1,8 +1,8 @@
 # Chit · Long Tail Seeker
 
-[Download the earlier practice APK](https://github.com/Ansh-699/longtail-chit/releases/download/practice-1ee22abb/chit-practice-arm64.apk) · [Verify SHA-256](https://github.com/Ansh-699/longtail-chit/releases/download/practice-1ee22abb/SHA256SUMS) · [What this APK is](#the-earlier-practice-apk)
+[Android builds](https://github.com/Ansh-699/longtail-chit/releases) · [Which build is published, and what is running](#deployed-state) · [The earlier practice APK](#the-earlier-practice-apk)
 
-The download above is the earlier practice build, prerelease `practice-1ee22abb`. It is a simulation on the phone with a planner that a wallet signs, and it sends nothing to Solana. It was tested on an Android emulator on 13 Dec 2026, about 22:00 UTC (14 Dec in India); the runs are cited [below](#the-earlier-practice-apk). It is not the devnet app this README describes: what is released and running is in [Deployed state](#deployed-state).
+Two Android builds exist, and they are different apps. `chit-devnet-arm64.apk` (package `in.ansht.chit.devnet`) is the app this README describes: it joins a table on Solana devnet with test tokens that have no value. `chit-practice-arm64.apk` (prerelease `practice-1ee22abb`, package `in.ansht.chit.practice`) is an earlier simulation on the phone: it sends nothing to Solana. [Deployed state](#deployed-state) says which of the two is published today.
 
 **Chit is a savings circle on a phone.** Members pay in each round. The round's pot goes to the member who bids the largest discount, and the other members share that discount. Bids are sealed by commit and reveal inside a MagicBlock ephemeral rollup. Each seat wins once. The contribution is set in a unit such as US dollars or rupees, and a CoinGecko price turns it into tokens when a round opens.
 
@@ -23,23 +23,26 @@ These four steps ran end to end on Solana devnet on 14 Dec 2026, from a script t
 
 The app has two more screens that send nothing to Solana:
 
-* **Plan a weekly circle** (`/plan`). Choose terms, compare the weekly payment with your budget in your own currency at CoinGecko's rate, and sign the terms as a message with the wallet for others to verify. The screen says: "Signs a message with your wallet. Nothing is sent to Solana."
+* **Plan a weekly circle** (`/plan`). Choose terms in USDC, compare the weekly payment with your budget in your own currency at CoinGecko's rate, and sign the terms as a message with the wallet for others to verify. The screen says: "Signs a message with your wallet. Nothing is sent to Solana." A plan is a proposal only: this devnet build opens no USDC circle.
 * **How a circle works (simulated tutorial)** (`/tutorial`). The earlier simulation with bots and credits, under a banner that says "Tutorial · simulated on this device · nothing is sent to Solana".
 
 ## Deployed state
 
+Two things to know before following the links. A link to a rollup transaction opens Solana Explorer with MagicBlock's rollup as a custom cluster. Explorer first asks "Connect to an unknown RPC server?", because the transaction is not on Solana itself and can only be read from the rollup's own RPC, `devnet-as.magicblock.app`. Press Connect: Reject shows nothing. And a commit hash in this README is one of the working repository. The public repository is a snapshot with its own history, so it cannot be looked up there.
+
 <!-- deployed-state:start. This block is the only place that says what is deployed. Replace it whole after the APK build, the emulator journey and each deployment. -->
-As of 14 Dec 2026, 13:40 UTC. Everything is on Solana devnet, with test tokens that have no value.
+As of 14 Dec 2026, 13:40 UTC, with the service, the faucet and the website read again at 16:50 UTC and the public repository between 17:13 and 17:17 UTC. Everything is on Solana devnet, with test tokens that have no value.
 
 | Piece | State |
 | --- | --- |
 | Program | [`88bkScXT2iBrrxqXhAREdpYgS3wCRhqQ1saKTsuYZvyx`](https://explorer.solana.com/address/88bkScXT2iBrrxqXhAREdpYgS3wCRhqQ1saKTsuYZvyx?cluster=devnet) on Solana devnet. Rollup: MagicBlock's `devnet-as.magicblock.app`. |
-| Service `chitd` | Running on a VM behind `https://api.ansht.in/chit` ([`/status`](https://api.ansht.in/chit/status)). It posts five reference values, hosts one open three-seat table at a time with two labelled bots, runs the scheduler and keeps to a daily budget, raised from 0.06 to 0.3 SOL a UTC day at 11:50 UTC on 14 Dec 2026. At what a table is charged today that covers about ten played tables a day; three had been played by 12:45 UTC ([runbook](docs/runbook.md#the-hosts-daily-budget)). |
-| Faucet | `POST https://chit.ansht.in/v1/faucet`: up to 0.005 devnet SOL and a top-up to 100 test tokens. Per UTC day: 3 drips a wallet, 6 a network address, 10 drips that carry SOL in all ([`GET`](https://chit.ansht.in/v1/faucet) shows its balances). |
-| Website | `https://chit.ansht.in` has served the read-only view of devnet circles since about 11:18 UTC on 14 Dec 2026. `node deploy/cloudflare/verify.mjs https://chit.ansht.in` passed after that deployment (service line, the open table and its page, a record lookup, the tutorial redirect, the content policy). It has no wallet: circles are joined from the Android app. |
+| Service `chitd` | Running on a VM behind `https://api.ansht.in/chit` ([`/status`](https://api.ansht.in/chit/status)). It posts five reference values, hosts one open three-seat table at a time with two labelled bots, runs the scheduler and keeps to a daily budget, raised from 0.06 to 0.3 SOL a UTC day at 11:50 UTC on 14 Dec 2026. At what a table is charged today that covers about ten played tables a day; three had been played by 12:45 UTC ([runbook](docs/runbook.md#the-hosts-daily-budget)). At 16:50 UTC `/healthz` answered 200, and `/status` showed five reference slots landing with no error, one open table ([`Aq8cK6Bv…`](https://explorer.solana.com/address/Aq8cK6BvsaZV41sgPooFXbUNSdCK61pAPN2qSuaYekQx?cluster=devnet)), five tables created and 111,509,320 of 300,000,000 lamports spent that UTC day. |
+| Faucet | `POST https://chit.ansht.in/v1/faucet`: up to 0.005 devnet SOL and a top-up to 100 test tokens. Per UTC day: 3 drips a wallet, 6 a network address, 10 drips that carry SOL in all ([`GET`](https://chit.ansht.in/v1/faucet) shows its balances). At 16:50 UTC it held 0.09994 SOL and 1,000,004.211456 test tokens and had sent 3 of the day's 10. |
+| Website | `https://chit.ansht.in` has served the read-only view of devnet circles since about 11:18 UTC on 14 Dec 2026. `node deploy/cloudflare/verify.mjs https://chit.ansht.in` passed after that deployment (service line, the open table and its page, a record lookup, the tutorial redirect, the content policy). It has no wallet: circles are joined from the Android app. At 16:50 UTC `/`, `/tutorial` and `/record` answered 200 and `/practice` redirected to `/tutorial`. |
 | Android app, devnet build (`in.ansht.chit.devnet`) | Built as an APK by the private workflow and played on an Android emulator with Solana Mobile's Fake Wallet. The latest build is run 49290059971 (commit `54e8706`, APK SHA-256 `9493f92ef1289119ace21b749d7caab89ec8a5b345c5858b828070d4171c365b`): it passed 48 of 48 checks at 13:30 UTC on 14 Dec 2026. Wallet [`9rp88983…`](https://explorer.solana.com/address/9rp88983JFWcQtjnfMyPj5jAZqWG7XFamForgru4SAjZ?cluster=devnet) took the faucet's funds ([transaction](https://explorer.solana.com/tx/4kF7hLNKYXcFtVknPrNEycTr2orZbca6KhqeHCT1hSmerEQjQQwgf4yKg1Dc2V5ynzbFMHQeBixXkFndJbcuUSrG?cluster=devnet)), joined table [`DqjdYGFq…`](https://explorer.solana.com/address/DqjdYGFqzzXZqBdJjsBkEoxQh4sfh2trF4YmRopZeLxK?cluster=devnet) ([join](https://explorer.solana.com/tx/39dC4xaTsU9BHpcPrd2dumTNaj12SovtwZraPdiSjFCzDfDsY5EkYuxvGGqy25vG6ixTwGsVJaJkXT66VDMS2FJ4?cluster=devnet)), bid and revealed with its session key in the rollup ([commit](https://explorer.solana.com/tx/2w15fWubzMtuKxtUZyZnN4jG1a4X124nESZRoDJCDuCa9S6yw7mRHDAtLwX5HAZ4YFX1CCwQDun3sWZ8e1AiDdwt?cluster=custom&customUrl=https%3A%2F%2Fdevnet-as.magicblock.app), [reveal](https://explorer.solana.com/tx/4pJ3f6HByNs1SFFC8BWT32n7Q8CifTeoK54d6S7iVvYBAqFDKK5iZTVsnkBtprRbhBcMRGf8pnTYNkTgUaQcvFGC?cluster=custom&customUrl=https%3A%2F%2Fdevnet-as.magicblock.app)), played three rounds against the two bots, read "You paid 38.009669 and received 35.008823 test tokens", and returned everything ([return](https://explorer.solana.com/tx/2SMPwu7QpV34U4W6KhnTrzXwiSTdSeB8aVdeDLw5bLPXjxVfUza3f5Qftcryp79uiNnJvJQ8vYpsXxpmv1CNCeQr?cluster=devnet)). The run's second job read those five transactions back from public RPC: 21 checks. An earlier build (run 49279211480, commit `ac1cf6a`) passed the same 48 checks in run 49286692070. Not released for download yet. It has not run on a physical phone. |
-| Android app, published APK | Still the earlier practice build `practice-1ee22abb` (`in.ansht.chit.practice`): a simulation that does not talk to devnet. |
-| Public source | `longtail-chit` and `longtail-rollup-kit` on GitHub still hold the earlier practice tree (heads `9f8f37e` and `393ccc8`, read at 11:35 UTC on 14 Dec 2026). The tree this README describes is not published there yet. |
+| Android app, published APK | Still the earlier practice build `practice-1ee22abb` (`in.ansht.chit.practice`): [`chit-practice-arm64.apk`](https://github.com/Ansh-699/longtail-chit/releases/download/practice-1ee22abb/chit-practice-arm64.apk) with its [SHA-256](https://github.com/Ansh-699/longtail-chit/releases/download/practice-1ee22abb/SHA256SUMS). It is a simulation that does not talk to devnet. No `chit-devnet-arm64.apk` is published. |
+| Public source | `longtail-chit` on GitHub is a snapshot of this tree. Its history is its own and starts with its first snapshot on 13 Dec 2026, not with the work on 9 Dec. `longtail-rollup-kit` is a snapshot of the kit it builds against, at the commit [Setup](#setup) pins. |
+| **Not deployed yet** | This row is what the rows above do not yet include. Take an item out when it is done. (1) The changes made after 16:00 UTC on 14 Dec 2026 are in this source and not in the running website or in any APK. Until the website is deployed again, `https://chit.ansht.in/join` and every other unknown path answer an empty 404 and `/favicon.png` is missing (read at 16:50 UTC), and the home page shows "Reading Solana devnet…" until its list of every circle arrives. The APK of run 49290059971 still shows the tutorial's practice code in the planner, offers a member the service's steps as buttons, and offers "Host your own table". (2) Until the public repositories are published again, they hold the earlier practice tree, not this one: at 17:13 UTC `longtail-chit`'s README still opened with "Download the Android practice APK". |
 <!-- deployed-state:end -->
 
 ## The journey on devnet, 14 Dec 2026
@@ -63,7 +66,7 @@ As of 14 Dec 2026, 13:40 UTC. Everything is on Solana devnet, with test tokens t
 * Wallet [`2tCS5yr9DYXtk58mTw9P9EayVQRV3i9sDRD4cZUMvyiu`](https://explorer.solana.com/address/2tCS5yr9DYXtk58mTw9P9EayVQRV3i9sDRD4cZUMvyiu?cluster=devnet), table [`Ab8S1i9WWBYvVAZthjRd75YPyGnPMZ4QN5p8UKh5JHMX`](https://explorer.solana.com/address/Ab8S1i9WWBYvVAZthjRd75YPyGnPMZ4QN5p8UKh5JHMX?cluster=devnet), session key `6ghM9cV2qqgTT5iVxkxPNNnePuw1uF8sfbzs9st1Qsyd`. The session key was the only signer of the four rollup transactions, and each had a fee of 0.
 * The wallet paid in 38.008448 test tokens and received 39.178666: 1.170218 more than it put in. That is its half of the first bot's 27.8% discount, less the 10% discount it gave up when it won. The three wallets' changes sum to 0 and the vault ended at 0.
 * The wallet ended with 0 lamports and no token account. The faucet got back everything it gave except 15,000 lamports of fees.
-* A rollup link opens Solana Explorer with the rollup as a custom cluster, the form the app's Activity tab uses (`explorerUrl` in `mobile/core/chain.ts`).
+* A rollup link opens Solana Explorer with the rollup as a custom cluster, the form the app's Activity tab uses (`explorerUrl` in `mobile/core/chain.ts`). Explorer asks before it connects to the rollup's RPC: press Connect ([why](#deployed-state)).
 * The table's history on Solana shows three failed transactions at 10:41:36 and 10:41:37. They are repeats of the VRF oracle's own callback after the first one drew the order. Neither the wallet nor the service sent them.
 * `scripts/verify-journey.mjs` reads a journey back from public RPC and trusts nothing the journey says. Given this run's wallet, table and seven signatures, it passed 25 of 25 checks on 14 Dec 2026.
 * The first and last rows come from the table's history and from `GET /status` (`host.recent`); the rest are the journey's own record.
@@ -78,20 +81,13 @@ The read-only website, `https://chit.ansht.in`, on 14 Dec 2026: the table the se
 
 ![Chit on Solana devnet: the open table hosted by the service and a recently finished table](docs/screenshots/site-home.png)
 
-The remaining four pictures show the simulated tutorial as the earlier practice build drew it on 13 Dec 2026. The tutorial is still in the app and on the website, now under a banner that says it is simulated. The browser test that took them blocks outside traffic, so they show "Live rates unavailable".
-
-
-![Tutorial: five simulated members around a shared pot of credits](docs/screenshots/practice-home.png)
-
-<img src="docs/screenshots/practice.png" width="270" alt="Tutorial: a simulated bid with the payout, the part held back and the dividend"> <img src="docs/screenshots/setup.png" width="270" alt="Tutorial: settings and a code that shares them"> <img src="docs/screenshots/draw.png" width="250" alt="Tutorial: a three-seat simulated circle with a random draw">
-
 ## Setup
 
 Start from a new directory. You need Node 24.10 or newer and pnpm 10. The browser test also needs Chrome. Nothing here needs a wallet, a key or an account.
 
 ```sh
 git clone https://github.com/Ansh-699/longtail-rollup-kit.git rollup-kit
-git -C rollup-kit checkout 393ccc8f37169e34152902b6f7e5bac47e758cb0
+git -C rollup-kit checkout 653b91a022e0a3da1eba3ff4c58be076f8f50b1f
 git clone https://github.com/Ansh-699/longtail-chit.git chit
 (cd rollup-kit && pnpm install --frozen-lockfile)
 cd chit
@@ -99,7 +95,7 @@ pnpm install --frozen-lockfile
 (cd mobile && pnpm install --frozen-lockfile)
 ```
 
-Chit depends on rollup-kit by path, so `rollup-kit` must sit beside `chit`. The kit commit above is the one the public kit repository holds today; see "Public source" in [Deployed state](#deployed-state).
+Chit depends on rollup-kit by path, so `rollup-kit` must sit beside `chit`, at the commit above: the one this tree's CI checks out.
 
 ### Browser regression test
 
@@ -108,7 +104,7 @@ Chit depends on rollup-kit by path, so `rollup-kit` must sit beside `chit`. The 
 pnpm test:browser                              # headless Chrome, 390 pixels wide
 ```
 
-The test serves the build under the site Worker's own page rules and Content-Security-Policy (`mobile/web/serve.mjs`). It answers the service, the Solana RPC and the rollup from canned replies, so nothing reaches a network. It checks the empty state, the service not answering, one forming table and its page, the second RPC, record lookups, the tutorial link, and that no page shows sample data or offers a wallet.
+The test serves the build under the site Worker's own page rules and Content-Security-Policy (`mobile/web/serve.mjs`). It answers the service, the Solana RPC and the rollup from canned replies, so nothing reaches a network. It checks the empty state, the service not answering, one forming table and its page, the open table drawn before the listing of every circle answers, the second RPC, record lookups, the tutorial link, the not-found page, and that no page shows sample data or offers a wallet.
 
 * `WEB_DIR=deploy/cloudflare/public pnpm test:browser` tests a build made elsewhere.
 * `SITE=http://127.0.0.1:8799 pnpm test:browser` tests a server that is already running.
@@ -197,13 +193,20 @@ See [the signed rehearsal](docs/runbook.md#signed-rehearsal-with-live-prices) to
 
 A circle's contribution is fixed in a unit, not in tokens: "10 US dollars a round" or "5,000 rupees a round". CoinGecko says what that is in USDC each time a round opens. The same prices let a person compare a circle's weekly payment with their own budget before they join.
 
+**What the data does today.** Two things:
+
+* It prices each round's contribution. The service posts CoinGecko's value of the circle's unit, and the program turns the contribution into tokens with it when the round opens (part 1 below). The deposit a member prepays when joining is worked out from the same value.
+* It feeds the live rates of the planner and the tutorial: the weekly payment and the pot in the currency a person picks, and the planner's check against their budget (part 2 below). The join screen falls back to these rates for its estimate when it cannot read the rollup's value.
+
+On the one table the service hosts, the price barely moves anything. That table's unit is the US dollar and it pays in test tokens, so "10 USD a round" was 10.00231 test tokens at 16:50 UTC on 14 Dec 2026 (USDC per dollar 1.000231): the price changed the contribution by about 0.02%. The units where the price decides the amount are the rupee, the naira, the gram of gold and bitcoin. At the same minute "5,000 rupees a round" would have been 54.27 USDC and "1 gram of gold a round" 117.19 USDC, and both move every day. The program and the service price those units by the same path, and the service keeps all five values fresh in the rollup. But nothing on devnet uses the other four yet: no table in a unit other than the dollar is hosted, and in the app those units appear only in the planner and the tutorial.
+
 **1. The reference values `chitd` posts.** Every 60 seconds on the VM (`POLL_SECONDS`) the service makes one call through rollup-kit's feed-kit, with the key in a header:
 
 ```
 GET https://pro-api.coingecko.com/api/v3/simple/price?ids=usd-coin,bitcoin,pax-gold&vs_currencies=usd,inr,ngn&include_24hr_vol=true&include_last_updated_at=true
 ```
 
-From it come five values: USDC per US dollar, per rupee, per naira, per gram of gold (PAX Gold divided by 31.1034768 grams a troy ounce) and per bitcoin (`services/chitd/src/reporter.rs`). `chitd` posts each into `Ref`, an account that exists only in the rollup, when it moved 0.1% or is 120 seconds old. The program refuses a post that moves too far at once (0.5% plus 0.1% a second, never more than 10%), is too uncertain or is not newer than the last. It opens no round on a value older than 300 seconds: when CoinGecko is unreachable, the reporter stops instead of restamping old data, and circles wait. When a round opens, the program works the contribution out from the unit's value and keeps it in `Live`, also a rollup-only account, until the round settles. The hosted table is 10 US dollars a round: on 14 Dec 2026 that was 10.00256 test tokens.
+From it come five values: USDC per US dollar, per rupee, per naira, per gram of gold (PAX Gold divided by 31.1034768 grams a troy ounce) and per bitcoin (`services/chitd/src/reporter.rs`). `chitd` posts each into `Ref`, an account that exists only in the rollup, when it moved 0.1% or is 120 seconds old. The program refuses a post that moves too far at once (0.5% plus 0.1% a second, never more than 10%), is too uncertain or is not newer than the last. It opens no round on a value older than 300 seconds: when CoinGecko is unreachable, the reporter stops instead of restamping old data, and circles wait. When a round opens, the program works the contribution out from the unit's value and keeps it in `Live`, also a rollup-only account, until the round settles. The hosted table is 10 US dollars a round: at 10:41 UTC on 14 Dec 2026 that was 10.00256 test tokens.
 
 **2. The live rates in the planner.** `/plan` and `/tutorial` ask `GET https://chit.ansht.in/v1/units` (`mobile/core/worker.ts`, `mobile/src/lib/PracticeRates.tsx`). The site Worker (`deploy/cloudflare/worker.mjs`) answers from one call with its own key:
 
@@ -215,7 +218,7 @@ It returns the same five conversions with the oldest source time. The planner sh
 
 A second token a circle may accept is priced from the `/onchain` endpoints (`onchain/networks/solana/pools/multi/{pool}?include_composition=true` and `onchain/networks/solana/tokens/{mint}/info`): what a 100 dollar sale of it gets, and a refusal while its mint can freeze accounts or the pool's other side holds under 10,000 dollars. `chitd` makes those calls only when `ALT_MINT` and `ALT_POOL` are set. They are not set on the VM, and the Worker's token route is not served, so the deployment makes no `/onchain` call today. Both shapes were checked against the live API on 10 Dec 2026.
 
-**Where the values live, and for how long.** CoinGecko's terms allow a cache of at most 24 hours and nothing derived beyond it.
+**Where the values live, and for how long.** CoinGecko's terms allow a cache of at most 24 hours and nothing derived beyond it. No price is kept past that anywhere. Amounts worked out from a price are kept for good: the Solana row and the one under it say where.
 
 | Where | How long |
 | --- | --- |
@@ -224,14 +227,15 @@ A second token a circle may accept is priced from the `/onchain` endpoints (`onc
 | `Live` in the rollup (the open round's contribution) | until the round settles: 120 seconds at a hosted table |
 | Cloudflare's cache in front of `/v1/units` | at most 120 seconds, and never past 300 seconds after the source's time. A source that old is answered with 503 |
 | The app's memory | the screen asks again every 120 seconds and hides the conversions once a quote is 300 seconds old. No price is written to the phone's storage; only the chosen currency code is |
-| Solana | no price. Only what the circle decided: who paid how many atoms, who won at what discount |
+| Solana | no price, but for good the token amounts each round moved, which were worked out from one: deposits, the pot and each seat's balance at every commit, payouts, and a receipt until it is closed. The price of that minute can be worked back from them: the join in the [journey above](#the-journey-on-devnet-14-dec-2026) deposits 33.008448 test tokens, which is three rounds of 10.00256 and a tenth more, so USDC per dollar was 1.000256. Who won and at what discount stays too |
+| This repository | the same kind of amounts, for good: the figures this README quotes from the journey, and the recorded journey in `mobile/core/test/fixtures/journey-devnet.json` |
 | Test fixtures | the real shape with invented values (`services/chitd/fixtures/*.sample.json`) |
+
+So a contribution is derived from a CoinGecko price, settled on, and kept on Solana longer than 24 hours. On devnet those are amounts of a test token with no value. With real money the same thing needs either a second source (Pyth) for the unit prices or an agreement with CoinGecko, and that is not solved here.
 
 **Attribution.** "Data by CoinGecko API", linked to https://www.coingecko.com/en/api, on every app screen that shows a price or an amount worked out from one, and on the home screen widget; "On-chain data provided by GeckoTerminal", linked to https://www.geckoterminal.com, wherever the data comes from the `/onchain` endpoints. The Worker's responses and `chitd`'s `/status` carry the credits as `{ text, url }`. `mobile/core/test/attribution.test.ts` reads the app's screens and fails when one shows a price without the credit.
 
 **Checked against the live API on 10 Dec 2026**, with a key, opt-in and storing nothing: `cargo test -p chitd live -- --ignored` (2 tests, 4 calls: the five unit prices from one `simple/price`, then SKR's token info, top pool and pool composition, which also confirmed the SKR mint the samples use) and `CG_LIVE=1 pnpm --filter chit-worker test live` (2 tests, 5 calls). On 14 Dec 2026 `GET /status` showed all five slots landing and 43,200 planned calls a month against a budget of 500,000.
-
-Before real money: a contribution in USDC is derived from a CoinGecko price and then settled on. That needs either a second source (Pyth) for the unit prices or an agreement with CoinGecko.
 
 ## How Solana is used
 
@@ -253,19 +257,21 @@ What the program uses from MagicBlock, all through rollup-kit: delegation on act
 
 ## How Solana Mobile is used
 
-**The official template.** The app in `mobile/` was started from Solana Mobile's official **`expo-kit-pinocchio`** template ([solana-mobile/templates](https://github.com/solana-mobile/templates) at commit `44efac7`, 1 Dec 2026: Expo, Solana Kit, Mobile Wallet Adapter through `@wallet-ui/react-native-kit`), with the Privy login wiring from the **`sample-expo-kit-privy`** template at the same commit. The equivalent command:
+**The official template.** The app in `mobile/` is built on Solana Mobile's official **`expo-kit-pinocchio`** template ([solana-mobile/templates](https://github.com/solana-mobile/templates) at commit `44efac7`, 1 Dec 2026: Expo, Solana Kit, Mobile Wallet Adapter through `@wallet-ui/react-native-kit`), with the Privy login wiring from the **`sample-expo-kit-privy`** template at the same commit. The equivalent command:
 
 ```sh
 npx solana-mobile@latest create chit-mobile --template expo-kit-pinocchio
 ```
 
-The template's files were taken from that commit unchanged except for the CLI's own rename ("Chit" for the template's name), and committed on their own before anything else. Then the template's example Pinocchio program, `hello_world` (`mobile/program`, with its Codama client, its `codama` devDependencies, its `program:*` scripts and the counter screen that called it), was removed: Chit's program is `programs/chit`, built and tested at the repository root, and the app reaches it through `clients/chit`. Chit's screens and logic were then ported onto the template, inside its providers and on its dependency versions. [mobile/README.md](mobile/README.md) lists what came from the template, what from the Privy sample, what was removed and what was added.
+The order things happened in: Chit's first screens were written on 9 Dec 2026 without the template. On 10 Dec the `mobile/` folder was replaced by the template's files from that commit, unchanged except for the CLI's own rename ("Chit" for the template's name). Then the template's example Pinocchio program, `hello_world` (`mobile/program`, with its Codama client, its `codama` devDependencies, its `program:*` scripts and the counter screen that called it), was removed: Chit's program is `programs/chit`, built and tested at the repository root, and the app reaches it through `clients/chit`. Chit's screens and logic were then ported onto the template, inside its providers and on its dependency versions. [mobile/README.md](mobile/README.md) lists what came from the template, what from the Privy sample, what was removed and what was added.
+
+What can be checked in this repository, whose history does not hold those steps: `mobile/package.json` names the template and its commit, every script and dependency it kept from the template is as the template has it, and three files are still the template's own, unchanged: `mobile/.prettierrc`, `mobile/src/features/network/network-provider.tsx` and `mobile/src/features/network/use-network.tsx`. Compare them with the `expo-kit-pinocchio` folder of [solana-mobile/templates](https://github.com/solana-mobile/templates) at commit `44efac78c3391a896c84e4521917995bc7f057cf`.
 
 **Mobile Wallet Adapter.** The app uses the template's `useMobileWallet()`. Connecting the wallet is the whole sign-in: Privy is off in the devnet build.
 
 | Signed by | What |
 | --- | --- |
-| The phone wallet, with `signAndSendTransactions` | Everything on Solana: joining a table (`join`, `deposit` and `open_session` in one approval), returning the test funds, hosting your own table, a guarantee, a deposit. The method is the one every Mobile Wallet Adapter 2.0 wallet must offer. Only a wallet that answers "method not found" is asked to sign alone |
+| The phone wallet, with `signAndSendTransactions` | Everything on Solana: joining a table (`join`, `deposit` and `open_session` in one approval), returning the test funds, a guarantee, a deposit. The method is the one every Mobile Wallet Adapter 2.0 wallet must offer. Only a wallet that answers "method not found" is asked to sign alone |
 | The phone wallet, with `signMessages` | The weekly proposal in `/plan`. Chit verifies its Ed25519 signature with Solana Kit before sharing it. It authorises no payment |
 | The session key | Every rollup transaction: paying a round, committing a bid, revealing it, asking for a withdrawal. The key is made on the phone, kept in `expo-secure-store`, authorised by the wallet in the join transaction and valid for 24 hours. A withdrawal it asks for can only pay the owner's own token account |
 | Nobody on the phone | The faucet's transfer (the faucet key), the table's creation, start, payouts and close (the service key), the bots' moves (their own keys) |
@@ -274,17 +280,17 @@ The session key and the transaction code ran from Node on 14 Dec 2026. The walle
 
 ### The earlier practice APK
 
-The APK linked at the top is `in.ansht.chit.practice`, built from an earlier tree by the [Android workflow](.github/workflows/practice-apk.yml) with the template test key. It holds the simulation that is now the tutorial, and the planner. It contains no server API key. Verify the checksum before installing, and use a test device and a test wallet: the template test signature does not authenticate future updates.
+The earlier practice APK ([download](https://github.com/Ansh-699/longtail-chit/releases/download/practice-1ee22abb/chit-practice-arm64.apk), [SHA-256](https://github.com/Ansh-699/longtail-chit/releases/download/practice-1ee22abb/SHA256SUMS)) is `in.ansht.chit.practice`, built from an earlier tree by the [Android workflow](.github/workflows/practice-apk.yml) with the template test key. It holds the simulation that is now the tutorial, and the planner. It contains no server API key. Verify the checksum before installing, and use a test device and a test wallet: the template test signature does not authenticate future updates.
 
 It was tested on an Android 14 emulator with Solana Mobile's Fake Wallet on 13 Dec 2026, about 22:00 UTC (14 Dec in India). The run checked both sides of the weekly budget, signed a proposal with the wallet, rejected a changed contribution, verified the original terms, restored a bid, settled five simulated rounds and reopened the finished circle after a second restart. It passed in two private runs (49166658214 and 49168245211) and in a [public run](https://github.com/Ansh-699/longtail-chit/actions/runs/49169019099) that rebuilt the app from the public repository and passed the same 37 checks.
 
-Known faults of that APK: the number pad covers the weekly budget field while typing on the emulator, and wallets report the app's identity as unverified, because `chit.ansht.in` serves no app link file. It has not run on a physical phone, a Seeker or a real wallet app.
+Known faults of that APK: the number pad covers the weekly budget field while typing on the emulator, and wallets report the app's identity as unverified, because `chit.ansht.in` serves no app link file (the devnet build has the same fault, listed under [Not verified](#not-verified)). It has not run on a physical phone, a Seeker or a real wallet app.
 
 The same workflow file now builds the devnet app (`CHIT_DEVNET_APK=1`, package `in.ansht.chit.devnet`) and runs it through a hosted table on an emulator ([Deployed state](#deployed-state) says whether it has run).
 
 ## Other things the app and the program do
 
-These ran on local validators on 13 Dec 2026 (the [signed rehearsal](docs/runbook.md#signed-rehearsal-with-live-prices), 65 checks). They have not run on devnet, and in the devnet build circles other than test-token tables are switched off.
+These ran on local validators on 13 Dec 2026 (the [signed rehearsal](docs/runbook.md#signed-rehearsal-with-live-prices), 65 checks). They have not run on devnet, and in the devnet build every circle other than the table the service hosts is switched off.
 
 The app keeps circles separate for each wallet. **Find circles on Solana** restores circles from that wallet's receipts. **Settings** lists one-tap keys, their expiry and actions to revoke them or recover rent. Both lists require a Solana RPC that supports filtered `getProgramAccounts` requests. A circle shows the withdrawal amount awaiting a commit separately from what is available to **Collect**. After final payouts, members can recover receipt rent and the organiser can close the circle to recover its rent. See [wallet recovery](docs/runbook.md#wallet-recovery).
 
@@ -330,13 +336,13 @@ More in [docs/architecture.md](docs/architecture.md); costs in [docs/cost.md](do
 | Site Worker (Cloudflare) | `deploy/cloudflare/` | `longtail-chit` at `chit.ansht.in`: the read-only website, `/v1/units` and the faucet with its Durable Object ledger |
 | Worker routes | `worker` | A library the site Worker imports. It is not deployed on its own. Its attestation and push routes are under test and not served |
 | App logic | `mobile/core` | Builds every transaction of the app. The devnet journey runs on it from Node |
-| App (Expo Router, Android) | `mobile/` | Started from Solana Mobile's official `expo-kit-pinocchio` template. Its build and run state is in [Deployed state](#deployed-state) |
+| App (Expo Router, Android) | `mobile/` | Built on Solana Mobile's official `expo-kit-pinocchio` template. Its build and run state is in [Deployed state](#deployed-state) |
 | Website | `mobile/web`, the `.web.tsx` screens | The app built with `CHIT_WEB=1`: read-only, no wallet |
 | Scripts | `scripts/` | `devnet-e2e.mjs` (the journey), `verify-journey.mjs` (reads a journey back from public RPC), `android-e2e.py` (the emulator journey), `local-e2e.mjs` (local Solana and MagicBlock validators) |
 
 ## Built from 1 Dec 2026
 
-All of this repository was written in the hackathon window: the first commit is from 9 Dec 2026 and `git log` has every step.
+All of this repository was written in the hackathon window: the first commit of the working repository is from 9 Dec 2026. The public repository is a snapshot of it, first published on 13 Dec 2026, so its `git log` starts there and does not show these steps. The dated list below is the history.
 
 * 9 Dec (round 1): the program and its LiteSVM suites, the property test, the TypeScript client and its fixtures, `chitd`, the Worker, the app's logic and screens, a mutation pass over the program (67 of 67 mutations caught).
 * 10 Dec (round 2): rollup-kit's round-2 additions adopted (typed CoinGecko calls, one reporter loop, message signing, the bounded crank, compute-budget helpers); delegated fee payer top-ups; `scripts/local-e2e.mjs`; live checks of every CoinGecko shape; the other token priced on its own side of its pool; every bid kept on the phone and the privacy wording corrected; the app installed, type-checked and bundled, with the peer packages Privy needs; attribution with a test; the Worker run locally; the screenshots.
@@ -365,6 +371,8 @@ It is built on [rollup-kit](../rollup-kit), a sibling repository written in the 
 
 * **The devnet Android app has run on an emulator only.** The emulator journey (`scripts/android-e2e.py`) passed twice on 14 Dec 2026, on two builds ([Deployed state](#deployed-state)), after one run that stopped at its 24th check because the confirmation of a return was drawn off screen; the app now scrolls to it. It has not run on a physical phone.
 * **No physical phone, no Seeker, no real wallet app.** Only Solana Mobile's Fake Wallet on an emulator. What a real wallet app answers to sign-and-send, the camera, a reminder notification and the widget have never executed. The session key has signed on the emulator's JavaScript engine only.
+* **Wallets show the app as unverified.** `chit.ansht.in` serves no app link file (`/.well-known/assetlinks.json`), on purpose: the devnet APK is signed with the template test key, which is public, so a file naming that key would vouch for a build made by anyone. A wallet's approval screen therefore says the app's identity is not verified.
+* **Hosting your own table is switched off in the devnet build**, behind the same switch as Seeker-verified circles (`features.seekerCircles`). Read from the code, not run: the service pays out only the tables it organises (`for_service` in `services/chitd/src/scheduler.rs`), and no screen of the app sends the payouts of the two bots, so a member who hosted a table could not empty its vault, close the circle and take its rent back. `scripts/devnet-e2e.mjs --journey own` sends that payment itself, and has only been run as a dry run. The one passing run of this path was local, on 13 Dec 2026, on the five-seat terms of that day.
 * **No push.** Firebase is not configured, `features.push` is off, and the push routes are not deployed.
 * **Seeker-verified circles are switched off in the devnet build.** Test-token tables make no Seeker check and write no repayment record. Nobody has attested a Genesis Token on a cluster.
 * **Bids are hidden by commit and reveal on devnet, not by a TEE.** A bid is a hash until the last quarter of the round, then public, and a bidder can decline to reveal after seeing others reveal. The private rollup path, where no wallet can read the book, was shown only on a local rollup: there the run read results from the rollup's own port, which the real private rollup keeps inside a TEE, so that the operator cannot read the book is unshown.

@@ -23,6 +23,7 @@ import {
   serviceLine,
   STAGE,
   useCircles,
+  useCircleView,
   useService,
   utc,
 } from '../../lib/readonly.web.tsx'
@@ -76,6 +77,9 @@ export default function Home() {
   const now = useNow()
   const service = useService()
   const circles = useCircles()
+  // Listing every circle of the program takes a public RPC several seconds. The service names its open table at
+  // once, so that one is read by its address and shown while the list is on its way.
+  const first = useCircleView(circles.isPending ? (service.data?.table ?? null) : null).data
   const recent = service.data?.host?.recent ?? []
   return (
     <ScrollView style={ui.screen} contentContainerStyle={ui.content}>
@@ -96,7 +100,12 @@ export default function Home() {
         Circles on devnet now
       </Text>
       {circles.isPending ? (
-        <Text style={ui.muted}>Reading Solana devnet…</Text>
+        <>
+          {first && <CircleLink view={first} service={service.data} now={now} />}
+          <Text style={ui.muted}>
+            {first ? 'Reading the other circles on Solana devnet…' : 'Reading Solana devnet…'}
+          </Text>
+        </>
       ) : circles.isError ? (
         <View style={[ui.card, { gap: 10 }]}>
           <Text style={ui.error}>Could not read Solana devnet.</Text>
@@ -144,8 +153,10 @@ export default function Home() {
           are bid from the phone.
         </Text>
         <Text style={ui.muted}>
-          The devnet build, Chit Devnet, is built from this project’s source. It is not a public download yet.
+          Builds are published on the project’s releases page. Look there for chit-devnet-arm64.apk: that file is the
+          devnet app. A file named chit-practice-arm64.apk is the earlier simulation, which does not talk to devnet.
         </Text>
+        <Out href={sourceUrl + '/releases'}>Android builds on GitHub</Out>
         <Out href={sourceUrl}>Source and Android build workflow</Out>
       </View>
 

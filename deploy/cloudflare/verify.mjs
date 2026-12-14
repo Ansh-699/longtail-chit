@@ -98,15 +98,26 @@ try {
     await page.goto(origin + "/record", {waitUntil: "domcontentloaded"});
     await page.getByRole("heading", {name: "Repayment records"}).waitFor();
 
-    // The simulation is the tutorial now, and says what it is.
-    const moved = await page.request.get(origin + "/practice", {maxRedirects: 0});
-    assert.deepEqual([moved.status(), moved.headers().location], [302, origin + "/tutorial"]);
+    // The simulation is the tutorial now, and says what it is. Its two old addresses move to it.
+    for (const old of ["/practice", "/join"]) {
+      const moved = await page.request.get(origin + old, {maxRedirects: 0});
+      assert.deepEqual([old, moved.status(), moved.headers().location], [old, 302, origin + "/tutorial"]);
+    }
     await page.goto(origin + "/practice", {waitUntil: "domcontentloaded"});
     assert.equal(new URL(page.url()).pathname, "/tutorial");
     await text(/Tutorial · simulated on this device · nothing is sent to Solana/);
     await honest("the tutorial");
 
-    for (const path of ["/.env", "/settings", "/join", "/create"]) assert.equal((await page.request.get(origin + path)).status(), 404, path);
+    // An address the website does not have answers 404 with a page that leads home. No app link file is served:
+    // the devnet APK is signed with the template test key.
+    for (const path of ["/.env", "/settings", "/create", "/.well-known/assetlinks.json"]) {
+      const absent = await page.request.get(origin + path);
+      assert.equal(absent.status(), 404, path);
+      assert.match(await absent.text(), /<a href="\/">Chit on Solana devnet<\/a>/, path);
+    }
+    // The icon a wallet shows beside the app's name when it asks to connect.
+    const icon = await page.request.get(origin + "/favicon.png");
+    assert.deepEqual([icon.status(), icon.headers()["content-type"]], [200, "image/png"]);
     assert.equal((await page.request.post(origin + "/")).status(), 405);
     // The page read the service and a devnet RPC itself, from the browser.
     assert(asked.has("https://api.ansht.in"), "the page did not ask Chit's devnet service");

@@ -122,11 +122,13 @@ function Card({ address }: { address: Address }) {
   )
 }
 
-/** What the wallet holds on devnet, and the faucet while that is less than a seat at the table costs. */
-function Funds({ owner }: { owner: Address }) {
+/**
+ * What the wallet holds on devnet, and the faucet while that is less than a seat at the table costs.
+ * `note` is the last thing that happened to the funds, one line: a return replaces "Test funds sent".
+ */
+function Funds({ owner, note, setNote }: { owner: Address; note: string; setNote: (note: string) => void }) {
   const app = useApp()
   const funds = useFunds()
-  const [note, setNote] = useState('')
   const ask = async () => {
     setNote('')
     const drip = await app.worker.faucet(owner)
@@ -282,7 +284,8 @@ export default function Circles() {
   const funds = useFunds()
   const log = useLog()
   const [scan, setScan] = useState('')
-  const [returned, setReturned] = useState(false)
+  // The last thing that happened to a wallet's test funds, kept with the wallet it happened to.
+  const [fundsNote, setFundsNote] = useState({ owner: '', text: '' })
   const page = useRef<React.ComponentRef<typeof ScrollView>>(null)
   const router = useRouter()
   const holds = !!funds.data && (funds.data.lamports > 0n || funds.data.tokens > 0n)
@@ -303,12 +306,11 @@ export default function Circles() {
           <Button label="Connect wallet" disabled={!!busy} onPress={() => void login()} />
         </View>
       ) : (
-        <Funds owner={wallet.address} />
-      )}
-      {returned && (
-        <Text accessibilityLiveRegion="polite" style={[ui.text, { marginBottom: 14 }]}>
-          Test funds returned
-        </Text>
+        <Funds
+          owner={wallet.address}
+          note={fundsNote.owner === wallet.address ? fundsNote.text : ''}
+          setNote={(text) => setFundsNote({ owner: wallet.address, text })}
+        />
       )}
       <OpenTable />
       {wallet && (
@@ -336,7 +338,7 @@ export default function Circles() {
             <ReturnFunds
               owner={wallet.address}
               onDone={() => {
-                setReturned(true)
+                setFundsNote({ owner: wallet.address, text: 'Test funds returned' })
                 // The confirmation is at the top of the page and the button that asked for it at the bottom.
                 page.current?.scrollTo({ y: 0, animated: true })
               }}
@@ -351,7 +353,10 @@ export default function Circles() {
           label="How a circle works (simulated tutorial)"
           onPress={() => router.push('/tutorial' as never)}
         />
-        {wallet && <Button quiet label="Host your own table" onPress={() => router.push('/practice' as never)} />}
+        {/* Off with the other circles the service does not host: the app cannot pay the bots of a table it hosts (practice.tsx). */}
+        {wallet && extra.features.seekerCircles && (
+          <Button quiet label="Host your own table" onPress={() => router.push('/practice' as never)} />
+        )}
         {wallet && (
           <Button
             quiet

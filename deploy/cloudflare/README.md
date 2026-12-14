@@ -24,9 +24,11 @@ All four origins accept requests from this website (checked on 14 Dec 2026 with 
 | `/circle/<address>` | One circle, read-only |
 | `/record` | The record lookup on its own page |
 | `/tutorial` | The simulated circle. It runs in the browser, keeps its state in the browser's storage and says on the page that nothing is sent to Solana |
-| `/practice` | Redirects to `/tutorial` |
+| `/practice`, `/join` | Redirect to `/tutorial`. They were the simulation's two addresses when it was the whole site |
+| `/favicon.png` | The icon a wallet shows beside the app's name when the Android app asks to connect |
+| anything else | 404, with a page that says the address does not exist and links to `/` and `/tutorial` |
 
-The app's wallet screens (`/join`, `/create`, `/settings`) are not part of the website and answer 404. `site.mjs` holds this table and the policy; `worker.mjs` adds the two `/v1` routes.
+The app's wallet screens (`/create`, `/settings`, `/plan`) are not part of the website and answer that 404. No app link file (`/.well-known/assetlinks.json`) is served: the devnet APK is signed with the template test key, which is public. `site.mjs` holds this table and the policy; `worker.mjs` adds the two `/v1` routes.
 
 ## Live prices
 
@@ -77,7 +79,7 @@ Two checks run on that build, both in headless Chrome. From the repository root:
 WEB_DIR=deploy/cloudflare/public pnpm test:browser
 ```
 
-answers the service, the RPC and the rollup from canned replies and checks the empty state, a forming table and its page, the second RPC, record lookups and the tutorial link, under this Worker's page rules and policy. Then, with the build served locally,
+answers the service, the RPC and the rollup from canned replies and checks the empty state, a forming table and its page, the open table drawn before the listing of every circle answers, the second RPC, record lookups, the tutorial link and the not-found page, under this Worker's page rules and policy. Then, with the build served locally,
 
 ```sh
 node mobile/web/serve.mjs 8799 deploy/cloudflare/public &

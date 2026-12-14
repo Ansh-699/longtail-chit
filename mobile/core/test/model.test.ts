@@ -200,6 +200,28 @@ it("gates draws, refunds, settlement and recovery at program boundaries", () => 
   expect(actions(edit({status:STATUS.closed, flags:CONSTANTS.circleFlags.practice}),opens).record).toBe(false);
 });
 
+it("tells a member who sends each of a circle's own steps, and leaves a stalled circle its button", () => {
+  const forming = edit({status:STATUS.forming, seats:3, seatsMax:3, fillDeadline:BigInt(opens)});
+  const wait = (c: Circle, t: number, hosted: boolean, l: typeof live | null = live) => model.memberWait({...model.roundActions(c,l,t,member1), drawn: model.stageOf(c,t) === "drawn"}, hosted);
+  // A full table: the service draws and starts the one it hosts; anyone else's waits for its organiser.
+  expect(wait(forming, opens, true)).toBe("Chit’s devnet service draws the order and starts the circle, usually within a minute.");
+  expect(wait(edit({status:STATUS.drawn}), opens, true)).toBe(wait(forming, opens, true));
+  expect(wait(forming, opens, false)).toBe("The organiser draws the order and starts the circle.");
+  expect(wait(edit({status:STATUS.forming, seats:2, seatsMax:3, fillDeadline:BigInt(opens)}), opens, true)).toBeNull();
+  // The rollup steps are the service's and the crank's at any circle.
+  for (const hosted of [true, false]) {
+    expect(wait(circle, opens, hosted, null)).toBe("Chit’s devnet service opens the round’s accounts, usually within a minute.");
+    expect(wait(circle, opens - 1, hosted)).toBeNull();
+    expect(wait(circle, opens, hosted)).toBe("The next round opens by itself, usually within 10 seconds. Chit’s devnet service steps in if it is 20 seconds late.");
+    expect(wait(edit({phase:PHASE.open, roundOpenAt:BigInt(opens)}), opens + 400, hosted)).toMatch(/^This round settles by itself, usually within 10 seconds\./);
+    // Late by a whole period and a day: no line, the page keeps "Close stalled circle" for everyone.
+    expect(wait(circle, opens + CONSTANTS.minStall, hosted)).toBeNull();
+  }
+  expect(wait(edit({phase:PHASE.done}), opens, true)).toBe("Chit’s devnet service finishes the circle and pays every seat on Solana, usually within a minute.");
+  expect(wait(edit({phase:PHASE.done}), opens, false)).toBe("Chit’s devnet service finishes the circle. Then collect your payout here.");
+  expect(wait(edit({status:STATUS.closed}), opens, true)).toBeNull();
+});
+
 it("charges the exact late fee even after topping up, and only reminds ahead of a future action", () => {
   const open = edit({phase:PHASE.open,roundOpenAt:BigInt(opens),lateBps:500,onTime:100n});
   const current={...live,round:2,due:1_000_001n};

@@ -68,6 +68,8 @@ const world = {
   l1: new Map(),
   /** The first RPC refuses everything (429), so the second is asked. */
   firstRpcDown: false,
+  /** A promise that holds every listing of the program's accounts (getProgramAccounts) until it resolves; null: answered at once. */
+  listing: null,
   asked: { [SERVICE]: 0, [L1]: 0, [L1_FALLBACK]: 0, [ROLLUP]: 0 },
 };
 world.l1.set(await chit.recordPda(PROGRAM, recorded), { owner: PROGRAM, bytes: chit.fromHex(fixture.samples.record.hex) });
@@ -114,7 +116,7 @@ try {
 
   const cors = { "access-control-allow-origin": "*" };
   const json = (route, body, status = 200) => route.fulfill({ status, headers: cors, contentType: "application/json", body: JSON.stringify(body) });
-  await page.route("**/*", (route) => {
+  await page.route("**/*", async (route) => {
     const request = route.request();
     const url = request.url().replace(/\/$/, "");
     if (new URL(url).origin === new URL(site).origin) return route.continue();
@@ -125,6 +127,7 @@ try {
     if (url === L1 || url === L1_FALLBACK || url === ROLLUP) {
       world.asked[url]++;
       if (url === L1 && world.firstRpcDown) return json(route, { error: "rate limited" }, 429);
+      if (request.postDataJSON().method === "getProgramAccounts") await world.listing;
       // The rollup holds nothing here: no circle is delegated, and no reference price is posted.
       return json(route, rpc(url === ROLLUP ? new Map() : world.l1, request.postDataJSON()));
     }
@@ -152,7 +155,9 @@ try {
   await text("No circles on Solana devnet right now.");
   await text("No hosted table has finished yet.");
   await text(/This website is read-only\./);
-  await text(/It is not a public download yet\./);
+  //    Where the Android builds are, and which file is which: true before a devnet build is published and after.
+  await text(/Look there for chit-devnet-arm64\.apk: that file is the devnet app\./);
+  assert.equal(await page.getByRole("link", { name: "Android builds on GitHub" }).getAttribute("href"), "https://github.com/Ansh-699/longtail-chit/releases");
   await honest("empty");
   assert(world.asked[SERVICE] > 0 && world.asked[L1] > 0 && world.asked[L1_FALLBACK] === 0, "the page read the service and the first RPC only");
 
@@ -178,6 +183,19 @@ try {
   await text("Closed 2026-12-14 10:30 UTC");
   assert.equal(await page.getByRole("link", { name: "Closing transaction on Solana Explorer" }).getAttribute("href"), `https://explorer.solana.com/tx/${CLOSE_SIGNATURE}?cluster=devnet`);
   await honest("table");
+
+  //    The open table is on the page before the listing of every circle answers: the service names it,
+  //    and it is read by its address. A public RPC takes several seconds over the listing.
+  let answer;
+  world.listing = new Promise((resolve) => (answer = resolve));
+  await page.reload();
+  await card.waitFor();
+  await text("Reading the other circles on Solana devnet…");
+  await text("Open table · join it from the Android app");
+  answer();
+  world.listing = null;
+  await page.getByText("Reading the other circles on Solana devnet…").waitFor({ state: "detached" });
+  assert.equal(await card.count(), 1, "the table is listed once after the listing answered");
 
   //    Its page: the seats and the rounds, read-only.
   await card.click();
@@ -222,21 +240,33 @@ try {
   await text(/^No repayment record for /);
   await honest("record-page");
 
-  // 5. The tutorial: the old address moves to it, and it says it is simulated.
-  const moved = await page.request.get(site + "/practice", { maxRedirects: 0 });
-  assert.deepEqual([moved.status(), moved.headers().location], [302, site + "/tutorial"]);
+  // 5. The tutorial: the old addresses move to it, and it says it is simulated.
+  for (const old of ["/practice", "/join"]) {
+    const moved = await page.request.get(site + old, { maxRedirects: 0 });
+    assert.deepEqual([old, moved.status(), moved.headers().location], [old, 302, site + "/tutorial"]);
+  }
   await page.goto(site);
   await page.getByRole("button", { name: "How a circle works (simulated tutorial)", exact: true }).click();
   await page.waitForURL(site + "/tutorial");
   await text(/Tutorial · simulated on this device · nothing is sent to Solana/);
+  //    A bid on devnet is hidden by commit and reveal, so the tutorial does not call it private.
+  await text("Bid sealed until the reveal");
+  assert(!/\bprivate\b/i.test(await page.locator("body").innerText()), "the tutorial calls something private");
   await honest("tutorial");
 
-  // 6. Pages the website does not have, and writes it does not take.
-  for (const path of ["/settings", "/join", "/create", "/.env"]) assert.equal((await page.request.get(site + path)).status(), 404, path);
+  // 6. Pages the website does not have: each answers 404 with a page that says so and leads home. And writes it does not take.
+  for (const path of ["/settings", "/create", "/plan", "/.env"]) assert.equal((await page.request.get(site + path)).status(), 404, path);
+  const absent = await page.goto(site + "/settings");
+  assert.equal(absent.status(), 404);
+  await page.getByRole("heading", { name: "This page does not exist" }).waitFor();
+  await honest("not-found");
+  await page.getByRole("link", { name: "Chit on Solana devnet" }).click();
+  await page.waitForURL(site + "/");
+  await page.getByRole("heading", { name: "Chit on Solana devnet" }).waitFor();
   assert.equal((await page.request.post(site + "/")).status(), 405);
 
   assert.deepEqual(errors, []);
-  console.log("Chit's website passed at 390px against canned devnet replies: empty state, service down, one forming table and its page, the second RPC, record lookups, the tutorial link, and no sample data or wallet anywhere.");
+  console.log("Chit's website passed at 390px against canned devnet replies: empty state, service down, one forming table and its page, the open table drawn before the listing answers, the second RPC, record lookups, the tutorial link, the not-found page, and no sample data or wallet anywhere.");
 } finally {
   server?.kill();
   await browser?.close();

@@ -2,7 +2,7 @@
   "name": "chit-mobile",
   "version": "0.1.0",
   "private": true,
-  "description": "Chit for Android (Seeker): savings circles with sealed-bid rounds. Started from Solana Mobile's expo-kit-pinocchio template (solana-mobile/templates 44efac7), Privy login wiring from sample-expo-kit-privy.",
+  "description": "Chit for Android (Seeker): savings circles with sealed-bid rounds. Built on Solana Mobile's expo-kit-pinocchio template (solana-mobile/templates 44efac7), Privy login wiring from sample-expo-kit-privy.",
   "main": "./index.js",
   "scripts": {
     "android": "expo run:android",

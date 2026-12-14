@@ -7,7 +7,7 @@ import { ScrollView, Text, View } from 'react-native'
 
 import { useApp, useFunds, useNow } from '../lib/app.tsx'
 import { Attribution, Button, Status } from '../lib/parts.tsx'
-import { chainConfig } from '../lib/platform.ts'
+import { chainConfig, extra } from '../lib/platform.ts'
 import { ui } from '../lib/theme.ts'
 import { createSteps, joinDeposit, practiceTerms, TABLE } from '../../core/chain.ts'
 import { estimate, sol, tableLine, TEST_TABLE_NOTE, units } from '../../core/model.ts'
@@ -15,7 +15,21 @@ import { estimate, sol, tableLine, TEST_TABLE_NOTE, units } from '../../core/mod
 /** A circle's rent and prefund, which come back when it is closed, and the fees on top: what the organiser's wallet must hold. */
 const HOST_LAMPORTS = 90_000_000n
 
-export default function HostTable() {
+export default function HostOwnTable() {
+  // Off with the other circles the service does not host (`features.seekerCircles`). The service pays out only the
+  // tables it organises, and no screen sends `pay` for the two bots: their test tokens would stay in
+  // the vault and `close_circle` would refuse to return the rent this screen promises back.
+  if (!extra.features.seekerCircles)
+    return (
+      <View style={[ui.screen, { gap: 12 }]}>
+        <Text style={ui.title}>Hosting your own table is switched off in this devnet build</Text>
+        <Text style={ui.text}>Join the open table from the home screen. Chit’s devnet service hosts it.</Text>
+      </View>
+    )
+  return <HostTable />
+}
+
+function HostTable() {
   const app = useApp()
   const router = useRouter()
   const now = useNow()

@@ -287,6 +287,12 @@ export default function Join() {
       </View>
       <View style={[ui.card, { gap: 10 }]}>
         <Text style={ui.title}>Member terms</Text>
+        {due !== null && (
+          <Text style={ui.text}>
+            Each round is {units(c.contributionUnits)} {unit.code}, paid in {token} at CoinGecko’s price when the round
+            opens. Now that is about {units(due)} {token}.
+          </Text>
+        )}
         <Text style={ui.text}>
           Stake of {units(c.stake)} {token}, returned at the end unless used for a shortfall.
         </Text>

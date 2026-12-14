@@ -34,7 +34,7 @@ export const readOnly = true
 /** The website always has its deployment: it ships with `app.json`. */
 export const configured = true
 
-/** Where the app's source and its Android build workflow are. The devnet APK is not a public download yet. */
+/** Where the app's source and its Android build workflow are. Its releases page lists the published builds. */
 export const sourceUrl = 'https://github.com/Ansh-699/longtail-chit'
 
 const optional = (value: string): Address | null => (value ? address(value) : null)

@@ -71,7 +71,21 @@ export function usePracticeRates(now: number, round: number | null) {
   return { slot, choose, rate, asOf: snapshot?.asOf, loading, reload: () => refresh(retry + 1) }
 }
 
-export function PracticeRates({ setup, rates }: { setup: Setup; rates: ReturnType<typeof usePracticeRates> }) {
+/**
+ * The rates card of the planner and of the tutorial. `unit` is what the caller counts in ("USDC" in the planner),
+ * and `offline` what it adds when no rate is fresh.
+ */
+export function PracticeRates({
+  setup,
+  rates,
+  unit,
+  offline,
+}: {
+  setup: Setup
+  rates: ReturnType<typeof usePracticeRates>
+  unit: string
+  offline?: string
+}) {
   const { slot, choose, rate, asOf, loading, reload } = rates
   const due = BigInt(setup.credits) * 1_000_000n
   return (
@@ -85,11 +99,15 @@ export function PracticeRates({ setup, rates }: { setup: Setup; rates: ReturnTyp
         <>
           <View style={ui.row}>
             <View>
-              <Text style={ui.muted}>Per person · {setup.credits} credits</Text>
+              <Text style={ui.muted}>
+                Per person · {setup.credits} {unit}
+              </Text>
               <Text style={ui.number}>{equivalent(due, rate)}</Text>
             </View>
             <View>
-              <Text style={ui.muted}>Pot · {setup.credits * setup.seats} credits</Text>
+              <Text style={ui.muted}>
+                Pot · {setup.credits * setup.seats} {unit}
+              </Text>
               <Text style={ui.number}>{equivalent(potOf(setup), rate)}</Text>
             </View>
           </View>
@@ -102,7 +120,7 @@ export function PracticeRates({ setup, rates }: { setup: Setup; rates: ReturnTyp
       ) : (
         <>
           <Text accessibilityLiveRegion="polite" style={ui.muted}>
-            Live rates unavailable. You can still practice with credits.
+            Live rates unavailable.{offline ? ' ' + offline : ''}
           </Text>
           <Button quiet label="Retry rates" onPress={reload} />
         </>
