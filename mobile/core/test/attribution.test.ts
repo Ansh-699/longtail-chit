@@ -23,7 +23,9 @@ const PRICES = /\b(dueNow|dueText|usdcPerUnit|bidPanel|balanceOf|circleCard)\b|\
 /** On-chain pool and token data, from the Worker's token check. */
 const ONCHAIN = /\.token\(/;
 /** Screens that show no price at all. */
-const NO_PRICES = ["src/app/_layout.tsx", "src/app/(tabs)/_layout.tsx", "src/app/(tabs)/record.tsx", "src/app/practice.tsx"];
+const NO_PRICES = ["src/app/_layout.tsx", "src/app/(tabs)/_layout.tsx", "src/app/(tabs)/record.tsx"];
+/** Screens whose only prices are on a shared panel that carries the credit itself. */
+const PANELS: Record<string, string> = { "src/app/plan.tsx": "<PracticeRates ", "src/app/tutorial.tsx": "<PracticeCircle " };
 
 describe("attribution", () => {
   it("names CoinGecko and GeckoTerminal as their terms ask, with links", () => {
@@ -44,14 +46,20 @@ describe("attribution", () => {
         expect(text, `${path} is listed as showing no prices`).not.toMatch(PRICES);
         continue;
       }
+      if (PANELS[path]) {
+        expect(text, `${path} is listed as showing prices only on a shared panel`).not.toMatch(PRICES);
+        expect(text, `${path} no longer renders its panel`).toContain(PANELS[path]);
+        continue;
+      }
       expect(text, `${path} shows prices without <Attribution />`).toMatch(/<Attribution\b/);
       if (ONCHAIN.test(text)) expect(text, `${path} shows on-chain data without GeckoTerminal`).toMatch(/<Attribution onchain/);
     }
   });
 
-  it("credits CoinGecko on the shared practice rates panel", () => {
+  it("credits CoinGecko on the shared rates panel and on the planner's budget check", () => {
     expect(source("src/lib/PracticeCircle.tsx")).toContain("<PracticeRates ");
     expect(source("src/lib/PracticeRates.tsx")).toContain("<Attribution />");
+    expect(source("src/lib/WalletPlan.tsx")).toContain("<Attribution />");
   });
 
   it("is on the home screen widget, which shows the next contribution", () => {

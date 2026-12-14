@@ -93,6 +93,8 @@ export interface PendingBid {
   discountBps: number;
   /** Hex, 32 bytes, for a commit and reveal circle; null for a plain bid in a sealed book. */
   salt: string | null;
+  /** Set once `reveal_bid` for this bid was confirmed, so a restart neither reveals again nor forgets that it did. */
+  revealed?: boolean;
 }
 
 const bidKey = (circle: string, owner: Address) => `chit.bid.${owner}.${circle}`;

@@ -27,6 +27,12 @@ export interface Rpcs {
   l1: Rpc<SolanaRpcApi>;
   /** The rollup; the same endpoint as `l1` in local mode. */
   rollup: Rpc<SolanaRpcApi>;
+  /**
+   * The endpoint the phone wallet sends through, when it is not `l1`. A
+   * wallet submits a transaction once, with the slot the app read the
+   * blockhash at as its minimum, so `run` reads both there (`forWalletSend`).
+   */
+  wallet?: Rpc<SolanaRpcApi>;
 }
 
 export interface CircleView {
@@ -364,14 +370,45 @@ export interface Signers {
   session: SigningWallet;
 }
 
-/** Sends the steps in order; a failure stops the rest and says why in the program's words. */
+/**
+ * `rpc` for a transaction the phone wallet sends itself: the blockhash, and
+ * the slot the wallet must not send before, come from `walletRpc` (where the
+ * wallet sends) at `confirmed`, so the hash is as young as that endpoint has
+ * and the slot is one it has reached. Everything else, the wait for the
+ * confirmation included, stays on `rpc`.
+ */
+export function forWalletSend(rpc: Rpcs["l1"], walletRpc: Rpcs["l1"]): Rpcs["l1"] {
+  return new Proxy(rpc, { get: (target, name) => (name === "getLatestBlockhash" ? () => walletRpc.getLatestBlockhash({ commitment: "confirmed" }) : Reflect.get(target, name)) });
+}
+
+/**
+ * True when the wallet signed and nothing reached the cluster: Mobile Wallet
+ * Adapter's "not submitted" (-4), and "invalid payloads" (-2), which is what
+ * Solana Mobile's Fake Wallet answers when its RPC refuses a transaction.
+ */
+export const notSubmitted = (error: unknown): boolean => [-4, -2].includes((error as { code?: unknown } | null)?.code as number);
+
+/**
+ * Sends the steps in order; a failure stops the rest and says why in the
+ * program's words. A Solana step the wallet says it could not submit is
+ * built again, with a new blockhash, and offered to the wallet once more.
+ */
 export async function run(rpcs: Rpcs, config: ChainConfig, signers: Signers, steps: Step[], onStep?: (step: Step, index: number) => void): Promise<Executed[]> {
   const done: Executed[] = [];
+  const l1 = rpcs.wallet ? forWalletSend(rpcs.l1, rpcs.wallet) : rpcs.l1;
   for (const [index, step] of steps.entries()) {
     onStep?.(step, index);
     const rollup = step.layer === "rollup" && inRollup(config);
     const options = { chain: config.cluster, explain: chit.explain };
-    done.push(await (rollup ? execute(rpcs.rollup, signers.session, step.instructions, options) : sendWithWallet(rpcs.l1, sender(signers.wallet), step.instructions, { ...options, signOnly: signers.wallet.signOnly })));
+    const viaWallet = () => sendWithWallet(l1, sender(signers.wallet), step.instructions, { ...options, signOnly: signers.wallet.signOnly });
+    done.push(
+      await (rollup
+        ? execute(rpcs.rollup, signers.session, step.instructions, options)
+        : viaWallet().catch((error) => {
+            if (!notSubmitted(error)) throw error;
+            return viaWallet();
+          })),
+    );
   }
   return done;
 }
@@ -578,4 +615,43 @@ export async function returnFundsStep(rpc: Rpcs["l1"], config: ChainConfig, a: {
   const tokens = token?.amount ?? 0n;
   const instructions = await returnFundsInstructions(config, { wallet: a.wallet, faucet: a.faucet, sweepTo: a.sweepTo, receipts, sessions, tokens: token ? tokens : null, lamports });
   return { step: { layer: "l1", label: "Return test funds", instructions }, reason: null, lamports, tokens, receipts, sessions };
+}
+
+/** Most circles `listCircles` reads. */
+export const LIST_MAX = 10;
+
+/**
+ * The circles on the cluster now, for a screen that lists them without a
+ * wallet (the web): every account with a circle's size and tag that the
+ * program owns, or the delegation program while a circle runs in the
+ * rollup, each read with `readCircle`, which rechecks the address. At most
+ * `LIST_MAX`, running circles first. An account that cannot be read as a
+ * circle is left out. A listing that fails throws, and so does one where
+ * no account at all could be read: an RPC that is down is not "no circles".
+ */
+export async function listCircles(rpcs: Rpcs, config: ChainConfig): Promise<CircleView[]> {
+  const { size, disc } = chit.LAYOUTS.Circle;
+  const keys = async (owner: Address) => {
+    const rows = await rpcs.l1.getProgramAccounts(owner, {
+      encoding: "base64",
+      commitment: "confirmed",
+      dataSlice: { offset: 0, length: 0 },
+      filters: [{ dataSize: BigInt(size) }, { memcmp: { offset: 0n, bytes: btoa(disc) as never, encoding: "base64" } }],
+    }).send();
+    return rows.filter((row) => row.account.owner === owner).map((row) => row.pubkey);
+  };
+  const found = [...(await keys(DELEGATION_PROGRAM_ID)), ...(await keys(config.program))].slice(0, LIST_MAX);
+  const views: CircleView[] = [];
+  let failed: unknown = null;
+  // One at a time: public RPCs limit bursts, and a list is at most ten circles.
+  for (const key of found) {
+    try {
+      const view = await readCircle(rpcs, config, key, null);
+      if (view) views.push(view);
+    } catch (error) {
+      failed = error;
+    }
+  }
+  if (failed !== null && views.length === 0) throw failed;
+  return views;
 }

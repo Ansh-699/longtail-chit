@@ -1,52 +1,26 @@
 /** Settings: the wallet, one-tap grants and push messages. */
 import { useQuery } from '@tanstack/react-query'
-import { useRouter } from 'expo-router'
 import React, { useState } from 'react'
 import { ScrollView, Text, View } from 'react-native'
 
 import { useApp, useNow } from '../../lib/app.tsx'
 import { Attribution, Button, short, Status } from '../../lib/parts.tsx'
-import { chainConfig, extra, l1, previewOnly } from '../../lib/platform.ts'
+import { chainConfig, extra, l1 } from '../../lib/platform.ts'
 import { ui } from '../../lib/theme.ts'
 import { countdown } from '../../../core/model.ts'
 import { walletGrants } from '../../../core/chain.ts'
 
 export default function Settings() {
   const { wallet, session, login, logout, turnOnPush, attempt, busy, revoke } = useApp()
-  const router = useRouter()
   const now = useNow()
   const [push, setPush] = useState('')
   const grants = useQuery({
     queryKey: ['grants', wallet?.address, session?.key.address],
-    enabled: !!wallet && !previewOnly,
+    enabled: !!wallet,
     queryFn: () => walletGrants(l1, chainConfig.program, wallet!.address),
     retry: false,
   })
   const current = grants.data?.some((g) => g.key === session?.key.address && g.expiresAt > BigInt(now))
-  if (previewOnly)
-    return (
-      <ScrollView style={ui.screen} contentContainerStyle={ui.content}>
-        <View style={ui.hero}>
-          <Text style={ui.light}>Device mode</Text>
-          <Text style={ui.figure}>Practice circles</Text>
-          <Text style={ui.light}>
-            The sample wallet and record are read-only. This browser saves your practice rounds and display currency.
-          </Text>
-        </View>
-        <View style={[ui.card, { gap: 12 }]}>
-          <Text style={ui.title}>Practice settings</Text>
-          <Text style={ui.text}>
-            Choose the number of seats, contribution and payout order, or enter a friend’s code. An existing game
-            resumes first.
-          </Text>
-          <Button label="Open practice" onPress={() => router.push('/create' as never)} />
-        </View>
-        <Text style={ui.muted}>
-          A configured Android build adds wallet sign-in, one-tap keys, home screen widgets and round reminders.
-        </Text>
-        <Attribution />
-      </ScrollView>
-    )
   return (
     <ScrollView style={ui.screen} contentContainerStyle={ui.content}>
       <Status />
@@ -68,8 +42,8 @@ export default function Settings() {
         <View style={[ui.card, { gap: 10 }]}>
           <Text style={ui.title}>One-tap keys</Text>
           <Text style={ui.text}>
-            These keys can pay dues, bid and request withdrawals to your own wallet. Revoke a key on Solana to stop its
-            use and recover its rent.
+            A key lasts 24 hours and lives on this phone. It can pay your contributions, bid, and withdraw to your own
+            token account, and nothing else. Revoke a key on Solana to stop its use and recover its rent.
           </Text>
           {grants.isError ? (
             <Text style={ui.error}>Could not check the current grants.</Text>
@@ -109,19 +83,28 @@ export default function Settings() {
       )}
       <View style={[ui.card, { gap: 10 }]}>
         <Text style={ui.title}>Notifications</Text>
-        <Text style={ui.text}>Round opened, balance short, you won, a dividend arrived.</Text>
-        <Button
-          label="Turn on notifications"
-          quiet
-          disabled={!current || grants.isError || !!busy}
-          onPress={() =>
-            attempt(async () =>
-              setPush((await turnOnPush()) ? 'On for this phone.' : 'Not allowed in system settings.'),
-            )
-          }
-        />
-        {push && current && <Text style={ui.muted}>{push}</Text>}
-        {!current && <Text style={ui.muted}>An active one-tap key registers this phone.</Text>}
+        {extra.features.push ? (
+          <>
+            <Text style={ui.text}>Round opened, balance short, you won, a dividend arrived.</Text>
+            <Button
+              label="Turn on notifications"
+              quiet
+              disabled={!current || grants.isError || !!busy}
+              onPress={() =>
+                attempt(async () =>
+                  setPush((await turnOnPush()) ? 'On for this phone.' : 'Not allowed in system settings.'),
+                )
+              }
+            />
+            {push && current && <Text style={ui.muted}>{push}</Text>}
+            {!current && <Text style={ui.muted}>An active one-tap key registers this phone.</Text>}
+          </>
+        ) : (
+          <Text style={ui.text}>
+            Push notifications are not configured in this build. A reminder you set on a circle’s page is scheduled on
+            this phone and still works.
+          </Text>
+        )}
       </View>
       <Text style={ui.muted}>
         {extra.cluster === 'solana:devnet' ? 'Devnet build' : 'Mainnet'} · unit prices from CoinGecko

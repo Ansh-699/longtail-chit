@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { faucetKey, fixture } from "./helpers.ts";
 import { unitsFrom } from "../src/coingecko.ts";
+import { DEVNET_GENESIS } from "../src/faucet.ts";
 
 const site = "https://chit.ansht.in/v1/units";
 const env = { COINGECKO_API_KEY: "test-server-only" };
@@ -122,11 +123,14 @@ describe("the faucet on the site Worker", () => {
       FAUCET_LEDGER: {idFromName: name => name, get: () => ({fetch: async () => Response.json(today)})},
       FAUCET_LIMIT: {limit: async () => ({success: true})},
     };
-    upstream.mockImplementation(async () => Response.json({jsonrpc: "2.0", id: 1, result: {value: [{lamports: 200_000_000, owner: "11111111111111111111111111111111", data: ["", "base64"]}, null]}}));
+    // The node says it is devnet before it is asked for the faucet's accounts.
+    upstream.mockImplementation(async (_url, init) => Response.json({jsonrpc: "2.0", id: 1, result: JSON.parse(init.body).method === "getGenesisHash"
+      ? DEVNET_GENESIS
+      : {value: [{lamports: 200_000_000, owner: "11111111111111111111111111111111", data: ["", "base64"]}, null]}}));
     const reply = await faucet("GET", config);
     expect([reply.status, reply.headers.get("cache-control"), reply.headers.get("x-content-type-options")]).toEqual([200, "public, max-age=15", "nosniff"]);
     expect(await reply.json()).toEqual({address: key.address, lamports: 200_000_000, tokens: 0, dripsToday: 3, dailyCap: 10});
-    expect(upstream.mock.calls[0][0]).toBe(config.HELIUS_RPC_URL);
+    expect(upstream.mock.calls.map(([url, init]) => [url, JSON.parse(init.body).method])).toEqual([[config.HELIUS_RPC_URL, "getGenesisHash"], [config.HELIUS_RPC_URL, "getMultipleAccounts"]]);
 
     const refused = await post(config, "not-an-address");
     expect([refused.status, await refused.json()]).toEqual([400, {error: "That is not a Solana wallet address."}]);
@@ -135,5 +139,59 @@ describe("the faucet on the site Worker", () => {
       expect([other.status, other.headers.get("allow"), other.headers.get("access-control-allow-origin")]).toEqual([405, "GET, POST", null]);
     }
     expect(typeof module.FaucetLedger).toBe("function");
+  });
+});
+
+describe("the website's pages", () => {
+  const table = "Ab8S1i9WWBYvVAZthjRd75YPyGnPMZ4QN5p8UKh5JHMX";
+  let assets, page;
+  beforeEach(() => {
+    assets = {fetch: vi.fn(async asked => new Response("file " + new URL(asked.url).pathname, {headers: {"content-type": "text/html"}}))};
+    page = (path, method = "GET") => handler.fetch(new Request("https://chit.ansht.in" + path, {method}), {...env, ASSETS: assets});
+  });
+
+  it("serves the app at the root and at each of its pages, uncached, under a policy naming the four origins it may read", async () => {
+    for (const path of ["/", "/tutorial", "/record", "/record/", "/circle/" + table, "/?from=elsewhere"]) {
+      const reply = await page(path);
+      expect([path, reply.status, await reply.text()]).toEqual([path, 200, "file /index.html"]);
+      expect(reply.headers.get("cache-control")).toBe("no-store, no-transform");
+      expect(reply.headers.get("location")).toBe(null);
+      expect([reply.headers.get("x-content-type-options"), reply.headers.get("referrer-policy")]).toEqual(["nosniff", "no-referrer"]);
+      const policy = reply.headers.get("content-security-policy").split("; ");
+      // Its own origin, chitd, the two public devnet RPCs and MagicBlock's rollup. Nothing else, and no script but its own.
+      expect(policy).toContain("connect-src 'self' https://api.ansht.in https://rpc.magicblock.app https://api.devnet.solana.com https://devnet-as.magicblock.app");
+      expect(policy).toEqual(expect.arrayContaining(["default-src 'self'", "script-src 'self'", "frame-ancestors 'none'", "object-src 'none'"]));
+    }
+    expect((await page("/", "HEAD")).status).toBe(200);
+  });
+
+  it("moves the old /practice address to the tutorial, and the root no longer redirects", async () => {
+    for (const path of ["/practice", "/practice/"]) {
+      const reply = await page(path);
+      expect([reply.status, reply.headers.get("location"), reply.headers.get("cache-control")]).toEqual([302, "https://chit.ansht.in/tutorial", "no-store, no-transform"]);
+    }
+    expect(assets.fetch).not.toHaveBeenCalled();
+    expect((await page("/")).status).toBe(200);
+  });
+
+  it("has no other page: the app's wallet screens are not part of the website", async () => {
+    for (const path of ["/settings", "/join", "/create", "/plan", "/(tabs)", "/circle/not-an-address", "/circle/" + table + "/more", "/index.html", "/.env", "/metadata.json"]) {
+      expect([path, (await page(path)).status]).toEqual([path, 404]);
+    }
+    expect(assets.fetch).not.toHaveBeenCalled();
+    expect((await page("/%E0%A4%A")).status).toBe(400);
+    for (const method of ["POST", "PUT", "DELETE"]) {
+      const reply = await page("/", method);
+      expect([reply.status, reply.headers.get("allow")]).toEqual([405, "GET, HEAD"]);
+    }
+  });
+
+  it("serves the build's own files for a year", async () => {
+    for (const path of ["/_expo/static/js/web/entry-0f3a.js", "/_expo/static/css/web-9c1d.css", "/assets/assets/icon.4f2a.png", "/outfit-5.3.1.woff2", "/Outfit-OFL.txt"]) {
+      const reply = await page(path);
+      expect([reply.status, await reply.text(), reply.headers.get("cache-control")]).toEqual([200, "file " + path, "public, max-age=31536000, immutable"]);
+    }
+    expect((await page("/_expo/static/js/web/../../../.env")).status).toBe(404);
+    expect((await page("/favicon.ico")).status).toBe(204);
   });
 });

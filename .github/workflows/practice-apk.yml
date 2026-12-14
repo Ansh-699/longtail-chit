@@ -1,4 +1,4 @@
-name: Chit practice APK
+name: Chit devnet APK
 on:
   workflow_dispatch:
     inputs:
@@ -19,13 +19,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The job keeps its first name: scripts/reuse-apk.sh and the release records find it by that.
   practice:
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 80
     env:
       CI: "1"
       EXPO_NO_TELEMETRY: "1"
-      CHIT_PRACTICE_APK: "1"
+      CHIT_DEVNET_APK: "1"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -66,7 +67,7 @@ jobs:
           cd chit/mobile
           pnpm install --frozen-lockfile
           pnpm exec expo prebuild --platform android --no-install
-      - name: Bundle offline practice for ARM64 phones using the template test key
+      - name: Build the devnet app for ARM64 phones using the template test key
         if: inputs.apk_run == ''
         working-directory: chit/mobile/android
         env:
@@ -76,41 +77,74 @@ jobs:
           ./gradlew :app:assembleRelease -Pexpo.useLegacyPackaging=true -PreactNativeArchitectures=arm64-v8a \
             -Pandroid.enableMinifyInReleaseBuilds=false -Pandroid.enableShrinkResourcesInReleaseBuilds=false \
             --no-daemon --max-workers=2
-          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/chit-practice-arm64.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/chit-devnet-arm64.apk"
       - name: Verify package, signature and embedded JavaScript
         run: |
           tools=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -1)
-          "$tools/apksigner" verify --verbose chit-practice-arm64.apk
-          "$tools/aapt" dump badging chit-practice-arm64.apk > package-info
-          grep -F "package: name='in.ansht.chit.practice'" package-info
-          "$tools/aapt" dump permissions chit-practice-arm64.apk > package-permissions
-          if grep -E 'android.permission.(CAMERA|POST_NOTIFICATIONS|RECORD_AUDIO|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE)' package-permissions; then
-            echo "The practice build requested a permission it does not need."
+          "$tools/apksigner" verify --verbose chit-devnet-arm64.apk
+          "$tools/aapt" dump badging chit-devnet-arm64.apk > package-info
+          grep -F "package: name='in.ansht.chit.devnet'" package-info
+          grep -F "application-label:'Chit Devnet'" package-info
+          "$tools/aapt" dump permissions chit-devnet-arm64.apk > package-permissions
+          # The camera scans an invite and notifications carry a reminder. Nothing else is asked for.
+          if grep -E 'android.permission.(RECORD_AUDIO|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE)' package-permissions; then
+            echo "The devnet build requested a permission it does not need."
             exit 1
           fi
           python3 - <<'PYTHON'
-          import zipfile
-          with zipfile.ZipFile("chit-practice-arm64.apk") as apk:
+          import json, zipfile
+          with zipfile.ZipFile("chit-devnet-arm64.apk") as apk:
               assert apk.getinfo("lib/arm64-v8a/libreactnative.so").compress_type == zipfile.ZIP_DEFLATED
+              # The configuration the app reads at launch is the devnet one, with no bot address built in.
+              extra = json.loads(apk.read("assets/app.config"))["extra"]
+          wanted = json.load(open("chit/mobile/app.json"))["expo"]["extra"]
+          assert {name: extra.get(name) for name in wanted} == wanted, "The APK was built with another configuration"
+          assert extra["cluster"] == "solana:devnet" and extra["programId"] and "botAddresses" not in extra
           PYTHON
-          unzip -p chit-practice-arm64.apk assets/index.android.bundle > "$RUNNER_TEMP/chit.bundle"
+          unzip -p chit-devnet-arm64.apk assets/index.android.bundle > "$RUNNER_TEMP/chit.bundle"
           test -s "$RUNNER_TEMP/chit.bundle"
-          sha256sum chit-practice-arm64.apk
+          sha256sum chit-devnet-arm64.apk
       - uses: actions/upload-artifact@v4
         if: inputs.apk_run == ''
         with:
-          name: chit-practice-arm64
-          path: chit-practice-arm64.apk
+          name: chit-devnet-arm64
+          path: chit-devnet-arm64.apk
           if-no-files-found: error
           retention-days: 14
-      - name: Run the installed APK through a circle and two cold restarts
-        timeout-minutes: 12
+      - name: Run the installed APK through a devnet table and two cold restarts
+        timeout-minutes: 30
         run: bash chit/scripts/emulate-apk.sh
+      - name: Save the journey record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: journey
+          path: journey.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Save disposable emulator recording for review
-        if: github.event.repository.private
+        if: always() && github.event.repository.private
         uses: actions/upload-artifact@v4
         with:
           name: circle-review
-          path: circle.mp4
+          path: circle-*.mp4
           if-no-files-found: warn
           retention-days: 1
+
+  # Every transaction the app listed, read back from Solana devnet and the rollup through public RPC.
+  verify:
+    needs: practice
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: journey
+      - name: Check the journey's transactions on chain
+        run: node scripts/verify-journey.mjs journey.json

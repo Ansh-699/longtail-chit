@@ -4,9 +4,9 @@ import { ScrollView, Text, View } from 'react-native'
 
 import { useApp, useRecord } from '../../lib/app.tsx'
 import { Button, Status } from '../../lib/parts.tsx'
-import { previewOnly } from '../../lib/platform.ts'
+import { extra } from '../../lib/platform.ts'
 import { color, ui } from '../../lib/theme.ts'
-import { recordSummary } from '../../../core/model.ts'
+import { recordSummary, TEST_TABLE_NOTE } from '../../../core/model.ts'
 
 export default function RecordTab() {
   const { wallet, worker, signText, attempt, busy } = useApp()
@@ -45,13 +45,11 @@ export default function RecordTab() {
     <ScrollView style={ui.screen} contentContainerStyle={ui.content}>
       <Status />
       <View style={ui.hero}>
-        <Text style={[ui.light, { color: color.lime }]}>
-          {previewOnly ? 'Sample repayment history' : 'Repayment history'}
-        </Text>
+        <Text style={[ui.light, { color: color.lime }]}>Repayment history</Text>
         <Text style={ui.figure}>
           {summary.onTimeShare === null ? 'No rounds yet' : `${Math.round(summary.onTimeShare * 100)}% on time`}
         </Text>
-        <Text style={ui.light}>{summary.lines[0]}</Text>
+        <Text style={ui.light}>{record || extra.features.seekerCircles ? summary.lines[0] : 'No record yet.'}</Text>
       </View>
       {record && (
         <View style={[ui.card, { gap: 14 }]}>
@@ -72,26 +70,31 @@ export default function RecordTab() {
           <Text style={ui.muted}>Covered rounds used a stake, a held payout or a guarantee.</Text>
         </View>
       )}
-      <View style={[ui.card, { gap: 12 }]}>
-        <Text style={ui.title}>
-          {previewOnly ? 'Sample record' : summary.verified ? 'Verified Seeker' : 'Verify your Seeker'}
-        </Text>
-        <Text style={ui.text}>
-          {previewOnly
-            ? 'Practice cannot verify your Seeker or qualify you for a real circle.'
-            : summary.canJoin
+      {extra.features.seekerCircles ? (
+        <View style={[ui.card, { gap: 12 }]}>
+          <Text style={ui.title}>{summary.verified ? 'Verified Seeker' : 'Verify your Seeker'}</Text>
+          <Text style={ui.text}>
+            {summary.canJoin
               ? 'This record is eligible to join real circles.'
               : record?.defaults
                 ? 'A default on this record prevents joining real circles.'
                 : 'Real circles require a verified Seeker Genesis Token.'}
-        </Text>
-        {!previewOnly && !summary.verified && (
-          <Button disabled={!!busy} label="Verify my Seeker" onPress={() => attempt(verify)} />
-        )}
-        {!!note && <Text style={ui.muted}>{note}</Text>}
-        {!previewOnly && <Button quiet label="Refresh record" onPress={() => void refetch()} />}
-      </View>
-      <Text style={ui.muted}>Practice circles leave your record unchanged.</Text>
+          </Text>
+          {!summary.verified && <Button disabled={!!busy} label="Verify my Seeker" onPress={() => attempt(verify)} />}
+          {!!note && <Text style={ui.muted}>{note}</Text>}
+          <Button quiet label="Refresh record" onPress={() => void refetch()} />
+        </View>
+      ) : (
+        <View style={[ui.card, { gap: 12 }]}>
+          <Text style={ui.title}>Seeker-verified circles are switched off in this devnet build</Text>
+          <Text style={ui.text}>
+            This is the record Solana devnet holds for your wallet. Only a Seeker-verified circle writes to it, and this
+            build can neither verify a Seeker nor open one.
+          </Text>
+          <Button quiet label="Refresh record" onPress={() => void refetch()} />
+        </View>
+      )}
+      <Text style={ui.muted}>Test-token tables · {TEST_TABLE_NOTE}</Text>
     </ScrollView>
   )
 }

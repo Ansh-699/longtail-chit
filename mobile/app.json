@@ -11,7 +11,12 @@
     "slug": "chit",
     "version": "0.1.0",
     "android": {
-      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"],
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ],
       "package": "in.ansht.chit",
       "googleServicesFile": "./google-services.json",
       "permissions": ["CAMERA", "POST_NOTIFICATIONS"],
@@ -34,7 +39,10 @@
       "expo-router",
       "expo-secure-store",
       "expo-web-browser",
-      ["expo-camera", { "cameraPermission": "Chit uses the camera to scan a circle's QR code." }],
+      [
+        "expo-camera",
+        { "cameraPermission": "Chit uses the camera to scan a circle's QR code.", "recordAudioAndroid": false }
+      ],
       "expo-notifications",
       [
         "react-native-android-widget",
@@ -53,16 +61,21 @@
     ],
     "extra": {
       "cluster": "solana:devnet",
-      "programId": "",
-      "validator": "",
-      "l1RpcUrl": "https://api.devnet.solana.com",
-      "rollupRpcUrl": "https://devnet-tee.magicblock.app",
-      "rollupLogin": true,
-      "workerUrl": "",
-      "usdcMint": "",
-      "practiceMint": "",
+      "programId": "88bkScXT2iBrrxqXhAREdpYgS3wCRhqQ1saKTsuYZvyx",
+      "validator": "MAS1Dt9qreoRMQ14YQuhg8UTZMMzDdKhmkZMECCzk57",
+      "l1RpcUrl": "https://rpc.magicblock.app/devnet",
+      "l1RpcFallbackUrl": "https://api.devnet.solana.com",
+      "rollupRpcUrl": "https://devnet-as.magicblock.app",
+      "rollupLogin": false,
+      "workerUrl": "https://chit.ansht.in",
+      "serviceUrl": "https://api.ansht.in/chit",
+      "usdcMint": "6oa9oD8TrwzgnP5aHBphvMMUhpEYN3DRLkkbZNsdRQPW",
+      "practiceMint": "5sYiBVVjatb6gm8MukVScD91yQPWVRwo4Tjp2rSJCWwa",
+      "hostAddress": "Gch4is93GQ1RDPSFdRuVPPbXHjYcjXEipVdJd98Ch7by",
+      "faucetAddress": "7gRWhPhHRPSJkThVGtxGcvgvV4UQ9aWVuy6GMPgYL7zU",
       "privyAppId": "",
-      "privyClientId": ""
+      "privyClientId": "",
+      "features": { "seekerCircles": false, "push": false }
     }
   }
 }

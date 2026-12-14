@@ -30,16 +30,17 @@ The files were taken from the templates repository at that commit, which is what
 
 - **The phone wallet** signs and sends mainnet transactions only (creating and joining a circle, deposits, opening a session), through Mobile Wallet Adapter with `useMobileWallet()`. Its `signAndSendTransactions`, the method Mobile Wallet Adapter 2.0 requires of every wallet, signs and sends; the app then waits until the cluster confirms the signature and explains a failure in the program's words (`core/wallet.ts`, `sendWithWallet`). Only a wallet that answers that it has no such method (JSON-RPC `-32601`) is asked to sign alone (`signTransactions`), and [rollup-kit](../../rollup-kit)'s `execute` sends. The app waits for the wallet's answer until it is back in front.
 - **The session key** lives in `expo-secure-store`, is authorised once on mainnet in the same transaction as joining, and then signs every rollup transaction (paying, bidding, asking for a withdrawal) and the private rollup's login, with no wallet prompt. A withdrawal only ever pays the owner's own token account.
-- **Privy** is login only.
+- **Privy** is off in the devnet build: `extra` names no Privy app, so connecting the wallet is the whole sign-in and nothing is signed for it. `src/lib/privy-login.tsx` holds the sample's sign-in and mounts, with `PrivyProvider`, only when both Privy ids are set.
+- **The wallet's own endpoint.** A phone wallet submits a transaction once, with the slot the app read the blockhash at as its minimum. So for a transaction the wallet sends, the app reads the blockhash and that slot at `confirmed` from the cluster's public endpoint (`extra.l1RpcFallbackUrl`), where Solana Mobile's Fake Wallet sends, and waits for the confirmation on its own endpoint (`core/chain.ts` `forWalletSend`). A step the wallet reports it could not submit is offered once more with a new blockhash.
 
 ## Layout
 
 ```
-src/app/            routes: (tabs)/{index,record,settings}, circle/[id], create, join, practice, _layout
+src/app/            routes: (tabs)/{index,record,settings}, circle/[id], create, join, practice (host your own table), tutorial, plan, _layout
 src/features/       network/ (the template's network provider)
-src/lib/            app.tsx (state, the wallet, react-query reads), platform.ts, parts.tsx, theme.ts
+src/lib/            app.tsx (state, the wallet, react-query reads), platform.ts, parts.tsx, Screen.tsx, theme.ts
 src/widgets/        NextDue.tsx
-core/               the logic: chain, model, session, tee, push, wallet, worker; test/
+core/               the logic: chain, model, session, service, log, transport, tee, push, wallet, worker; test/
 demo/               the web demo's stand-ins (CHIT_DEMO=1)
 ```
 
@@ -67,16 +68,22 @@ From the repository root: `pnpm test:mobile` (the logic, on the workspace's inst
 
 From the repository root, `pnpm test:browser` verifies practice in Chrome at 320, 390 and 1280 pixels, including auctions, shared settings, draws, reload and replay. See the [browser test guide](../README.md#browser-regression-test) for options.
 
-The demo defaults to a five-seat offline auction at [/practice](http://127.0.0.1:8799/practice). Place a bid, wait one minute or settle the round immediately, then inspect each payout under **Rounds** and check **Members** for winners. Choose three or five members, 5, 10, 25 or 100 credits per member, and either an auction or a random draw. Enter `CHIT-3-25-DRAW` at [/join](http://127.0.0.1:8799/join) to try a three-round draw. A code shares the setup only. Each person plays separately with bots. Refreshing restores progress. This simulation has no network, wallet or funds. Android also opens practice when program, mint or Privy identifiers are missing.
+The demo defaults to a five-seat offline auction at [/practice](http://127.0.0.1:8799/practice). Place a bid, wait one minute or settle the round immediately, then inspect each payout under **Rounds** and check **Members** for winners. Choose three or five members, 5, 10, 25 or 100 credits per member, and either an auction or a random draw. Enter `CHIT-3-25-DRAW` at [/join](http://127.0.0.1:8799/join) to try a three-round draw. A code shares the setup only. Each person plays separately with bots. Refreshing restores progress. This simulation has no network, wallet or funds. The Android app reaches the same simulation only from its link, as `/tutorial`, under a banner that says it is simulated. A build whose `extra` lacks the program, validator, test-token mint or an endpoint shows one screen saying so, never the simulation.
 
-A connected build reads its cluster, program, validator, public endpoints, mints and Privy app and client IDs from `extra` in `app.json`. Set `rollupLogin` to match the validator. For push, `app.config.js` reads the Firebase client file from the EAS file variable `GOOGLE_SERVICES_JSON`. The widget task handler in `src/widgets/NextDue.tsx` reads the chosen schedule from secure storage and opens the app when tapped. It stores no quotes.
+The app reads its cluster, program, validator, public endpoints, mints, the service key (`hostAddress`), the faucet's address and its feature switches from `extra` in `app.json`, which holds the devnet deployment and no secret. The bots are not there: they are read from `chitd`'s `/status` when a screen needs them. `features.seekerCircles` and `features.push` are off, and the screens say so. Set `rollupLogin` to match the validator. For push, `app.config.js` reads the Firebase client file from the EAS file variable `GOOGLE_SERVICES_JSON`. The widget task handler in `src/widgets/NextDue.tsx` reads the chosen schedule from secure storage and opens the app when tapped. It stores no quotes.
 
 The app uses two local file dependencies. Keep `../clients/chit` and the built `../../rollup-kit` available when installing from `mobile/`. A cloud build must include the sibling kit or fetch its pinned revision before installing. A checkout containing only this repo lacks that dependency. See the [runbook](../docs/runbook.md) for configured practice funding.
 
-## Android practice APK
+## Android devnet APK
 
-The [practice workflow](../.github/workflows/practice-apk.yml) sets `CHIT_PRACTICE_APK=1` and builds a release variant for ARM64 phones using the template test key. GitHub Actions checks the package name, signature and embedded JavaScript. The practice package omits the contribution widget and blocks camera, microphone, notification and external storage permissions. This variant skips release minification. Download and unzip the `chit-practice-arm64` artifact from a successful run. The separate `in.ansht.chit.practice` package opens the offline savings circle. Keep this test build out of store submissions. The connected app requires its own signing key and configuration.
+The [workflow](../.github/workflows/practice-apk.yml) (it keeps its file name) sets `CHIT_DEVNET_APK=1`, which names the build "Chit Devnet" with package `in.ansht.chit.devnet`, and builds a release variant for ARM64 phones using the template test key. GitHub Actions checks the package name, the signature, that the configuration inside the APK is `app.json`'s, and that the build asks for no microphone or external storage permission. It keeps the camera (to scan an invite) and notifications (for a reminder set on the phone). This variant skips release minification.
+
+The same job then installs the APK and Solana Mobile's Fake Wallet on an emulator and runs `scripts/android-e2e.py`: a new wallet takes the faucet's test funds, joins the table `chitd` hosts, bids against its two bots, is paid out and returns everything, then signs a plan and opens the tutorial. The script writes `journey.json`, and a second job runs `node scripts/verify-journey.mjs journey.json`, which reads every listed transaction back from Solana devnet and the rollup through public RPC.
+
+Download and unzip the `chit-devnet-arm64` artifact from a successful run. Keep this test build out of store submissions: a release needs its own signing key. The older practice APK (`in.ansht.chit.practice`) was built from an earlier tree and is a separate package.
+
+`react-native-keyboard-controller` (1.22.7, the version Expo SDK 58 lists) keeps a focused field above the keyboard; `react-native-reanimated` and `react-native-worklets`, which it needs and which were already installed at the template's pinned versions, are now direct dependencies so that Babel applies the worklets plugin.
 
 ## Not verified
 
-Mobile Wallet Adapter, Privy's sign-in, the session key on Hermes, the camera, notifications and the widget still need physical device testing. In Privy's dashboard, Solana wallet login and Solana embedded wallets are still off, and `in.ansht.chit` must be added as an allowed native app id.
+The devnet build has not run on an emulator or a phone yet: the workflow above is how it is first run. On a physical phone, with a real wallet, these still need a person: Mobile Wallet Adapter's sign-and-send from a wallet other than the Fake Wallet, the session key on Hermes, the keyboard on a real keyboard app, the camera, a reminder notification and the widget. Privy's sign-in is switched off and was never run.

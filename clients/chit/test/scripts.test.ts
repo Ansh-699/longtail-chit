@@ -965,7 +965,8 @@ describe("the hosted journey, sent to a fake devnet", () => {
     expect(botsAfter.map((atoms, i) => atoms - botsBefore[i])).toEqual([-2_000_000n, 0n]);
     // The faucet was asked once, with CI's token; nothing else was posted anywhere but the two RPCs.
     const posts = world.requests.filter((request) => request.method === "POST" && !["/l1", "/er"].includes(request.path));
-    expect(posts.map((request) => [request.path, request.headers["x-service-token"], JSON.parse(request.body)])).toEqual([["/worker/v1/faucet", "ci-token", { wallet: member }]]);
+    // The Worker reads the token as `Authorization: Bearer` (worker/src/auth.ts `isService`), so that is the header to check.
+    expect(posts.map((request) => [request.path, request.headers.authorization, JSON.parse(request.body)])).toEqual([["/worker/v1/faucet", "Bearer ci-token", { wallet: member }]]);
   }, 90_000);
 
   const failures = (file: string) => report(file).checks.filter((row: { pass: boolean }) => !row.pass).map((row: { check: string; detail?: string }) => [row.check, row.detail]);
@@ -992,7 +993,7 @@ describe("the hosted journey, sent to a fake devnet", () => {
     expect(world.sent).toEqual([]);
     // No service token was given, so none was sent.
     const [post] = world.requests.filter((request) => request.path === "/worker/v1/faucet" && request.method === "POST");
-    expect(post.headers["x-service-token"]).toBeUndefined();
+    expect(post.headers.authorization).toBeUndefined();
   }, 60_000);
 
   it("returns the faucet's funds when it cannot go on after taking them", async () => {

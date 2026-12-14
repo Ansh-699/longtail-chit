@@ -1,61 +1,83 @@
-/** Practice: one tap creates a circle on the valueless practice mint; four bots fill it and the rounds last a minute. */
+/** Host your own table: the member creates the circle on the table's terms and takes its first seat; the service's bots join it. */
+import { useQuery } from '@tanstack/react-query'
+import { CONSTANTS } from 'chit-client'
 import { useRouter } from 'expo-router'
-import React, { useState } from 'react'
-import { Text, View } from 'react-native'
+import React from 'react'
+import { ScrollView, Text, View } from 'react-native'
 
-import { useApp } from '../lib/app.tsx'
-import { Button, Status } from '../lib/parts.tsx'
-import { chainConfig, extra } from '../lib/platform.ts'
-import PracticeCircle from '../lib/PracticeCircle.tsx'
+import { useApp, useFunds, useNow } from '../lib/app.tsx'
+import { Attribution, Button, Status } from '../lib/parts.tsx'
+import { chainConfig } from '../lib/platform.ts'
 import { ui } from '../lib/theme.ts'
-import { createSteps, practiceTerms } from '../../core/chain.ts'
+import { createSteps, joinDeposit, practiceTerms, TABLE } from '../../core/chain.ts'
+import { estimate, sol, tableLine, TEST_TABLE_NOTE, units } from '../../core/model.ts'
 
-export default function Practice() {
+/** A circle's rent and prefund, which come back when it is closed, and the fees on top: what the organiser's wallet must hold. */
+const HOST_LAMPORTS = 90_000_000n
+
+export default function HostTable() {
   const app = useApp()
   const router = useRouter()
-  const [offline, setOffline] = useState(!extra.privyAppId)
-  if (offline) return <PracticeCircle />
+  const now = useNow()
+  const funds = useFunds()
+  const prices = useQuery({ queryKey: ['units'], queryFn: () => app.worker.units(), refetchInterval: 60_000 }).data
+  const due = estimate(prices, TABLE.unit, TABLE.contributionUnits, now)
+  // Every round prepaid, as a member of a hosted table pays.
+  const deposit =
+    due === null ? null : joinDeposit({ flags: CONSTANTS.circleFlags.practice, seatsMax: TABLE.seatsMax }, due)
+  const cost = deposit === null ? null : TABLE.stake + deposit
+  const short = !!funds.data && (funds.data.lamports < HOST_LAMPORTS || (cost !== null && funds.data.tokens < cost))
   const start = async () => {
-    if (!app.wallet) return
-    const now = Math.floor(Date.now() / 1000)
+    if (!app.wallet || deposit === null) return
     const { open } = await app.sessionFor()
     const { circle, steps } = await createSteps(chainConfig, {
       organiser: app.wallet.address,
       terms: practiceTerms(now, BigInt(now)),
       mint: chainConfig.practiceMint,
-      deposit: 100_000_000n,
+      deposit,
       openSession: open,
     })
-    if (await app.act(steps)) {
+    if (await app.act(steps, undefined, circle)) {
       await app.remember(circle)
       router.replace(`/circle/${circle}` as never)
     }
   }
   return (
-    <View style={ui.screen}>
+    <ScrollView style={ui.screen} contentContainerStyle={ui.content}>
       <Status />
-      <View style={ui.card}>
-        <Text style={ui.title}>Try a whole circle in five minutes</Text>
-        <Text style={[ui.text, { marginVertical: 10 }]}>
-          Five seats: you and four bots. Rounds open every minute. You pay in practice tokens that are worth nothing,
-          bid against the bots, and see what winning early or late does to what you take home.
+      <View style={[ui.card, { gap: 10 }]}>
+        <Text style={ui.title}>Host your own table</Text>
+        <Text style={ui.text}>
+          {tableLine(TABLE)}. You create the circle on Solana devnet and take its first seat; Chit’s devnet service
+          sends its bots to the other seats. You then draw the order and start the circle from its page.
         </Text>
-        <Text style={ui.muted}>
-          Devnet requires 105 practice tokens from the organiser (5 stake and 100 for dues) and about 0.1 devnet SOL for
-          rent and fees. Practice leaves your repayment record unchanged.
+        <Text style={ui.text}>
+          It needs about {sol(HOST_LAMPORTS)} devnet SOL in your wallet for the circle’s rent, which comes back when you
+          close the finished circle. The faucet does not cover that: it gives enough to join a table, not to host one.
         </Text>
+        <Text style={ui.text}>
+          {cost === null
+            ? 'The stake and deposit are shown once a fresh price arrives.'
+            : `You pay ${units(cost)} test tokens: a stake of ${units(TABLE.stake)} and a deposit of ${units(deposit ?? 0n)} that prepays all rounds. What is unused returns at the end.`}
+        </Text>
+        <Text style={ui.muted}>{TEST_TABLE_NOTE}. Test tokens have no value.</Text>
+        <Attribution />
       </View>
-      <Button label="Try offline without a wallet" onPress={() => setOffline(true)} />
-      {extra.cluster === 'solana:devnet' && (
-        <View style={{ marginTop: 12 }}>
-          <Button
-            quiet
-            label="Start on devnet"
-            disabled={!app.wallet || !!app.busy}
-            onPress={() => app.attempt(start)}
-          />
-        </View>
+      {!app.wallet ? (
+        <Button label="Connect wallet" disabled={!!app.busy} onPress={() => void app.login()} />
+      ) : (
+        <Button
+          label="Create my table on devnet"
+          disabled={cost === null || short || !!app.busy}
+          onPress={() => app.attempt(start)}
+        />
       )}
-    </View>
+      {short && funds.data && (
+        <Text style={ui.error}>
+          Your wallet holds {sol(funds.data.lamports)} SOL and {units(funds.data.tokens)} test tokens, which is not
+          enough to host a table.
+        </Text>
+      )}
+    </ScrollView>
   )
 }

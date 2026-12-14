@@ -1,129 +1,119 @@
+// The website as it is served, in a real browser, against the real Solana devnet. Nothing is mocked:
+// the page reads Chit's devnet service, the devnet RPC and MagicBlock's rollup itself, under the
+// Content-Security-Policy it is served with, and this script compares what it shows with what the
+// service says.
+//
+//   node deploy/cloudflare/verify.mjs https://chit.ansht.in     # after a deployment
+//   node deploy/cloudflare/verify.mjs http://127.0.0.1:8799 --pages
+//       # a local build behind mobile/web/serve.mjs, which has no /v1 routes: pages only
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
+import { policy, reads } from "./site.mjs";
+
+const origin = (process.argv[2] || "http://127.0.0.1:8925").replace(/\/$/, "");
+const pagesOnly = process.argv.includes("--pages");
+const service = "https://api.ansht.in/chit";
 // Speed Brain can decline speculative requests for pages marked no-store.
 const refusedPrefetch = r => r.status() === 503 && r.headers()["cf-speculation-refused"] !== undefined
     && r.request().headers()["sec-purpose"] === "prefetch";
-const origin = process.argv[2] || "http://127.0.0.1:8925";
-const browser = await chromium.launch({channel:"chrome"});
+// An address that is valid and has no record: the System Program's.
+const nobody = "11111111111111111111111111111111";
+
+const browser = await chromium.launch({channel: process.env.CHROME_CHANNEL || "chrome", headless: true});
 const errors = [];
 try {
-    const page = await browser.newPage({viewport:{width:390,height:850}, serviceWorkers:"block"});
+    const page = await browser.newPage({viewport: {width: 390, height: 850}, serviceWorkers: "block"});
     page.setDefaultTimeout(60000);
-    page.on("pageerror",e=>errors.push(e.message));
-    page.on("console",m=>{ if(m.type()==="error")errors.push(m.text()) });
-    page.on("response",r=>{if(r.status()>=400 && !refusedPrefetch(r))errors.push(r.url())});
-    await page.route("**/*",r=>{
-      if(new URL(r.request().url()).origin===origin) return r.continue();
-      errors.push("Unexpected external URL: "+r.request().url());
+    page.on("pageerror", e => errors.push(e.message));
+    page.on("console", m => { if (m.type() === "error" && /Content Security Policy|Refused to/.test(m.text())) errors.push(m.text()); });
+    // Every answer from the site itself is a success; the public RPCs may refuse a burst, and the page then asks the other.
+    // With --pages the server has no /v1 routes, so the tutorial's price request finds nothing.
+    const expected = r => refusedPrefetch(r) || pagesOnly && new URL(r.url()).pathname.startsWith("/v1/");
+    page.on("response", r => { if (new URL(r.url()).origin === origin && r.status() >= 400 && !expected(r)) errors.push(r.status() + " " + r.url()); });
+    const asked = new Set();
+    await page.route("**/*", r => {
+      const to = new URL(r.request().url()).origin;
+      asked.add(to);
+      if (to === origin || reads.includes(to)) return r.continue();
+      errors.push("Unexpected external URL: " + r.request().url());
       return r.abort();
     });
-    const click=name=>page.getByRole("button",{name,exact:true}).click();
-    const text=name=>page.getByText(name,{exact:true}).waitFor();
-    const ratesUrl = origin + "/v1/units";
-    const reading = page.waitForResponse(ratesUrl);
-    await page.goto(origin, {waitUntil:"domcontentloaded"});
-    const response = await reading;
-    assert.equal(response.status(), 200, "The practice Worker needs a working CoinGecko Pro key.");
-    assert.match(response.headers()["cache-control"], /no-store/);
-    const data = await response.json();
-    const age = Math.floor(Date.now() / 1000) - data.asOf;
-    assert(age >= -30 && age < 300);
-    assert.deepEqual(data.units.map(u => u.code), ["USD","INR","NGN","XAU-G","BTC"]);
-    await text("Live rates");
-    await page.getByRole("link", {name:"Data by CoinGecko API"}).waitFor();
-    for (const {code, usdcPerUnit} of data.units) {
-      assert(Number.isFinite(usdcPerUnit) && usdcPerUnit > 0);
-      const places = code === "BTC" ? 8 : code === "XAU-G" ? 6 : 2;
-      const label = code === "XAU-G" ? "g gold" : code;
-      await page.getByRole("radio", {name:code === "XAU-G" ? "Gold" : code, exact:true}).click();
-      for (const amount of [10, 50]) {
-        const value = (amount / usdcPerUnit).toLocaleString("en-US", {minimumFractionDigits:places, maximumFractionDigits:places});
-        await text(value + " " + label);
-      }
-    }
-    assert.equal(await page.evaluate(()=>localStorage.getItem("chit.practice.currency")), "BTC");
-    assert(!await page.evaluate(()=>JSON.stringify(localStorage).includes("usdcPerUnit")));
-    assert.equal(new URL(page.url()).pathname, "/practice");
-    const scene = page.locator("canvas");
-    const motion = name => page.getByRole("button", {name, exact:true}).waitFor();
-    await motion("Pause circle animation");
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await motion("Play circle animation");
-    await page.setViewportSize({width:1440,height:930});
-    await page.waitForFunction(()=>document.querySelector("canvas").width>450);
-    await page.evaluate(()=>document.fonts.ready);
-    assert(await page.evaluate(()=>document.fonts.check("700 70px Outfit")));
-    const frame = () => scene.evaluate(canvas=>canvas.toDataURL());
-    await page.waitForFunction(()=>document.querySelector("canvas").getContext("2d").getImageData(300,230,1,1).data[3]>0);
-    const resized = await scene.evaluate(canvas => new Promise(resolve => {
-      const observer = new ResizeObserver(() => {
-        observer.disconnect();
-        resolve(canvas.getContext("2d").getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data[3]);
-      });
-      observer.observe(canvas);
-      canvas.style.width = "90%";
-    }));
-    assert(resized > 0, "Canvas must render within the resize frame");
-    await scene.evaluate(canvas => { canvas.style.width = "100%"; });
-    await page.waitForFunction(()=>document.querySelector("canvas").width === document.querySelector("canvas").clientWidth);
-    const still = await frame();
-    await page.waitForTimeout(200);
-    assert(still === await frame(), "Motion must stop with reduced motion enabled");
-    await page.emulateMedia({ reducedMotion: "no-preference" });
-    await motion("Pause circle animation");
-    await page.waitForTimeout(250);
-    assert(still !== await frame(), "The savings circle must animate");
-    await click("Pause circle animation");
-    await motion("Play circle animation");
-    await page.setViewportSize({width:390,height:850});
-    await click("Start practice");
-    await motion("Play circle animation");
-    await click("Play circle animation");
-    await page.getByText(/^Take now ≈ .* BTC$/).waitFor();
-    await click("Place practice bid");
-    await text("Your bid is 10%");
-    // Simulate a stale response once, then retry the real Worker with the bid intact.
-    await page.route(ratesUrl, r => r.fulfill({json:{...data, asOf: Math.floor(Date.now()/1000) - 301}}));
-    await page.reload({waitUntil:"domcontentloaded"});
-    await text("Your bid is 10%");
-    await text("Live rates unavailable. You can still practice with credits.");
-    assert.equal(await page.getByText(/1 USDC ≈/).count(), 0);
-    await page.unroute(ratesUrl);
-    await click("Retry rates");
-    await text("Live rates");
-    await page.getByText(/^Take now ≈ .* BTC$/).waitFor();
-    for(let n=1;n<=5;n++){
-      await page.getByText("Round "+n+" of 5").waitFor();
-      await click("Settle round now");
-    }
-    await text("Circle complete · your total");
-    const winners=await page.getByText(/^[1-5]\. \w+ · \d+%$/).allTextContents();
-    assert.equal(new Set(winners.map(x=>x.split(" ")[1])).size,5);
-    const total = winners.reduce((amount, row) => {
-      const [, winner,, rate] = row.split(" ");
-      const discount = Number.parseInt(rate, 10) / 2;
-      return amount + (winner === "You" ? 50 - discount : discount / 4);
-    }, 0);
-    const credits = amount => amount.toFixed(3).replace(/0$/, "");
-    const report = `You paid 50.00 and received ${credits(total)} including dividends. Net change ${credits(total - 50)}.`;
-    await text(report);
-    await page.getByText(/^Received ≈ .* BTC · Net ≈ .* BTC$/).waitFor();
-    assert.equal(await page.getByText(/^Payout ≈ .* BTC/).count(), 5);
-    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-    await page.goto(origin+"/practice/", {waitUntil:"domcontentloaded"});
-    await text("Circle complete · your total");
-    await text(report);
-    for (const path of ["/record","/settings","/create","/join"]) {
-      await page.goto(origin+path, {waitUntil:"domcontentloaded"});
-      await page.waitForFunction(()=>document.body.innerText.length>45);
-      assert.doesNotMatch(await page.locator("body").innerText(),/unmatched route|something went wrong/i);
+    // The visible one: a page opened by its address keeps the home page mounted, hidden, underneath.
+    const text = (name, options = {exact: true}) => page.getByText(name, options).filter({visible: true}).first().waitFor();
+    const honest = async name => {
+      assert(!/sample/i.test(await page.locator("body").innerText()), name + " shows sample data");
+      assert.equal(await page.getByRole("button", {name: /connect wallet/i}).count(), 0, name + " offers a wallet");
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + " overflows");
+    };
+
+    // The Worker's own routes: unit prices and the devnet faucet.
+    if (!pagesOnly) {
+      const units = await page.request.get(origin + "/v1/units");
+      assert.equal(units.status(), 200, "The site Worker needs a working CoinGecko Pro key.");
+      assert.match(units.headers()["cache-control"], /no-store/);
+      assert.deepEqual((await units.json()).units.map(u => u.code), ["USD", "INR", "NGN", "XAU-G", "BTC"]);
+      const faucet = await page.request.get(origin + "/v1/faucet");
+      assert.equal(faucet.status(), 200, "The faucet must be open and able to read devnet: " + await faucet.text());
+      assert.match((await faucet.json()).address, /^[1-9A-HJ-NP-Za-km-z]{32,44}$/);
     }
 
-    assert.equal((await page.request.get(origin+"/.env")).status(),404);
-    assert.equal((await page.request.post(origin+"/")).status(),405);
-    assert.deepEqual(errors,[]);
-    console.log("PASS",origin,"five real rates, stale response, retry, conversions, motion, mobile practice, deep links, browser isolation");
+    // What the service says now, asked from here, to compare the page with.
+    const said = await fetch(service + "/status").then(r => r.ok ? r.json() : null).catch(() => null);
+    const up = said?.service === "chitd";
+
+    // The home page: at the root, with no redirect, under the policy that names the four origins.
+    const home = await page.goto(origin + "/", {waitUntil: "domcontentloaded"});
+    assert.equal(home.status(), 200);
+    assert.equal(new URL(page.url()).pathname, "/");
+    assert.equal(home.headers()["content-security-policy"], policy);
+    assert.match(home.headers()["cache-control"], /no-store/);
+    await page.getByRole("heading", {name: "Chit on Solana devnet"}).waitFor();
+    await text(/This website is read-only\./);
+    await text(up ? /^Price feed updated \d+ s ago$/ : "Chit’s devnet service is not responding");
+
+    // The circles on devnet: cards or the empty state, never a failed read.
+    const cards = page.getByRole("link", {name: /^Circle /});
+    await cards.or(page.getByText("No circles on Solana devnet right now.")).first().waitFor();
+    assert.equal(await page.getByText("Could not read Solana devnet.").count(), 0);
+    const table = up ? said.host?.table : null;
+    if (table) {
+      await text("Open table · join it from the Android app");
+      await text(/No Seeker check and no repayment record/);
+    }
+    if (up) await (said.host?.recent?.length ? page.getByRole("link", {name: "Closing transaction on Solana Explorer"}).first().waitFor() : text("No hosted table has finished yet."));
+    await honest("the home page");
+
+    // A record lookup that finds nothing.
+    await page.getByRole("textbox", {name: "Wallet address"}).fill(nobody);
+    await page.getByRole("button", {name: "Look up record", exact: true}).click();
+    await text("No repayment record for 1111…1111 on Solana devnet.");
+
+    // The open table's own page, loaded by its address.
+    if (table) {
+      await page.goto(origin + "/circle/" + table, {waitUntil: "domcontentloaded"});
+      await text("Members");
+      await text(/^Hosted by Chit's devnet service · /);
+      await honest("the circle's page");
+    }
+    await page.goto(origin + "/record", {waitUntil: "domcontentloaded"});
+    await page.getByRole("heading", {name: "Repayment records"}).waitFor();
+
+    // The simulation is the tutorial now, and says what it is.
+    const moved = await page.request.get(origin + "/practice", {maxRedirects: 0});
+    assert.deepEqual([moved.status(), moved.headers().location], [302, origin + "/tutorial"]);
+    await page.goto(origin + "/practice", {waitUntil: "domcontentloaded"});
+    assert.equal(new URL(page.url()).pathname, "/tutorial");
+    await text(/Tutorial · simulated on this device · nothing is sent to Solana/);
+    await honest("the tutorial");
+
+    for (const path of ["/.env", "/settings", "/join", "/create"]) assert.equal((await page.request.get(origin + path)).status(), 404, path);
+    assert.equal((await page.request.post(origin + "/")).status(), 405);
+    // The page read the service and a devnet RPC itself, from the browser.
+    assert(asked.has("https://api.ansht.in"), "the page did not ask Chit's devnet service");
+    assert(asked.has("https://rpc.magicblock.app") || asked.has("https://api.devnet.solana.com"), "the page did not ask a devnet RPC");
+    assert.deepEqual(errors, []);
+    console.log("PASS", origin, pagesOnly ? "(pages only)" : "units, faucet,", "home at the root, service line, " + (table ? "the open table and its page" : "circles") + ", record lookup, tutorial redirect, policy, origins asked:", [...asked].filter(to => to !== origin).join(" "));
 } finally {
-    if(errors.length) console.error(errors.slice(0,5));
+    if (errors.length) console.error(errors.slice(0, 5));
     await browser.close();
 }

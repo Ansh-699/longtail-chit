@@ -53,6 +53,12 @@ export const PRACTICE_DECIMALS = 6;
 /** Below this, or below one full top-up of tokens, the faucet is empty. */
 export const FAUCET_MIN_LAMPORTS = 10_000_000n;
 export const DEVNET_GENESIS = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
+/**
+ * A public devnet RPC. The faucet asks it when the configured one
+ * (`HELIUS_RPC_URL`) turns a request away or cannot be reached: a key
+ * whose credits are used up answers 429 to everything.
+ */
+export const PUBLIC_DEVNET_RPC = "https://rpc.magicblock.app/devnet";
 /** `GET /v1/faucet` is answered from memory for this long. */
 export const STATUS_SECONDS = 15;
 /** How long a sent transaction is watched: 12 looks, 750 ms apart. */
@@ -61,6 +67,7 @@ export const CONFIRM_MS = 750;
 
 export const NOT_OPEN = "The faucet is not open yet.";
 export const EMPTY = "The faucet is empty.";
+const NOT_DEVNET = "The faucet only works on Solana devnet.";
 const LIMITS_DOWN = "The faucet cannot check its limits right now.";
 const CHAIN_DOWN = "The faucet cannot reach Solana devnet right now.";
 const REFUSED: Record<Refusal, string> = {
@@ -151,23 +158,64 @@ class RpcRefused extends Error {
   constructor(
     readonly method: string,
     readonly detail: string,
+    /** The node turned the request away without reading it (HTTP 4xx): nothing happened there. */
+    readonly unread = false,
   ) {
     super(`${method} was refused`);
   }
 }
 
+/** The node is on another cluster. Nothing more is asked of it and nothing is sent to it. */
+class NotDevnet extends Error {}
+
 type Call = (method: string, params: unknown[]) => Promise<any>;
 
-const caller =
+/** JSON-RPC against one node. */
+const ask =
   (url: string, fetcher: Fetch): Call =>
   async (method, params) => {
     const response = await fetcher(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
-    if (response.status >= 400 && response.status < 500) throw new RpcRefused(method, `HTTP ${response.status}`);
+    if (response.status >= 400 && response.status < 500) throw new RpcRefused(method, `HTTP ${response.status}`, true);
     if (!response.ok) throw new Error(`the RPC answered ${response.status}`);
     const body = (await response.json()) as { result?: unknown; error?: { code?: number; message?: string } };
     if (body.error) throw new RpcRefused(method, `${body.error.code ?? ""} ${String(body.error.message ?? "").slice(0, 200)}`.trim());
     return body.result;
   };
+
+/** Each node's genesis hash, asked once. */
+const genesis = new Map<string, string>();
+
+/**
+ * JSON-RPC for one request to the faucet, against the first of `urls` that
+ * takes it. A node is asked for its genesis hash before anything else, and
+ * one that is not devnet is used for nothing.
+ *
+ * The request moves to the next address, and stays there, when a node
+ * turned a call away unread (HTTP 4xx) or could not be reached. It does
+ * not move when the cluster itself answered with an error, when the node
+ * is on another cluster (a mistake in the settings, not an outage), or for
+ * a `sendTransaction` that may have reached the node: another node could
+ * refuse a transaction that has already gone through.
+ */
+function caller(urls: string[], fetcher: Fetch): Call {
+  let at = 0;
+  return async (method, params) => {
+    for (;;) {
+      const url = urls[at];
+      const node = ask(url, fetcher);
+      try {
+        let hash = genesis.get(url);
+        if (!hash) genesis.set(url, (hash = String(await node("getGenesisHash", []))));
+        if (hash !== DEVNET_GENESIS) throw new NotDevnet();
+        return await node(method, params);
+      } catch (error) {
+        const elsewhere = error instanceof RpcRefused ? error.unread : !(error instanceof NotDevnet) && method !== "sendTransaction";
+        if (!elsewhere || at + 1 >= urls.length) throw error;
+        at += 1;
+      }
+    }
+  };
+}
 
 /** Logs what went wrong without the RPC address, which holds a key. */
 function note(what: string, error: unknown) {
@@ -202,7 +250,6 @@ interface Open {
 }
 
 let signerOf: { json: string; signer: KeyPairSigner } | null = null;
-const genesis = new Map<string, string>();
 let statusOf: { key: string; at: number; body: unknown } | null = null;
 
 /** Forgets the signer, the genesis hash and the cached status. For tests. */
@@ -224,17 +271,7 @@ async function open(env: FaucetEnv, fetcher: Fetch): Promise<Open | null> {
       return null;
     }
   }
-  return { call: caller(url, fetcher), url, mint, signer: signerOf.signer, ledger: ledgerOf(namespace) };
-}
-
-/** The cluster's genesis hash, asked once per RPC address. */
-async function genesisOf(faucet: Open): Promise<string> {
-  let hash = genesis.get(faucet.url);
-  if (!hash) {
-    hash = String(await faucet.call("getGenesisHash", []));
-    genesis.set(faucet.url, hash);
-  }
-  return hash;
+  return { call: caller([...new Set([url, PUBLIC_DEVNET_RPC])], fetcher), url, mint, signer: signerOf.signer, ledger: ledgerOf(namespace) };
 }
 
 async function walletOf(request: Request): Promise<Address | null> {
@@ -308,10 +345,10 @@ export async function drip(request: Request, env: FaucetEnv, deps: FaucetDeps): 
   let walletAta: Address, faucetAta: Address;
   let held: (Account | null)[];
   try {
-    if ((await genesisOf(faucet)) !== DEVNET_GENESIS) return refuse(503, "The faucet only works on Solana devnet.");
     [walletAta, faucetAta] = await Promise.all([ataPda(wallet, faucet.mint), ataPda(self, faucet.mint)]);
     held = await accounts(faucet.call, [wallet, walletAta, self, faucetAta]);
   } catch (error) {
+    if (error instanceof NotDevnet) return refuse(503, NOT_DEVNET);
     note("could not read the chain", error);
     return refuse(503, CHAIN_DOWN);
   }
@@ -370,6 +407,7 @@ export async function status(env: FaucetEnv, deps: FaucetDeps): Promise<Response
   try {
     held = await accounts(faucet.call, [faucet.signer.address, await ataPda(faucet.signer.address, faucet.mint)]);
   } catch (error) {
+    if (error instanceof NotDevnet) return refuse(503, NOT_DEVNET);
     note("could not read the chain", error);
     return refuse(503, CHAIN_DOWN);
   }

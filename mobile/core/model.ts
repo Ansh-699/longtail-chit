@@ -25,7 +25,57 @@ export function parseAmount(text: string): bigint {
   return atoms <= U64_MAX ? atoms : 0n;
 }
 
-export const paymentUnit = (circle: Circle) => circle.flags & CONSTANTS.circleFlags.practice ? "practice tokens" : "USDC";
+/** Devnet test tokens are called test tokens, wherever an amount of them is shown. */
+export const paymentUnit = (circle: Pick<Circle, "flags">) => circle.flags & CONSTANTS.circleFlags.practice ? "test tokens" : "USDC";
+
+export const shortAddress = (address: string) => `${address.slice(0, 4)}…${address.slice(-4)}`;
+
+/** How a seat's member is named: "You", a bot of the service's (`status.bots`) as a bot, anyone else by address. */
+export const memberName = (member: Address, me: Address | null, bots: readonly Address[]): string =>
+  member === me ? "You" : bots.includes(member) ? `Bot · ${shortAddress(member)}` : shortAddress(member);
+
+/** Who organises a circle: the service key this build names, or an address. */
+export const organiserName = (organiser: Address, host: string): string => (organiser === host ? "Hosted by Chit's devnet service" : `Organiser ${shortAddress(organiser)}`);
+
+/** What a test-token circle does not do, said wherever one is offered. */
+export const TEST_TABLE_NOTE = "No Seeker check and no repayment record";
+
+/** A circle's size in a line: "3 seats · 2-minute rounds · 2 bots". */
+export function tableLine(terms: { seatsMax: number; period: number | bigint }): string {
+  const seconds = Number(terms.period);
+  const rounds = seconds % 60 === 0 ? `${seconds / 60}-minute` : `${seconds}-second`;
+  return `${terms.seatsMax} seats · ${rounds} rounds · ${terms.seatsMax - 1} bots`;
+}
+
+/** The faucet tops a wallet up when it holds less than a join costs: under 0.0034 SOL or under 60 test tokens. */
+export const needsTestFunds = (funds: { lamports: bigint; tokens: bigint }): boolean => funds.lamports < 3_400_000n || funds.tokens < 60_000_000n;
+
+/** Lamports as SOL, to the lamport: "0.005". */
+export function sol(lamports: bigint): string {
+  const rest = (lamports % 1_000_000_000n).toString().padStart(9, "0").replace(/0+$/, "");
+  return `${lamports / 1_000_000_000n}${rest ? `.${rest}` : ""}`;
+}
+
+/** What a finished circle took from a member and gave back, from the receipt Solana holds: stake and deposits in, every payout out. */
+export const finishedSummary = (receipt: Pick<Receipt, "deposited" | "paid">, token: string): string => `You paid ${units(receipt.deposited[0])} and received ${units(receipt.paid[0])} ${token}`;
+
+/** Reveal attempts in one round: the first, and three more. */
+export const REVEAL_TRIES = 4;
+/** Seconds between two attempts. */
+export const REVEAL_EVERY = 2;
+
+/**
+ * Whether the app should send `reveal_bid` now, by itself. Only inside the
+ * reveal window (`roundActions(...).reveal`), only for the confirmed bid of
+ * this round that has a salt and is not revealed yet, at most `REVEAL_TRIES`
+ * times a round and `REVEAL_EVERY` seconds apart, and never while another
+ * action is being sent.
+ */
+// ponytail: the window is timed by the phone's clock. A phone more than about six seconds ahead of the rollup uses up its tries before the window opens; read the rollup's Clock sysvar with the circle if that shows up.
+export function shouldReveal(a: { reveal: boolean; bid: { round: number; salt: string | null; revealed?: boolean } | null; round: number; busy: boolean; tries: number; lastTryAt: number; now: number }): boolean {
+  if (!a.reveal || a.busy || !a.bid || a.bid.salt === null || a.bid.round !== a.round || a.bid.revealed) return false;
+  return a.tries < REVEAL_TRIES && a.now - a.lastTryAt >= REVEAL_EVERY;
+}
 
 /** Atoms of a 6-decimal token as "1,234.56". */
 export function money(atoms: bigint): string {

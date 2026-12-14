@@ -1,7 +1,7 @@
 /**
- * The web demo's stand-ins for the native-only modules the app imports:
- * expo-notifications and react-native-quick-crypto (the browser has its
- * own WebCrypto). Nothing here works; the demo only renders screens.
+ * The website's stand-ins for the native-only modules the app imports:
+ * expo-notifications, the Android widget and react-native-quick-crypto
+ * (the browser has its own WebCrypto). Nothing here does anything.
  */
 export const install = () => {}
 export const addNotificationResponseReceivedListener = () => ({ remove() {} })

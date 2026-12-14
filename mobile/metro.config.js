@@ -21,29 +21,24 @@ const uniwindConfig = withUniwindConfig(config, {
 //   repository's store, outside this project, which is all Metro watches,
 //   so core/'s imports fall through to this app's node_modules: the bundle
 //   holds the template's kit 8 and nothing else (checked on the source map).
-// * With CHIT_DEMO=1, a web build that renders the screens from the
-//   program's fixture accounts, for the README's screenshots (demo/). It
+// * With CHIT_WEB=1, the website (web/): a read-only web build that reads
+//   the same devnet deployment as the Android app, with no wallet. It
 //   swaps src/lib/platform.ts and the native-only modules for stand-ins.
 //   No Android build is affected.
-const demo = process.env.CHIT_DEMO === '1'
+const website = process.env.CHIT_WEB === '1'
 const PLATFORM = path.resolve(__dirname, 'src/lib/platform.ts')
 const STAND_INS = {
-  '@privy-io/expo': 'demo/privy.tsx',
-  '@wallet-ui/react-native-kit': 'demo/wallet-ui.tsx',
-  'expo-notifications': 'demo/native.ts',
-  'react-native-android-widget': 'demo/native.ts',
-  'react-native-quick-crypto': 'demo/native.ts',
+  '@privy-io/expo': 'web/privy.tsx',
+  '@wallet-ui/react-native-kit': 'web/wallet-ui.tsx',
+  'expo-notifications': 'web/native.ts',
+  'react-native-android-widget': 'web/native.ts',
+  'react-native-quick-crypto': 'web/native.ts',
 }
-if (demo)
-  uniwindConfig.watchFolders = [
-    ...(uniwindConfig.watchFolders ?? []),
-    path.resolve(__dirname, '../clients/chit/fixtures'),
-  ]
 
 const defaultResolveRequest = uniwindConfig.resolver.resolveRequest
 
 uniwindConfig.resolver.resolveRequest = (context, moduleName, platform) => {
-  const web = demo && platform === 'web'
+  const web = website && platform === 'web'
   if (web && STAND_INS[moduleName])
     return { type: 'sourceFile', filePath: path.resolve(__dirname, STAND_INS[moduleName]) }
 
@@ -61,7 +56,7 @@ uniwindConfig.resolver.resolveRequest = (context, moduleName, platform) => {
     ? defaultResolveRequest(context, moduleName, platform)
     : context.resolveRequest(context, moduleName, platform)
   if (web && resolved.type === 'sourceFile' && resolved.filePath === PLATFORM)
-    return { type: 'sourceFile', filePath: path.resolve(__dirname, 'demo/platform.ts') }
+    return { type: 'sourceFile', filePath: path.resolve(__dirname, 'web/platform.ts') }
   return resolved
 }
 

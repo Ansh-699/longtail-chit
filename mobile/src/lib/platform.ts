@@ -9,7 +9,13 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { install } from '@solana/webcrypto-ed25519-polyfill'
-import { address, createSolanaRpc, type Address } from '@solana/kit'
+import {
+  address,
+  createDefaultRpcTransport,
+  createSolanaRpc,
+  createSolanaRpcFromTransport,
+  type Address,
+} from '@solana/kit'
 import type { Sha256 } from 'chit-client'
 import Constants from 'expo-constants'
 import * as Crypto from 'expo-crypto'
@@ -21,6 +27,7 @@ import { AppState } from 'react-native'
 import type { ChainConfig } from '../../core/chain.ts'
 import type { Notifications } from '../../core/push.ts'
 import type { SecureStore } from '../../core/session.ts'
+import { withFallback } from '../../core/transport.ts'
 
 // The session key is an Ed25519 key made on the phone; this guarantees
 // WebCrypto can make and use one whatever the crypto module provides.
@@ -32,7 +39,7 @@ export const store: SecureStore = {
   deleteItem: (key) => ExpoSecureStore.deleteItemAsync(key),
 }
 
-// Only simulated practice and its display preference may leave SecureStore.
+// Only the simulated tutorial and its display preference may leave SecureStore.
 const practiceKey = (key: string) => key === 'chit.practice.v1' || key === 'chit.practice.currency'
 export const practiceStore: SecureStore = {
   async getItem(key) {
@@ -80,28 +87,46 @@ export function untilActive(): Promise<void> {
   })
 }
 
+/** The build's configuration (`app.json` `extra`). All of it is public. */
 interface Extra {
   cluster: 'solana:devnet' | 'solana:mainnet'
   programId: string
   validator: string
   l1RpcUrl: string
+  /** Asked when `l1RpcUrl` cannot answer. Also the cluster's public endpoint, which phone wallets send through. */
+  l1RpcFallbackUrl: string
   rollupRpcUrl: string
   rollupLogin: boolean
+  /** Unit prices and the devnet faucet. */
   workerUrl: string
+  /** `chitd`: the open table, its bots and the price feed's state. */
+  serviceUrl: string
   usdcMint: string
   practiceMint: string
+  /** The service key: a table it organises is "hosted by Chit's devnet service". */
+  hostAddress: string
+  /** Where "Return test funds" sends the test tokens and the SOL. */
+  faucetAddress: string
   privyAppId: string
   privyClientId: string
+  features: { seekerCircles: boolean; push: boolean }
 }
 export const extra = Constants.expoConfig?.extra as Extra
 
-// No wallet or RPC providers mount until all deployment identifiers exist.
-export const offlineOnly =
-  !extra.programId || !extra.usdcMint || !extra.practiceMint || !extra.privyAppId || !extra.privyClientId
+/** True when the build names everything a circle on this cluster needs. Without it the app shows one screen that says so. */
+export const configured = [
+  extra.programId,
+  extra.validator,
+  extra.practiceMint,
+  extra.l1RpcUrl,
+  extra.rollupRpcUrl,
+  extra.workerUrl,
+  extra.serviceUrl,
+].every(Boolean)
 const unavailable = '11111111111111111111111111111111'
 const optional = (value: string): Address | null => (value ? address(value) : null)
 
-/** The program and mints this build talks to (`app.json` `extra`, set per EAS profile). */
+/** The program and mints this build talks to. */
 export const chainConfig: ChainConfig = {
   program: address(extra.programId || unavailable),
   validator: optional(extra.validator),
@@ -110,13 +135,23 @@ export const chainConfig: ChainConfig = {
   cluster: extra.cluster,
 }
 
-export const l1 = createSolanaRpc(extra.l1RpcUrl)
+const transport = (url: string) => createDefaultRpcTransport({ url })
+/** Solana: the first endpoint, and the second for a request the first could not serve. */
+export const l1 = createSolanaRpcFromTransport(
+  extra.l1RpcFallbackUrl
+    ? withFallback(transport(extra.l1RpcUrl), transport(extra.l1RpcFallbackUrl))
+    : transport(extra.l1RpcUrl),
+)
+/**
+ * Where a phone wallet sends: the cluster's public endpoint (Solana Mobile's
+ * Fake Wallet uses exactly this one). A transaction the wallet sends takes
+ * its blockhash and minimum slot from here (`run`, `forWalletSend`).
+ */
+export const walletL1 = extra.l1RpcFallbackUrl ? createSolanaRpc(extra.l1RpcFallbackUrl) : undefined
 export const rollupRpc = (url: string) => createSolanaRpc(url)
 export const fetcher = (input: string, init?: RequestInit) => fetch(input, init)
 
 export { clearDue } from '../widgets/NextDue.tsx'
-
-export const previewOnly: boolean = false
 
 const reminderPrefix = 'chit.next.'
 const channelId = 'chit-reminders'

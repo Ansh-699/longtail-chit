@@ -2,8 +2,11 @@
 import React from 'react'
 import { ActivityIndicator, Linking, Pressable, Text, View } from 'react-native'
 
-import { ATTRIBUTION } from '../../core/model.ts'
+import { explorerUrl } from '../../core/chain.ts'
+import { layerName, sentLabel, type Sent } from '../../core/log.ts'
+import { ATTRIBUTION, shortAddress } from '../../core/model.ts'
 import { useApp } from './app.tsx'
+import { extra } from './platform.ts'
 import { color, ui } from './theme.ts'
 
 export function Button({
@@ -105,4 +108,30 @@ export function Attribution({ onchain }: { onchain?: boolean }) {
   )
 }
 
-export const short = (address: string) => `${address.slice(0, 4)}…${address.slice(-4)}`
+export const short = shortAddress
+
+/** Transactions this phone sent, newest first, each linked to an explorer on its own layer. */
+export function SentList({ rows }: { rows: Sent[] }) {
+  return (
+    <>
+      {rows.map((row) => (
+        <View key={row.signature} style={[ui.rule, { gap: 2 }]}>
+          <View style={ui.row}>
+            <Text style={ui.number}>{row.label}</Text>
+            <Text style={ui.muted}>{layerName(row.layer, extra.cluster)}</Text>
+          </View>
+          <Text
+            accessibilityRole="link"
+            accessibilityLabel={sentLabel(row, extra.cluster)}
+            onPress={() =>
+              void Linking.openURL(explorerUrl(row.layer, row.signature, extra.cluster, extra.rollupRpcUrl))
+            }
+            style={[ui.attribution, { textAlign: 'left', paddingHorizontal: 0 }]}
+          >
+            {short(row.signature)} · open in Solana Explorer
+          </Text>
+        </View>
+      ))}
+    </>
+  )
+}

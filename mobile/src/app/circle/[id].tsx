@@ -1,18 +1,21 @@
 /**
  * One circle: the round and its phase, the seats, your balance with Top up
- * and Withdraw, the bid panel, and the history of settled rounds.
+ * and Withdraw, the bid panel (a committed bid is revealed by the app while
+ * this screen is open), the settled rounds, and every transaction this
+ * phone sent for it.
  */
 import { isAddress, type Address } from '@solana/kit'
 import { CONSTANTS, seatOf, fromHex, MODE } from 'chit-client'
 import type { Actor } from 'rollup-kit-web'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import React, { useEffect, useState } from 'react'
-import { Platform, ScrollView, Text, TextInput, View } from 'react-native'
+import { Platform, Text, TextInput, View } from 'react-native'
 
-import { useApp, useCircle, useNow } from '../../lib/app.tsx'
-import { Attribution, Bar, Button, short, Status } from '../../lib/parts.tsx'
+import { useApp, useCircle, useLog, useNow, useService } from '../../lib/app.tsx'
+import { Attribution, Bar, Button, SentList, Status } from '../../lib/parts.tsx'
 import { DiscountSlider, Invite, Options, Seats } from '../../lib/controls.tsx'
-import { chainConfig, sha256, store, previewOnly, setReminder, extra } from '../../lib/platform.ts'
+import { chainConfig, sha256, store, setReminder, extra } from '../../lib/platform.ts'
+import { Screen } from '../../lib/Screen'
 import { pinDue } from '../../widgets/NextDue.tsx'
 import { color, ui } from '../../lib/theme.ts'
 import {
@@ -22,6 +25,7 @@ import {
   type CircleAction,
   payDueSteps,
   payStep,
+  receiptState,
   revealSteps,
   startSteps,
   topUpSteps,
@@ -36,13 +40,19 @@ import {
   circleCard,
   collectible,
   dueNow,
+  finishedSummary,
   history,
+  memberName,
   money,
+  organiserName,
   parseAmount,
   paymentUnit,
   seatChips,
+  shouldReveal,
   roundActions,
+  roundTimes,
   reminderFor,
+  TEST_TABLE_NOTE,
   units,
 } from '../../../core/model.ts'
 import { loadBid, stagedBid, stageBid, confirmBid, type PendingBid } from '../../../core/session.ts'
@@ -69,14 +79,25 @@ export default function CircleScreen() {
   return <CirclePage key={id} address={id} />
 }
 
+/** Runs `fire` after a render in which `due` holds. `fire` must make `due` false, or it runs again. */
+function When({ due, fire }: { due: boolean; fire: () => void }) {
+  useEffect(() => {
+    if (due) fire()
+  }, [due, fire])
+  return null
+}
+
 function CirclePage({ address }: { address: Address }) {
   const router = useRouter()
   const app = useApp()
   const { view, missing, refresh, failed } = useCircle(address)
   const now = useNow()
-  const [discount, setDiscount] = useState(previewOnly ? 1000 : 0)
+  const bots = useService()?.bots ?? []
+  const sent = useLog(address)
+  const [discount, setDiscount] = useState(0)
   const [notice, setNotice] = useState('')
-  const [revealed, setRevealed] = useState<{ wallet: Address; round: number } | null>(null)
+  // The app's own reveal attempts, and the round they belong to.
+  const [tried, setTried] = useState({ round: 0, tries: 0, at: 0 })
   const [section, setSection] = useState<'Members' | 'Activity'>('Members')
   const [confirm, setConfirm] = useState<CircleAction | null>(null)
   const [amount, setAmount] = useState('')
@@ -100,7 +121,7 @@ function CirclePage({ address }: { address: Address }) {
         .then(([bid, draft]) => {
           if (active) {
             setSaved({ me, address, round, bid, draft })
-            setDiscount(draft?.discountBps ?? bid?.discountBps ?? (previewOnly ? 1000 : 0))
+            setDiscount(draft?.discountBps ?? bid?.discountBps ?? 0)
           }
         })
         .catch(() => {
@@ -141,7 +162,10 @@ function CirclePage({ address }: { address: Address }) {
   const reminder = reminderFor(circle, now)
   const done = card.stage === 'done' || card.stage === 'closed' || card.stage === 'cancelled'
   const needsSession = view.delegated && extra.rollupLogin && !app.session
-  const blocked = !!app.busy || !me || previewOnly || failed || needsSession
+  const blocked = !!app.busy || !me || failed || needsSession
+  const practice = (circle.flags & CONSTANTS.circleFlags.practice) !== 0
+  // Paid in full once the circle is over: only then is "received" the whole of it.
+  const settled = !!receipt && receiptState(view.committed, receipt) === 'settled'
   const historyRows = history(circle, me)
   const after = async (ok: boolean) => {
     refresh()
@@ -152,10 +176,11 @@ function CirclePage({ address }: { address: Address }) {
     if (!me || atoms <= 0n) return
     const { open, session } = await app.sessionFor()
     const ok = await after(
-      await app.act(
+      !!(await app.act(
         await topUpSteps(chainConfig, view, { wallet: me, mint: circle.mint, k: 0, amount: atoms, openSession: open }),
         session,
-      ),
+        address,
+      )),
     )
     if (ok) setAmount('')
     else setNotice('Check the arriving balance before depositing again. If tokens arrived, credit them below.')
@@ -165,14 +190,15 @@ function CirclePage({ address }: { address: Address }) {
   const rollupAct = async (build: (who: Actor) => Promise<Step[]>) => {
     if (!me) return false
     const ensured = await app.sessionFor()
-    return app.act(await withSession(me, ensured, now, build), ensured.session)
+    return !!(await app.act(await withSession(me, ensured, now, build), ensured.session, address))
   }
   const withdraw = async () => {
     if (!me || atoms <= 0n) return
     if (await after(await rollupAct((who) => withdrawSteps(chainConfig, view, who, circle.mint, 0, atoms))))
       setAmount('')
   }
-  const collect = async () => me && after(await app.act([await payStep(chainConfig, address, me, circle.mint, 0)]))
+  const collect = async () =>
+    me && after(!!(await app.act([await payStep(chainConfig, address, me, circle.mint, 0)], undefined, address)))
   const payNow = async () =>
     actions.payment > 0n && after(await rollupAct((who) => payDueSteps(chainConfig, view, who, 0, actions.payment)))
   const bid = async () => {
@@ -205,16 +231,34 @@ function CirclePage({ address }: { address: Address }) {
   const reveal = async (copy: PendingBid) => {
     if (!me || !actions.reveal) return
     if (await after(await rollupAct((who) => revealSteps(chainConfig, view, who, copy)))) {
-      await confirmBid(store, address, me, copy)
-      setSaved({ me, address, round, bid: copy, draft: null })
-      setRevealed({ wallet: me, round })
+      const done = { ...copy, revealed: true }
+      await confirmBid(store, address, me, done)
+      setSaved({ me, address, round, bid: done, draft: null })
     }
+  }
+  // Reveal the confirmed bid without being asked, once the window opens: a bid nobody reveals does not count.
+  const tries = tried.round === round ? tried.tries : 0
+  const revealDue = shouldReveal({
+    // A second into the window: the rollup's clock decides, and it may be that much behind this phone's.
+    reveal: actions.reveal && now > roundTimes(circle).revealsAt,
+    bid: pending,
+    round,
+    busy: blocked,
+    tries,
+    lastTryAt: tried.round === round ? tried.at : 0,
+    now,
+  })
+  const revealNow = () => {
+    if (!pending) return
+    setTried({ round, tries: tries + 1, at: now })
+    app.attempt(() => reveal(pending))
   }
   const perform = async (action: CircleAction) => {
     if (!me || blocked) return
     setConfirm(null)
     const step = await circleStep(chainConfig, view, me, action)
-    const ok = step.layer === 'rollup' ? await rollupAct(async () => [step]) : await app.act([step])
+    const ok =
+      step.layer === 'rollup' ? await rollupAct(async () => [step]) : !!(await app.act([step], undefined, address))
     if (await after(ok)) setNotice(step.label + ' confirmed.')
   }
   const control = (action: CircleAction, label: string, explain?: string) => (
@@ -240,12 +284,13 @@ function CirclePage({ address }: { address: Address }) {
     const ok =
       view.committed.status === CONSTANTS.status.active
         ? await rollupAct((who) => startSteps(chainConfig, view, me, seed, who.signer))
-        : await app.act(await startSteps(chainConfig, view, me, seed))
+        : !!(await app.act(await startSteps(chainConfig, view, me, seed), undefined, address))
     await after(ok)
   }
 
   return (
-    <ScrollView style={ui.screen} contentContainerStyle={ui.content} keyboardShouldPersistTaps="handled">
+    <Screen>
+      <When due={revealDue} fire={revealNow} />
       <Status />
       {!!notice && (
         <Text accessibilityLiveRegion="polite" style={[ui.muted, { marginBottom: 12 }]}>
@@ -271,7 +316,15 @@ function CirclePage({ address }: { address: Address }) {
             </Text>
           </View>
         )}
-        {previewOnly && <Text style={ui.light}>Sample circle · read-only</Text>}
+        <Text style={ui.light}>
+          {organiserName(circle.organiser, extra.hostAddress)}
+          {practice ? ` · ${TEST_TABLE_NOTE}` : ''}
+        </Text>
+        {card.stage === 'closed' && receipt && !isGuarantor && (
+          <Text accessibilityLiveRegion="polite" style={[ui.light, { color: color.lime }]}>
+            {settled ? finishedSummary(receipt, token) : 'Finished. Your payout has not arrived yet.'}
+          </Text>
+        )}
       </View>
       {!me && <Button label="Connect wallet" onPress={() => void app.login()} />}
       {me && needsSession && (
@@ -285,7 +338,12 @@ function CirclePage({ address }: { address: Address }) {
             onPress={() =>
               app.attempt(async () => {
                 const { open } = await app.sessionFor()
-                if (open) await app.act([{ layer: 'l1', label: 'Authorize one-tap key', instructions: [open] }])
+                if (open)
+                  await app.act(
+                    [{ layer: 'l1', label: 'Authorize one-tap key', instructions: [open] }],
+                    undefined,
+                    address,
+                  )
                 refresh()
               })
             }
@@ -293,80 +351,78 @@ function CirclePage({ address }: { address: Address }) {
         </View>
       )}
       {card.stage === 'forming' && circle.seats < circle.seatsMax && <Invite circle={address} />}
-      {!previewOnly && (
-        <View style={{ gap: 10, marginBottom: 12 }}>
-          {me && !isGuarantor && (actions.join || guaranteeTargets(chainConfig, view, me).length > 0) && (
-            <Button
-              label={actions.join ? 'Review invitation' : 'Review a guarantee'}
-              onPress={() => router.push(`/join?c=${address}` as never)}
-            />
+      <View style={{ gap: 10, marginBottom: 12 }}>
+        {me && !isGuarantor && (actions.join || guaranteeTargets(chainConfig, view, me).length > 0) && (
+          <Button
+            label={actions.join ? 'Review invitation' : 'Review a guarantee'}
+            onPress={() => router.push(`/join?c=${address}` as never)}
+          />
+        )}
+        {(actions.draw || card.stage === 'drawn' || actions.seal) && (
+          <Button
+            label={
+              actions.draw ? 'Draw the order' : card.stage === 'drawn' ? 'Start the circle' : 'Open round accounts'
+            }
+            disabled={blocked}
+            onPress={() => app.attempt(advance)}
+          />
+        )}
+        {actions.cancel &&
+          control(
+            'cancel',
+            'Cancel unfilled circle',
+            'Fewer than three members joined by the deadline. Everyone can collect their refund after cancellation.',
           )}
-          {(actions.draw || card.stage === 'drawn' || actions.seal) && (
-            <Button
-              label={
-                actions.draw ? 'Draw the order' : card.stage === 'drawn' ? 'Start the circle' : 'Open round accounts'
-              }
-              disabled={blocked}
-              onPress={() => app.attempt(advance)}
-            />
+        {actions.tick && control('tick', actions.tick)}
+        {actions.finish &&
+          control(
+            'finish',
+            actions.stalled ? 'Close stalled circle' : 'Finish circle',
+            actions.stalled
+              ? 'This ends the circle early and distributes the remaining assets under its recovery rules.'
+              : undefined,
           )}
-          {actions.cancel &&
-            control(
-              'cancel',
-              'Cancel unfilled circle',
-              'Fewer than three members joined by the deadline. Everyone can collect their refund after cancellation.',
-            )}
-          {actions.tick && control('tick', actions.tick)}
-          {actions.finish &&
-            control(
-              'finish',
-              actions.stalled ? 'Close stalled circle' : 'Finish circle',
-              actions.stalled
-                ? 'This ends the circle early and distributes the remaining assets under its recovery rules.'
-                : undefined,
-            )}
-          {actions.record && !view.delegated && control('record', 'Update repayment record')}
-          {isGuarantor && (
-            <View style={[ui.card, { gap: 8 }]}>
-              <Text style={ui.title}>Guarantee · seat {receipt.seat + 1}</Text>
-              <Text style={ui.text}>
-                You deposited {units(receipt.deposited[0])} {token} and collected {units(receipt.paid[0])} {token}.
-              </Text>
-              {!orphan && !done && (
-                <Text style={ui.muted}>
-                  {units(circle.seat[receipt.seat].guarantee)} {token} can still cover unpaid dues and late fees. You
-                  can collect unused funds after the circle finishes or the member leaves.
-                </Text>
-              )}
-            </View>
-          )}
-          {receipt && walletDue > 0n && (
-            <Button
-              label={`Collect ${units(walletDue)} ${token}`}
-              disabled={blocked}
-              onPress={() => app.attempt(collect)}
-            />
-          )}
-          {balance && balance.leaving > walletDue && (
-            <Text style={ui.muted}>
-              {units(balance.leaving - walletDue)} {token} waiting for the next commit to Solana.
+        {actions.record && !view.delegated && control('record', 'Update repayment record')}
+        {isGuarantor && (
+          <View style={[ui.card, { gap: 8 }]}>
+            <Text style={ui.title}>Guarantee · seat {receipt.seat + 1}</Text>
+            <Text style={ui.text}>
+              You deposited {units(receipt.deposited[0])} {token} and collected {units(receipt.paid[0])} {token}.
             </Text>
-          )}
-          {receipt &&
-            walletDue === 0n &&
-            (orphan || (!view.delegated && view.committed.status >= CONSTANTS.status.closed)) &&
-            control('closeReceipt', 'Reclaim receipt rent')}
-          {!receipt &&
-            me === circle.organiser &&
-            !view.delegated &&
-            view.committed.status >= CONSTANTS.status.closed &&
-            control(
-              'closeCircle',
-              'Reclaim circle rent',
-              'Close this circle permanently after all payouts and required records have settled. You will no longer see the history here.',
+            {!orphan && !done && (
+              <Text style={ui.muted}>
+                {units(circle.seat[receipt.seat].guarantee)} {token} can still cover unpaid dues and late fees. You can
+                collect unused funds after the circle finishes or the member leaves.
+              </Text>
             )}
-        </View>
-      )}
+          </View>
+        )}
+        {receipt && walletDue > 0n && (
+          <Button
+            label={`Collect ${units(walletDue)} ${token}`}
+            disabled={blocked}
+            onPress={() => app.attempt(collect)}
+          />
+        )}
+        {balance && balance.leaving > walletDue && (
+          <Text style={ui.muted}>
+            {units(balance.leaving - walletDue)} {token} waiting for the next commit to Solana.
+          </Text>
+        )}
+        {receipt &&
+          walletDue === 0n &&
+          (orphan || (!view.delegated && view.committed.status >= CONSTANTS.status.closed)) &&
+          control('closeReceipt', 'Reclaim receipt rent')}
+        {!receipt &&
+          me === circle.organiser &&
+          !view.delegated &&
+          view.committed.status >= CONSTANTS.status.closed &&
+          control(
+            'closeCircle',
+            'Reclaim circle rent',
+            'Close this circle permanently after all payouts and required records have settled. You will no longer see the history here.',
+          )}
+      </View>
       {balance && actions.payment > 0n && (
         <View style={[ui.card, { gap: 10 }]}>
           <Text style={ui.title}>Contribution due</Text>
@@ -393,6 +449,15 @@ function CirclePage({ address }: { address: Address }) {
             <Text style={ui.text}>{panel.reason}</Text>
           ) : (
             <>
+              <Options
+                label="Quick discount"
+                value={discount}
+                onChange={(value) => !draft && setDiscount(value)}
+                items={[0, 500, 1000, 2000]
+                  .filter((bps) => bps < panel.maxDiscountBps)
+                  .map((bps) => ({ value: bps, label: `${bps / 100}%` }))
+                  .concat({ value: panel.maxDiscountBps, label: `Max ${panel.maxDiscountBps / 100}%` })}
+              />
               <DiscountSlider
                 label="Discount"
                 max={panel.maxDiscountBps}
@@ -402,16 +467,15 @@ function CirclePage({ address }: { address: Address }) {
                 disabled={!!draft}
               />
               {panel.summary && <Text style={ui.text}>{panel.summary}</Text>}
-              {!previewOnly && (
-                <Button
-                  label={draft ? 'Retry unconfirmed bid' : pending ? 'Change my bid' : 'Place bid'}
-                  disabled={
-                    blocked || !saved || saved.me !== me || saved.round !== round || !live || live.round !== round
-                  }
-                  onPress={() => app.attempt(bid)}
-                />
-              )}
+              <Button
+                label={draft ? 'Retry unconfirmed bid' : pending ? 'Change my bid' : 'Place bid'}
+                disabled={
+                  blocked || !saved || saved.me !== me || saved.round !== round || !live || live.round !== round
+                }
+                onPress={() => app.attempt(bid)}
+              />
               <Text style={ui.muted}>{commitReveal ? BID_PRIVACY.commitReveal : BID_PRIVACY.sealed}</Text>
+              {commitReveal && <Text style={ui.muted}>Chit reveals your bid while this screen is open.</Text>}
             </>
           )}
           {pending && <Text style={ui.text}>Last confirmed bid · {pending.discountBps / 100}%</Text>}
@@ -421,10 +485,12 @@ function CirclePage({ address }: { address: Address }) {
               revealed.
             </Text>
           )}
-          {commitReveal && revealed?.wallet === me && revealed?.round === round && (
-            <Text style={ui.text}>Reveal confirmed.</Text>
+          {commitReveal && pending?.revealed && (
+            <Text accessibilityLiveRegion="polite" style={ui.text}>
+              Reveal confirmed.
+            </Text>
           )}
-          {commitReveal && actions.reveal && !(revealed?.wallet === me && revealed?.round === round) && (
+          {commitReveal && actions.reveal && !pending?.revealed && (
             <>
               {draft && (
                 <Button
@@ -464,7 +530,7 @@ function CirclePage({ address }: { address: Address }) {
           {balance.arriving > 0n &&
             circle.status === CONSTANTS.status.active &&
             control('credit', 'Credit existing deposit')}
-          {!done && !previewOnly && (
+          {!done && (
             <>
               <TextInput
                 style={ui.input}
@@ -513,7 +579,7 @@ function CirclePage({ address }: { address: Address }) {
               <View key={chip.index} style={[ui.row, ui.rule]}>
                 <View style={{ flex: 1 }}>
                   <Text style={ui.number}>
-                    {chip.index + 1}. {chip.mine ? 'You' : filled ? short(chip.member) : 'Open seat'}
+                    {chip.index + 1}. {filled ? memberName(chip.member, me, bots) : 'Open seat'}
                   </Text>
                   {filled && (
                     <Text style={ui.muted}>
@@ -552,13 +618,16 @@ function CirclePage({ address }: { address: Address }) {
               <View key={row.round} style={[ui.rule, { gap: 4 }]}>
                 <View style={ui.row}>
                   <Text style={ui.number}>
-                    Round {row.round} · {row.mine ? 'You' : short(row.winner)}
+                    Round {row.round} · {memberName(row.winner, me, bots)}
                   </Text>
                   <Text style={ui.text}>{row.discountBps / 100}% off</Text>
                 </View>
                 {row.forced && <Text style={ui.muted}>Payment shortfall · payout held</Text>}
               </View>
             ))}
+            <Text style={[ui.title, ui.rule]}>Transactions from this phone</Text>
+            {!sent.length && <Text style={ui.muted}>None yet.</Text>}
+            <SentList rows={sent} />
           </>
         )}
       </View>
@@ -592,6 +661,6 @@ function CirclePage({ address }: { address: Address }) {
       {actions.leave &&
         control('leave', 'Leave circle', 'Return your deposits and stake to the wallet and free this seat.')}
       <Attribution />
-    </ScrollView>
+    </Screen>
   )
 }

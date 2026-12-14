@@ -4,30 +4,28 @@ import { CONSTANTS, MODE, seatOf, U64_MAX } from 'chit-client'
 import { CameraView, useCameraPermissions } from 'expo-camera'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import React, { useState } from 'react'
-import { ScrollView, Text, TextInput, View } from 'react-native'
+import { Text, TextInput, View } from 'react-native'
 
-import { useApp, useCircle, useNow, useRecord } from '../lib/app.tsx'
+import { useApp, useCircle, useFunds, useNow, useRecord } from '../lib/app.tsx'
 import { Attribution, Button, Status, short } from '../lib/parts.tsx'
-import { chainConfig, previewOnly } from '../lib/platform.ts'
-import PracticeCircle from '../lib/PracticeCircle.tsx'
+import { chainConfig, extra } from '../lib/platform.ts'
+import { Screen } from '../lib/Screen'
 import { ui } from '../lib/theme.ts'
-import { firstGuaranteeStep, guaranteeTargets, joinSteps, type CircleView } from '../../core/chain.ts'
+import { firstGuaranteeStep, guaranteeTargets, joinDeposit, joinSteps, type CircleView } from '../../core/chain.ts'
 import { Options } from '../lib/controls.tsx'
 import {
   dueNow,
   estimate,
+  organiserName,
   paymentUnit,
   parseAmount,
   parseJoinLink,
   recordSummary,
   roundActions,
+  TEST_TABLE_NOTE,
   unitOf,
   units,
 } from '../../core/model.ts'
-
-export default function Join() {
-  return previewOnly ? <PracticeCircle intent="join" /> : <JoinCircle />
-}
 
 function Guarantee({
   view,
@@ -65,7 +63,7 @@ function Guarantee({
     if (!review || !selected || !valid || disabled || app.wallet?.address !== wallet) return
     setReview(false)
     const step = await firstGuaranteeStep(chainConfig, view, wallet, { ...selected, amount })
-    if (await app.act([step])) await done()
+    if (await app.act([step], undefined, view.address)) await done()
     else refresh()
   }
   return (
@@ -135,7 +133,7 @@ function Guarantee({
   )
 }
 
-function JoinCircle() {
+export default function Join() {
   const params = useLocalSearchParams<{ c?: string }>()
   const app = useApp()
   const router = useRouter()
@@ -156,6 +154,7 @@ function JoinCircle() {
     refetchInterval: 60_000,
   }).data
   const record = useRecord()
+  const funds = useFunds()
   const eligibility = recordSummary(record.data ?? null)
   function accept(text: string) {
     const value = text.trim()
@@ -181,7 +180,7 @@ function JoinCircle() {
   )
   if (!circle)
     return (
-      <ScrollView style={ui.screen} contentContainerStyle={ui.content} keyboardShouldPersistTaps="handled">
+      <Screen>
         <Status />
         <View style={[ui.card, { gap: 12 }]}>
           <Text style={ui.title}>Open an invitation</Text>
@@ -224,7 +223,7 @@ function JoinCircle() {
             })
           }
         />
-      </ScrollView>
+      </Screen>
     )
   if (!view)
     return (
@@ -249,30 +248,35 @@ function JoinCircle() {
   const token = paymentUnit(c)
   const backing = guarantor && guarantor === app.wallet?.address
   const mintOk = c.mint === (practice ? chainConfig.practiceMint : chainConfig.usdcMint)
+  // A test-token circle is prepaid at join; any other takes its first round.
+  const deposit = due ? joinDeposit(c, due) : null
+  const cost = deposit === null ? null : c.stake + deposit
+  const lacking = practice && cost !== null && !!funds.data && funds.data.tokens < cost
+  const admitted = practice || (extra.features.seekerCircles && eligibility.canJoin)
   async function openCircle() {
     if (!circle) return
     await app.remember(circle)
     router.replace(`/circle/${circle}` as never)
   }
   async function join() {
-    if (backing || failed || !app.wallet || !circle || !due || !open || !mintOk || (!practice && !eligibility.canJoin))
+    if (backing || failed || !app.wallet || !circle || deposit === null || !open || !mintOk || !admitted || lacking)
       return
     const session = await app.sessionFor()
     const steps = await joinSteps(chainConfig, {
       wallet: app.wallet.address,
       circle,
       mint: c.mint,
-      deposit: due,
+      deposit,
       openSession: session.open,
     })
-    if (await app.act(steps)) await openCircle()
+    if (await app.act(steps, undefined, circle)) await openCircle()
   }
   return (
-    <ScrollView style={ui.screen} contentContainerStyle={ui.content} keyboardShouldPersistTaps="handled">
+    <Screen>
       <Status />
       <View style={ui.hero}>
         <Text style={ui.light}>
-          Organiser {short(c.organiser)} · {c.mode === MODE.auction ? 'Auction' : 'Draw'}
+          {organiserName(c.organiser, extra.hostAddress)} · {c.mode === MODE.auction ? 'Auction' : 'Draw'}
         </Text>
         <Text style={ui.figure}>
           {units(c.contributionUnits)} {unit.code}
@@ -286,10 +290,17 @@ function JoinCircle() {
         <Text style={ui.text}>
           Stake of {units(c.stake)} {token}, returned at the end unless used for a shortfall.
         </Text>
-        <Text style={ui.text}>
-          First deposit {due ? units(due) + ' ' + token : 'awaiting a fresh price'}. Contributions can change each
-          round.
-        </Text>
+        {practice ? (
+          <Text style={ui.text}>
+            Deposit of {deposit === null ? 'an amount awaiting a fresh price' : `${units(deposit)} ${token}`}. Prepays
+            all rounds; what is unused returns at the end.
+          </Text>
+        ) : (
+          <Text style={ui.text}>
+            First deposit {due ? units(due) + ' ' + token : 'awaiting a fresh price'}. Contributions can change each
+            round.
+          </Text>
+        )}
         <Text style={ui.text}>
           Late fee {c.lateBps / 100}% · new winner holdback {c.holdbackNewBps / 100}%
         </Text>
@@ -302,6 +313,11 @@ function JoinCircle() {
         <Text style={ui.muted}>
           An unpaid seat can be forced to take a discounted pot with its payout held. Default after winning affects the
           member’s record. Rent and network fees also apply.
+        </Text>
+        {practice && <Text style={ui.muted}>{TEST_TABLE_NOTE}. Test tokens have no value.</Text>}
+        <Text style={ui.muted}>
+          Joining also authorises a one-tap key on this phone for 24 hours. It can pay your contributions, bid, and
+          withdraw to your own token account, and nothing else.
         </Text>
         <Attribution />
       </View>
@@ -324,7 +340,9 @@ function JoinCircle() {
           <Text style={ui.error}>This circle uses a different mint from this build.</Text>
         ) : !app.wallet ? (
           <Button label="Connect wallet to join" disabled={!!app.busy} onPress={() => void app.login()} />
-        ) : !practice && !eligibility.canJoin ? (
+        ) : !practice && !extra.features.seekerCircles ? (
+          <Text style={ui.text}>Seeker-verified circles are switched off in this devnet build.</Text>
+        ) : !admitted ? (
           <View style={{ gap: 10 }}>
             <Text style={ui.text}>
               {eligibility.verified
@@ -334,11 +352,19 @@ function JoinCircle() {
             <Button label="Check my record" quiet onPress={() => router.push('/record' as never)} />
           </View>
         ) : (
-          <Button
-            label={due ? `Join and pay ${units(c.stake + due)} ${token}` : 'Waiting for a fresh price'}
-            disabled={!due || !!app.busy || failed}
-            onPress={() => app.attempt(join)}
-          />
+          <>
+            <Button
+              label={cost === null ? 'Waiting for a fresh price' : `Join and pay ${units(cost)} ${token}`}
+              disabled={cost === null || lacking || !!app.busy || failed}
+              onPress={() => app.attempt(join)}
+            />
+            {lacking && (
+              <Text style={ui.error}>
+                Your wallet holds {units(funds.data?.tokens ?? 0n)} {token}. Get devnet test funds on the home screen
+                first.
+              </Text>
+            )}
+          </>
         )}
         {!app.wallet && !open && c.status === CONSTANTS.status.forming && mintOk && (
           <Button label="Connect to review guarantees" disabled={!!app.busy} onPress={() => void app.login()} />
@@ -354,6 +380,6 @@ function JoinCircle() {
         {failed && <Button quiet label="Retry loading terms" onPress={refresh} />}
         {reset}
       </View>
-    </ScrollView>
+    </Screen>
   )
 }

@@ -5,22 +5,32 @@
  *
  * The wallet is the template's `useMobileWallet()` (Mobile Wallet Adapter
  * through @wallet-ui/react-native-kit), which keeps the authorization
- * between launches. Privy is login only, as in sample-expo-kit-privy: the
- * wallet signs Privy's sign-in message right after it connects.
+ * between launches. Connecting it is the whole sign-in: `login` asks the
+ * wallet to authorize and nothing else.
  */
-import { useLoginWithSiws, usePrivy } from '@privy-io/expo'
 import { isAddress, type Address, type Instruction, type Transaction } from '@solana/kit'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { fromUint8Array, useMobileWallet } from '@wallet-ui/react-native-kit'
+import { useMobileWallet } from '@wallet-ui/react-native-kit'
 import { closeSession } from 'chit-client'
-import { keyPairSigner, noSigner, type SessionKey } from 'rollup-kit-web'
+import { keyPairSigner, noSigner, type Executed, type SessionKey } from 'rollup-kit-web'
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
-import { readCircle, readRecord, rollupActor, run, walletReceipts, type Rpcs, type Step } from '../../core/chain.ts'
+import {
+  readCircle,
+  readRecord,
+  rollupActor,
+  run,
+  walletFunds,
+  walletReceipts,
+  type Rpcs,
+  type Step,
+} from '../../core/chain.ts'
+import { appendLog, loadLog, WALLET_LOG, type Sent } from '../../core/log.ts'
 import { enablePush } from '../../core/push.ts'
+import { status as serviceStatus } from '../../core/service.ts'
 import { ensureSession, forgetSession, loadSession } from '../../core/session.ts'
 import { teeLogin, teeRpcUrl, tokenFresh, type TeeToken } from '../../core/tee.ts'
-import { signatureOf, SIWS, walletSigner } from '../../core/wallet.ts'
+import { signatureOf, walletSigner } from '../../core/wallet.ts'
 import { workerClient } from '../../core/worker.ts'
 import {
   chainConfig,
@@ -33,6 +43,7 @@ import {
   rollupRpc,
   store,
   untilActive,
+  walletL1,
 } from './platform.ts'
 
 const CIRCLES_KEY = 'chit.circles.'
@@ -54,11 +65,19 @@ interface App {
   /** The session to sign rollup steps with, and the instruction to add to the next mainnet transaction when it is new. */
   sessionFor(): Promise<{ session: SessionKey; open: Instruction | null }>
   rpcs(using?: SessionKey): Promise<Rpcs>
-  /** Sends `steps`; rollup steps are signed by `session`, the stored one unless given (a new one from `sessionFor`). */
-  act(steps: Step[], session?: SessionKey): Promise<boolean>
+  /**
+   * Sends `steps` in order and returns what landed, or `null` when one failed (the reason is in `error`).
+   * Rollup steps are signed by `session`, the stored one unless given (a new one from `sessionFor`).
+   * Each step that lands is added to the log of `circle`, or to the wallet's own log without one.
+   */
+  act(steps: Step[], session?: SessionKey, circle?: Address): Promise<Executed[] | null>
+  /** Adds transactions the app did not send itself (the faucet's) to a log: a circle's, or the wallet's own. */
+  logSent(scope: string, entries: Sent[]): Promise<void>
   remember(circle: Address): Promise<void>
   restoreCircles(): Promise<number>
   revoke(key: Address): Promise<boolean>
+  /** Forgets the session key kept on this phone, once its grant is closed on Solana. */
+  dropSession(): Promise<void>
   signText(text: string): Promise<Uint8Array>
   turnOnPush(): Promise<boolean>
   worker: ReturnType<typeof workerClient>
@@ -89,12 +108,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   })
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const signInPending = useRef(false)
   const running = useRef(false)
   const token = useRef<TeeToken | null>(null)
   const tokenKey = useRef<string | null>(null)
-  const privy = usePrivy()
-  const { generateMessage, login: loginWithSiws } = useLoginWithSiws()
   const worker = useMemo(() => workerClient(extra.workerUrl, fetcher), [])
 
   // The wallet's session key, whenever the wallet changes (it is restored at launch).
@@ -116,50 +132,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const login = useCallback(async () => {
     setBusy('Connecting your wallet')
     setError(null)
-    signInPending.current = true
     try {
       await connect()
     } catch (e) {
-      signInPending.current = false
       setError(e instanceof Error ? e.message : 'The wallet did not connect.')
+    } finally {
       setBusy(null)
     }
   }, [connect])
-
-  // Privy's step, in the render where the new connection shows: wallet-ui's
-  // signMessages then carries its token, so the wallet asks only to sign.
-  useEffect(() => {
-    if (!signInPending.current || !address) return
-    signInPending.current = false
-    void (async () => {
-      try {
-        // Privy keeps the signed-in user: it takes a message of its own making.
-        const { message } = await generateMessage({ wallet: { address }, from: SIWS })
-        const signature = signatureOf(await signMessages(new TextEncoder().encode(message)))
-        await untilActive()
-        await loginWithSiws({
-          message,
-          signature: fromUint8Array(signature),
-          wallet: { walletClientType: 'mobile_wallet_adapter', connectorType: 'mobile_wallet_adapter' },
-        })
-      } catch (e) {
-        setError(e instanceof Error ? e.message : 'Privy did not sign you in.')
-      } finally {
-        setBusy(null)
-      }
-    })()
-  }, [address, generateMessage, signMessages, loginWithSiws])
 
   const logout = useCallback(async () => {
     if (wallet) await forgetSession(store, wallet.address)
     await clearDue()
     await clearReminders()
-    await privy.logout()
     await disconnect()
     setSession(null)
     token.current = null
     tokenKey.current = null
-  }, [wallet, privy, disconnect])
+  }, [wallet, disconnect])
 
   const sessionFor = useCallback(async () => {
     if (!wallet) throw new Error('Connect your wallet first.')
@@ -173,31 +163,41 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // key's.
   const rpcs = useCallback(
     async (using?: SessionKey): Promise<Rpcs> => {
-      if (!chainConfig.validator) return { l1, rollup: l1 }
-      if (!extra.rollupLogin) return { l1, rollup: rollupRpc(extra.rollupRpcUrl) }
+      if (!chainConfig.validator) return { l1, rollup: l1, wallet: walletL1 }
+      if (!extra.rollupLogin) return { l1, rollup: rollupRpc(extra.rollupRpcUrl), wallet: walletL1 }
       // The private rollup wants a token; the session key signs for it. Reading
       // without a session falls back to mainnet's committed copy.
       const key = using ?? session
-      if (!key) return { l1, rollup: l1 }
+      if (!key) return { l1, rollup: l1, wallet: walletL1 }
       if (!tokenFresh(token.current, now()) || tokenKey.current !== key.key.address) {
         token.current = await teeLogin(fetcher, extra.rollupRpcUrl, key.key)
         tokenKey.current = key.key.address
       }
-      return { l1, rollup: rollupRpc(teeRpcUrl(extra.rollupRpcUrl, token.current.token)) }
+      return { l1, rollup: rollupRpc(teeRpcUrl(extra.rollupRpcUrl, token.current.token)), wallet: walletL1 }
     },
     [session],
   )
 
+  const logSent = useCallback(
+    async (scope: string, entries: Sent[]) => {
+      if (!address || !entries.length) return
+      // The transaction landed whether or not the phone could note it.
+      const next = await appendLog(store, address, scope, entries).catch(() => null)
+      if (next) client.setQueryData(['log', address, scope], next)
+    },
+    [address, client],
+  )
+
   const act = useCallback(
-    async (steps: Step[], using?: SessionKey) => {
+    async (steps: Step[], using?: SessionKey, circle?: Address) => {
       if (!wallet) {
         setError('Connect your wallet first.')
-        return false
+        return null
       }
       setError(null)
       try {
         const signers = {
-          // Mainnet: the phone wallet signs and sends (Mobile Wallet Adapter
+          // Solana: the phone wallet signs and sends (Mobile Wallet Adapter
           // 2.0's required method); the app waits for it once back in front.
           // Sign-only is there for a wallet that has no sign-and-send.
           wallet: {
@@ -215,17 +215,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           },
           session: (using ?? session) ? keyPairSigner((using ?? session)!.key) : noSigner,
         }
-        const endpoints = steps.some((s) => s.layer === 'rollup') ? await rpcs(using) : { l1, rollup: l1 }
-        await run(endpoints, chainConfig, signers, steps, (step) => setBusy(step.label))
-        return true
+        const endpoints = steps.some((s) => s.layer === 'rollup')
+          ? await rpcs(using)
+          : { l1, rollup: l1, wallet: walletL1 }
+        const done: Executed[] = []
+        // One at a time, so a step that landed is in the log even when the next one fails.
+        for (const step of steps) {
+          const [sent] = await run(endpoints, chainConfig, signers, [step], () => setBusy(step.label))
+          done.push(sent)
+          const layer = chainConfig.validator ? step.layer : 'l1'
+          await logSent(circle ?? WALLET_LOG, [{ label: step.label, layer, signature: sent.signature, at: now() }])
+        }
+        return done
       } catch (e) {
         setError(e instanceof Error ? e.message : 'That did not go through.')
-        return false
+        return null
       } finally {
         setBusy(null)
       }
     },
-    [wallet, session, rpcs, signAndSendTransactions, signTransactions],
+    [wallet, session, rpcs, logSent, signAndSendTransactions, signTransactions],
   )
 
   const remember = useCallback(
@@ -255,16 +264,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return found.length
   }
 
+  const dropSession = async () => {
+    setSession(null)
+    token.current = null
+    tokenKey.current = null
+    if (address) await forgetSession(store, address)
+  }
+
   const revoke = async (key: Address) => {
     if (!address) return false
     const instruction = await closeSession(chainConfig.program, { owner: address, key })
-    const ok = await act([{ layer: 'l1', label: 'Revoke one-tap key', instructions: [instruction] }])
-    if (ok && key === session?.key.address) {
-      setSession(null)
-      token.current = null
-      tokenKey.current = null
-      await forgetSession(store, address)
-    }
+    const ok = !!(await act([{ layer: 'l1', label: 'Revoke one-tap key', instructions: [instruction] }]))
+    if (ok && key === session?.key.address) await dropSession()
     return ok
   }
 
@@ -294,9 +305,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     sessionFor,
     rpcs,
     act,
+    logSent,
     remember,
     restoreCircles,
     revoke,
+    dropSession,
     signText,
     turnOnPush,
     worker,
@@ -332,6 +345,38 @@ export function useCircle(address: Address | null, everyMs = 4_000) {
     failed: query.isError,
     refresh: () => void query.refetch(),
   }
+}
+
+/** What the wallet holds on Solana: lamports and test-token atoms, read again every ten seconds. */
+export function useFunds() {
+  const { wallet } = useApp()
+  return useQuery({
+    queryKey: ['funds', wallet?.address ?? null],
+    queryFn: () => walletFunds(l1, chainConfig, wallet!.address),
+    enabled: !!wallet,
+    refetchInterval: 10_000,
+  })
+}
+
+/** `chitd` as it says it is: the open table, its bots, when a price last landed. Not healthy when it cannot be read. */
+export function useService() {
+  return useQuery({
+    queryKey: ['service'],
+    queryFn: () => serviceStatus(fetcher, extra.serviceUrl),
+    refetchInterval: 15_000,
+  }).data
+}
+
+/** The transactions this phone sent for `scope` (a circle's address, or the wallet's own log), newest first. */
+export function useLog(scope: string = WALLET_LOG) {
+  const { wallet } = useApp()
+  return (
+    useQuery({
+      queryKey: ['log', wallet?.address ?? null, scope],
+      queryFn: () => loadLog(store, wallet!.address, scope),
+      enabled: !!wallet,
+    }).data ?? []
+  )
 }
 
 /** The wallet's repayment record (mainnet): `null` until it has one. */

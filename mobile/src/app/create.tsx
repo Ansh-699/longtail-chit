@@ -4,13 +4,13 @@ import { useRouter } from 'expo-router'
 import { useQuery } from '@tanstack/react-query'
 import React, { useState } from 'react'
 import { ScrollView, Text, TextInput, View } from 'react-native'
+import { Screen } from '../lib/Screen'
 import { Invite, Options } from '../lib/controls.tsx'
-import PracticeCircle from '../lib/PracticeCircle.tsx'
 import type { Address } from '@solana/kit'
 
 import { useApp, useNow, useRecord } from '../lib/app.tsx'
 import { Attribution, Button, Status } from '../lib/parts.tsx'
-import { chainConfig, extra, previewOnly } from '../lib/platform.ts'
+import { chainConfig, extra } from '../lib/platform.ts'
 import { ui } from '../lib/theme.ts'
 import { createSteps, termsProblem } from '../../core/chain.ts'
 import { estimate, money, parseAmount, recordSummary, UNITS, units, unitOf } from '../../core/model.ts'
@@ -48,7 +48,17 @@ function Choice<T>({
 }
 
 export default function Create() {
-  return previewOnly ? <PracticeCircle intent="create" /> : <NewCircle />
+  // A circle in USDC admits only Seeker-verified wallets, which this build cannot verify.
+  if (!extra.features.seekerCircles)
+    return (
+      <View style={[ui.screen, { gap: 12 }]}>
+        <Text style={ui.title}>Seeker-verified circles are switched off in this devnet build</Text>
+        <Text style={ui.text}>
+          A test-token table needs no Seeker check: join the open table, or host your own, from the home screen.
+        </Text>
+      </View>
+    )
+  return <NewCircle />
 }
 
 function NewCircle() {
@@ -116,7 +126,7 @@ function NewCircle() {
       deposit: stake,
       openSession: open,
     })
-    if (await app.act(steps)) {
+    if (await app.act(steps, undefined, circle)) {
       await app.remember(circle)
       setMade(circle)
     }
@@ -226,7 +236,7 @@ function NewCircle() {
   ]
 
   return (
-    <ScrollView style={ui.screen} contentContainerStyle={ui.content} keyboardShouldPersistTaps="handled">
+    <Screen>
       <Status />
       <Text style={ui.muted}>Step {step + 1} of 5</Text>
       <View style={[ui.card, { marginTop: 8 }]}>
@@ -249,6 +259,6 @@ function NewCircle() {
           )}
         </View>
       </View>
-    </ScrollView>
+    </Screen>
   )
 }

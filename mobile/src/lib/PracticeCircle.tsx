@@ -1,6 +1,5 @@
-import { WalletPlan } from './WalletPlan.tsx'
 import React, { useEffect, useRef, useState } from 'react'
-import { ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native'
+import { Text, TextInput, useWindowDimensions, View } from 'react-native'
 import Svg, { Path } from 'react-native-svg'
 import { SafeAreaView } from 'react-native-safe-area-context'
 
@@ -30,6 +29,7 @@ import { Bar, Button } from './parts.tsx'
 import { DiscountSlider, Options, Seats, ShareCode } from './controls.tsx'
 import CircleScene from './CircleScene'
 import { practiceStore as store } from './platform.ts'
+import { Screen, type ScreenRef } from './Screen'
 import { color, ui, seatsPalette } from './theme.ts'
 
 const KEY = 'chit.practice.v1'
@@ -142,7 +142,7 @@ function CircleRules({ setup, wide }: { setup: Setup; wide: boolean }) {
   )
 }
 
-function PracticeSetup({ setup, change }: { setup: Setup; change: (value: Setup) => void }) {
+export function PracticeSetup({ setup, change }: { setup: Setup; change: (value: Setup) => void }) {
   const [code, setCode] = useState('')
   const [feedback, setFeedback] = useState('')
   return (
@@ -305,23 +305,18 @@ function PracticeLedger({ game, rate }: { game: Practice; rate?: UnitPrice }) {
   )
 }
 
-export default function PracticeCircle({
-  intent = 'start',
-  walletPlans = false,
-}: {
-  walletPlans?: boolean
-  intent?: 'start' | 'create' | 'join'
-}) {
+/** The simulated circle of `/tutorial`: bots, credits and rounds that exist only on this device. */
+export default function PracticeCircle() {
   const { width } = useWindowDimensions()
   const [game, setGame] = useState<Practice | null>(null)
   const [setup, change] = useState(DEFAULT)
-  const [custom, customize] = useState(intent !== 'start')
+  const [custom, customize] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [now, setNow] = useState(clock)
   const [discount, setDiscount] = useState(1000)
   const [warning, setWarning] = useState('')
   const [reset, confirmReset] = useState(false)
-  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null)
+  const scroll = useRef<ScreenRef>(null)
   const writes = useRef(Promise.resolve())
   const [savedGame, setSavedGame] = useState<Practice | null>(null)
   useEffect(() => {
@@ -440,14 +435,10 @@ export default function PracticeCircle({
     </View>
   )
   return (
-    <SafeAreaView
-      style={{ flex: 1, backgroundColor: color.paper }}
-      edges={['bottom', 'left', 'right', ...(intent === 'start' ? ['top' as const] : [])]}
-    >
-      <ScrollView
+    <SafeAreaView style={{ flex: 1, backgroundColor: color.paper }} edges={['bottom', 'left', 'right']}>
+      <Screen
         ref={scroll}
         style={{ flex: 1 }}
-        keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
           width: '100%',
           maxWidth: wide ? 1280 : 610,
@@ -674,7 +665,6 @@ export default function PracticeCircle({
                 </View>
               </View>
             )}
-            {!game && walletPlans && <WalletPlan setup={setup} change={change} rate={rate} />}
             {!game && (
               <View style={!landing && { marginTop: 26 }}>
                 <CircleRules setup={setup} wide={wide} />
@@ -685,7 +675,7 @@ export default function PracticeCircle({
             </Text>
           </>
         )}
-      </ScrollView>
+      </Screen>
     </SafeAreaView>
   )
 }

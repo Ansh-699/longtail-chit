@@ -1,12 +1,11 @@
-import { useMobileWallet } from '@wallet-ui/react-native-kit'
 import React, { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { readRecord } from '../../core/chain.ts'
+import { useApp } from './app.tsx'
 import { chainConfig, l1 } from './platform.ts'
 import { Share, Text, TextInput, View } from 'react-native'
 import { encodePlan, planMessage, verifyPlan, weeklyBudget, PLAN_LIFETIME } from '../../core/plan.ts'
 import { equivalent, practiceCode, type Setup } from '../../core/practice.ts'
-import { signatureOf } from '../../core/wallet.ts'
 import type { UnitPrice } from '../../core/worker.ts'
 import { Attribution, Button } from './parts.tsx'
 import { color, ui } from './theme.ts'
@@ -22,7 +21,8 @@ export function WalletPlan({
   change: (setup: Setup) => void
   rate?: UnitPrice
 }) {
-  const { account, connect, disconnect, signMessages } = useMobileWallet()
+  // The wallet the app is connected with: the plan is signed as a message, never sent.
+  const { wallet: account, login, signText } = useApp()
   const [busy, setBusy] = useState(false)
   const [budget, setBudget] = useState({ code: '', value: '' })
   const [input, setInput] = useState('')
@@ -60,7 +60,7 @@ export function WalletPlan({
   const sign = async () => {
     if (!account) return
     const proposal = { owner: account.address, setup, issued: clock() }
-    const signature = signatureOf(await signMessages(planMessage(proposal)))
+    const signature = await signText(new TextDecoder().decode(planMessage(proposal)))
     const code = encodePlan(proposal, signature)
     const plan = await verifyPlan(code, clock())
     setSigned({ code, plan })
@@ -112,8 +112,8 @@ export function WalletPlan({
         <Text style={ui.muted}>The budget check needs a live rate. Retry rates above.</Text>
       )}
       <Text style={ui.muted}>
-        Sign these terms for others to review for seven days. No payment, login or deposit. Practice rounds run
-        separately.
+        Sign these terms for others to review for seven days. It is a signed message: no payment, no deposit and nothing
+        sent to Solana.
       </Text>
       {organizer && (
         <View style={{ gap: 5 }}>
@@ -131,7 +131,7 @@ export function WalletPlan({
                     ' late · ' +
                     record.data.defaults +
                     ' defaults'
-                  : 'No verified record found. Practice rounds never count toward repayment history.'}
+                  : 'No repayment record found. Test-token tables and the tutorial never write one.'}
             </Text>
           )}
         </View>
@@ -146,24 +146,9 @@ export function WalletPlan({
             disabled={busy}
             onPress={() => run(sign, 'Signature not verified. Try signing again in your wallet.')}
           />
-          <Button
-            label="Disconnect"
-            quiet
-            disabled={busy}
-            onPress={() =>
-              run(async () => {
-                await disconnect()
-                setSigned(null)
-              }, 'Could not disconnect.')
-            }
-          />
         </>
       ) : (
-        <Button
-          label="Connect Solana wallet"
-          disabled={busy}
-          onPress={() => run(() => connect(), 'Open a Mobile Wallet Adapter wallet on this phone and try again.')}
-        />
+        <Button label="Connect wallet" disabled={busy} onPress={() => void login()} />
       )}
       {valid && (
         <View style={{ gap: 8 }}>

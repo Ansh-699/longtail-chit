@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { ATA_PROGRAM_ID, ataPda, SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID } from "rollup-kit-web";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { amounts, clientKey, CONFIRM_MS, CONFIRM_POLLS, DEVNET_GENESIS, EMPTY, forget, NOT_OPEN } from "../src/faucet.ts";
+import { amounts, clientKey, CONFIRM_MS, CONFIRM_POLLS, DEVNET_GENESIS, EMPTY, forget, NOT_OPEN, PUBLIC_DEVNET_RPC } from "../src/faucet.ts";
 import { handle, type Deps, type Env } from "../src/index.ts";
 import { FaucetLedger, type LedgerNamespace, type LedgerState } from "../src/ledger.ts";
 import { addressBytes, faucetKey, kv, NOW, PROGRAM, SECRET, wallet } from "./helpers.ts";
@@ -48,6 +48,11 @@ function cluster(faucet: Address) {
     reads: true,
     sent: [] as Drip[],
     calls: [] as string[],
+    /** What the configured RPC answers everything with: an HTTP status (429: its key is used up), or null when it works. */
+    primary: null as null | number,
+    /** The cluster the public RPC says it is, and what it was asked. */
+    publicGenesis: DEVNET_GENESIS,
+    asked: { configured: [] as string[], public: [] as string[] },
   };
   const move = (map: Map<string, bigint>, key: string, by: bigint) => map.set(key, (map.get(key) ?? 0n) + by);
 
@@ -109,12 +114,15 @@ function cluster(faucet: Address) {
   }
 
   const fetcher = async (url: string, init?: RequestInit): Promise<Response> => {
-    expect(url).toBe(RPC);
+    // The two addresses are one cluster's nodes: the configured RPC and the public one.
+    expect([RPC, PUBLIC_DEVNET_RPC]).toContain(url);
     const { method, params } = JSON.parse(String(init?.body)) as { method: string; params: any[] };
     state.calls.push(method);
+    state.asked[url === RPC ? "configured" : "public"].push(method);
     const result = (value: unknown) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: value }));
+    if (url === RPC && state.primary !== null) return new Response("refused", { status: state.primary });
     if (!state.reads) return new Response("down", { status: 503 });
-    if (method === "getGenesisHash") return result(state.genesis);
+    if (method === "getGenesisHash") return result(url === RPC ? state.genesis : state.publicGenesis);
     if (method === "getLatestBlockhash") return result({ context: { slot: 1 }, value: { blockhash: DEVNET_GENESIS, lastValidBlockHeight: 1_000 } });
     if (method === "getMultipleAccounts") {
       const value = (params[0] as string[]).map((key) => {
@@ -459,6 +467,8 @@ describe("when the faucet cannot send", () => {
     net.state.fail = "transport";
     const first = await post(lost);
     expect([first.status, first.body.error, first.body.signature]).toEqual([502, "The faucet could not tell whether its transaction went through.", net.state.sent[0].signature]);
+    // The transaction may have gone through, so it is not offered to the public RPC, which could refuse it.
+    expect(net.state.asked.public).toEqual([]);
     net.state.fail = null;
     net.state.pending = 1_000;
     const second = await post(slow, { ip: "198.51.100.1" });
@@ -510,6 +520,9 @@ describe("when the faucet cannot send", () => {
     mainnet.net.state.genesis = MAINNET_GENESIS;
     for (let i = 0; i < 2; i++) expect(await mainnet.post(await mainnet.fresh())).toMatchObject({ status: 503, body: { error: "The faucet only works on Solana devnet." } });
     expect(mainnet.net.state.calls).toEqual(["getGenesisHash"]);
+    // A configured RPC on another cluster is a mistake in the settings: the public RPC does not stand in for it.
+    expect(mainnet.net.state.asked.public).toEqual([]);
+    expect(await mainnet.get()).toMatchObject({ status: 503, body: { error: "The faucet only works on Solana devnet." } });
     expect(mainnet.book.rows()).toEqual([]);
 
     forget();
@@ -523,6 +536,50 @@ describe("when the faucet cannot send", () => {
     net.state.reads = false;
     expect(await post(await fresh())).toMatchObject({ status: 503, body: { error: "The faucet cannot reach Solana devnet right now." } });
     expect((await get()).status).toBe(503);
+    expect(book.rows()).toEqual([]);
+    // Both nodes were tried each time, and neither answered.
+    expect(net.state.asked).toEqual({ configured: ["getGenesisHash", "getGenesisHash"], public: ["getGenesisHash", "getGenesisHash"] });
+  });
+
+  it("asks the public devnet RPC when the configured one's key is used up, and sends the whole drip there", async () => {
+    const { faucet, net, post, get, fresh, book } = await world();
+    const member = await fresh();
+    net.state.primary = 429;
+    const { status, body } = await post(member);
+    expect([status, body.lamports, body.tokens, body.confirmed]).toEqual([200, 5_000_000, 100_000_000, true]);
+    expect([net.lamports(member), await net.tokens(member)]).toEqual([5_000_000n, 100_000_000n]);
+    // The configured RPC was asked once and turned it away; the public one was checked for devnet, then did everything.
+    expect(net.state.asked).toEqual({ configured: ["getGenesisHash"], public: ["getGenesisHash", "getMultipleAccounts", "getLatestBlockhash", "sendTransaction", "getSignatureStatuses"] });
+    expect(book.rows()).toMatchObject([{ wallet: member, settled: 1 }]);
+    // The status route reads through it too.
+    expect(await get()).toMatchObject({ status: 200, body: { address: faucet, dripsToday: 1 } });
+
+    // A key refused outright (401, 403) is the same case.
+    for (const refusal of [401, 403]) {
+      forget();
+      const again = await world();
+      again.net.state.primary = refusal;
+      expect((await again.post(await again.fresh())).status).toBe(200);
+      expect(again.net.state.asked.public).toContain("sendTransaction");
+    }
+  });
+
+  it("uses a public RPC for nothing until it has said it is devnet", async () => {
+    const { net, post, get, fresh, book } = await world();
+    net.state.primary = 429;
+    net.state.publicGenesis = MAINNET_GENESIS;
+    for (let i = 0; i < 2; i++) expect(await post(await fresh())).toMatchObject({ status: 503, body: { error: "The faucet only works on Solana devnet." } });
+    expect((await get()).status).toBe(503);
+    // It was asked which cluster it is, once, and nothing else.
+    expect(net.state.asked.public).toEqual(["getGenesisHash"]);
+    expect([net.state.sent, book.rows()]).toEqual([[], []]);
+  });
+
+  it("keeps a refusal from the cluster as the answer: a transaction that fails the preflight is not sent elsewhere", async () => {
+    const { net, post, fresh, book } = await world();
+    net.state.fail = "preflight";
+    expect((await post(await fresh())).status).toBe(502);
+    expect(net.state.asked.public).toEqual([]);
     expect(book.rows()).toEqual([]);
   });
 });
