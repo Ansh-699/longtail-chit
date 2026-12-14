@@ -70,7 +70,16 @@ As of 14 Dec 2026, 13:40 UTC. Everything is on Solana devnet, with test tokens t
 
 ## Screenshots
 
-These four pictures show the simulated tutorial as the earlier practice build drew it on 13 Dec 2026. The tutorial is still in the app and on the website, now under a banner that says it is simulated. The browser test that took them blocks outside traffic, so they show "Live rates unavailable". No picture of the devnet screens or of the read-only website has been taken yet.
+The Android app on Solana devnet, from the screen recording of emulator run 49286692070 (14 Dec 2026, Solana Mobile's Fake Wallet): the terms before joining, a sealed bid in round 1, and the finished circle with what the wallet paid and received and each transaction from the phone.
+
+<img src="docs/screenshots/devnet-join.png" width="250" alt="Join a circle: member terms, the stake and prepaid deposit in test tokens, and the one-tap key's limits"> <img src="docs/screenshots/devnet-bid.png" width="250" alt="Round 1 of 3: a 10% bid placed, sealed until the reveal"> <img src="docs/screenshots/devnet-finished.png" width="250" alt="Finished after 3 rounds: paid and received in test tokens, with each transaction and its explorer link">
+
+The read-only website, `https://chit.ansht.in`, on 14 Dec 2026: the table the service hosts and a table finished that day.
+
+![Chit on Solana devnet: the open table hosted by the service and a recently finished table](docs/screenshots/site-home.png)
+
+The remaining four pictures show the simulated tutorial as the earlier practice build drew it on 13 Dec 2026. The tutorial is still in the app and on the website, now under a banner that says it is simulated. The browser test that took them blocks outside traffic, so they show "Live rates unavailable".
+
 
 ![Tutorial: five simulated members around a shared pot of credits](docs/screenshots/practice-home.png)
 
