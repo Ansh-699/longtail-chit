@@ -3,7 +3,7 @@
 //! program accepted in LiteSVM (`clients/chit/fixtures/chit.json`, the same
 //! file the TypeScript client is checked against).
 
-use chit::{opcode, state::*};
+use chit::{circle::Terms, opcode, state::*};
 use feed_kit::solana::{find_program_address, AccountMeta, Instruction, Pubkey};
 use rollup_kit::{
     magicblock::{
@@ -114,8 +114,12 @@ impl Chit {
         if self.rollup() {
             self.pda(&[BIDS_SEED, circle, nonce])
         } else {
-            self.pda(&[BOOK_SEED, circle])
+            self.book(circle)
         }
+    }
+    /// The mainnet book every circle is created with.
+    pub fn book(&self, circle: &Pubkey) -> Pubkey {
+        self.pda(&[BOOK_SEED, circle])
     }
     /// `Live`, at the circle's seal nonce.
     pub fn live(&self, circle: &Pubkey, nonce: &Nonce) -> Pubkey {
@@ -199,6 +203,109 @@ impl Chit {
         self.ix(vec![opcode::ACTIVATE], accounts)
     }
 
+    /// Instruction 3: the organiser pays the rent of the circle, its book and its
+    /// vault, and the circle's prefund. `alt_mint` is the other token of a
+    /// circle that accepts one (`terms.alt_index`).
+    pub fn create_circle(
+        &self,
+        organiser: &Pubkey,
+        terms: &Terms,
+        mint: &Pubkey,
+        alt_mint: Option<&Pubkey>,
+    ) -> Instruction {
+        let circle = self.circle(organiser, terms.id);
+        let mut data = vec![opcode::CREATE_CIRCLE];
+        data.extend_from_slice(&terms.id.to_le_bytes());
+        data.extend_from_slice(&terms.unit.to_le_bytes());
+        data.extend_from_slice(&[terms.seats_max, terms.mode, terms.sealing, terms.alt_index]);
+        data.extend_from_slice(&terms.contribution_units.to_le_bytes());
+        data.extend_from_slice(&terms.stake.to_le_bytes());
+        data.extend_from_slice(&terms.period.to_le_bytes());
+        data.extend_from_slice(&terms.window.to_le_bytes());
+        data.extend_from_slice(&terms.on_time.to_le_bytes());
+        data.extend_from_slice(&terms.fill_deadline.to_le_bytes());
+        data.extend_from_slice(&terms.max_discount_bps.to_le_bytes());
+        data.extend_from_slice(&terms.late_bps.to_le_bytes());
+        data.extend_from_slice(&terms.holdback_bps.to_le_bytes());
+        data.extend_from_slice(&terms.holdback_new_bps.to_le_bytes());
+        let alt = match alt_mint.filter(|_| terms.alt_index != NO_ALT) {
+            Some(alt) => [w(self.vault(&circle, alt)), r(*alt)],
+            None => [r(SYSTEM), r(SYSTEM)],
+        };
+        let [alt_vault, alt_mint] = alt;
+        self.ix(
+            data,
+            vec![
+                ws(*organiser),
+                r(self.config()),
+                w(circle),
+                w(self.book(&circle)),
+                w(self.vault(&circle, mint)),
+                r(*mint),
+                alt_vault,
+                alt_mint,
+                r(TOKEN_PROGRAM),
+                r(SYSTEM),
+            ],
+        )
+    }
+
+    /// Instruction 25: the organiser, once the circle is closed or cancelled and its
+    /// vaults are empty. `sealed` is the circle's `seal_nonce`.
+    pub fn close_circle(
+        &self,
+        organiser: &Pubkey,
+        circle: &Pubkey,
+        mint: &Pubkey,
+        alt_mint: Option<&Pubkey>,
+        sealed: &Nonce,
+    ) -> Instruction {
+        self.ix(
+            vec![opcode::CLOSE_CIRCLE],
+            vec![
+                ws(*organiser),
+                w(*circle),
+                w(self.book(circle)),
+                w(self.vault(circle, mint)),
+                alt_mint.map_or(r(SYSTEM), |alt| w(self.vault(circle, alt))),
+                w(self.live(circle, sealed)),
+                r(TOKEN_PROGRAM),
+            ],
+        )
+    }
+
+    /// Instruction 28: the receipt's wallet, once it is paid in full and the circle is
+    /// closed or cancelled.
+    pub fn close_receipt(&self, wallet: &Pubkey, circle: &Pubkey) -> Instruction {
+        self.ix(
+            vec![opcode::CLOSE_RECEIPT],
+            vec![ws(*wallet), r(*circle), w(self.receipt(circle, wallet))],
+        )
+    }
+
+    /// The associated token program's `CreateIdempotent`: makes `wallet`'s
+    /// token account for `mint` at `payer`'s cost, and does nothing when it
+    /// is there. `pay` sends tokens only to that account.
+    pub fn create_token_account(
+        &self,
+        payer: &Pubkey,
+        wallet: &Pubkey,
+        mint: &Pubkey,
+    ) -> Instruction {
+        Instruction {
+            program_id: chit::custody::ASSOCIATED_TOKEN_PROGRAM_ID.to_bytes(),
+            accounts: vec![
+                ws(*payer),
+                w(self.ata(wallet, mint)),
+                r(*wallet),
+                r(*mint),
+                r(SYSTEM),
+                r(TOKEN_PROGRAM),
+            ],
+            data: vec![1],
+        }
+    }
+
     /// 4.
     pub fn join(&self, wallet: &Pubkey, circle: &Pubkey, mint: &Pubkey) -> Instruction {
         self.ix(
@@ -266,6 +373,33 @@ impl Chit {
     }
 
     // ---- rollup ----
+
+    /// Instruction 13: the reporter makes `Ref` at `nonce` (fresh for every send) and
+    /// the sponsor keeps the nonce. `current` is the nonce the sponsor
+    /// names now, when it names one: another `Ref` is made only once that
+    /// one is gone.
+    pub fn init_ref(
+        &self,
+        reporter: &Pubkey,
+        nonce: &Nonce,
+        current: Option<&Nonce>,
+    ) -> Instruction {
+        let mut accounts = vec![
+            ws(*reporter),
+            r(self.config()),
+            w(self.sponsor()),
+            w(self.pda(&[REF_SEED, nonce])),
+            r(SYSTEM),
+            w(EPHEMERAL_VAULT_ID.to_bytes()),
+            r(MAGIC_PROGRAM_ID.to_bytes()),
+        ];
+        if let Some(current) = current {
+            accounts.push(r(self.pda(&[REF_SEED, current])));
+        }
+        let mut data = vec![opcode::INIT_REF];
+        data.extend_from_slice(nonce);
+        self.ix(data, accounts)
+    }
 
     /// 14.
     pub fn post_ref(
@@ -514,14 +648,27 @@ pub(crate) mod tests {
         }
     }
 
+    /// Each account as (address, signer, writable).
+    fn metas(accounts: &[AccountMeta]) -> Vec<(Pubkey, bool, bool)> {
+        accounts
+            .iter()
+            .map(|m| (m.pubkey, m.is_signer, m.is_writable))
+            .collect()
+    }
+
     #[track_caller]
-    fn same(fixture: &Value, name: &str, built: Instruction) {
-        let recorded = fixture["instructions"]
+    fn recorded<'a>(fixture: &'a Value, name: &str) -> &'a Value {
+        fixture["instructions"]
             .as_array()
             .unwrap()
             .iter()
             .find(|ix| ix["name"] == name)
-            .unwrap_or_else(|| panic!("no {name} in the fixture"));
+            .unwrap_or_else(|| panic!("no {name} in the fixture"))
+    }
+
+    #[track_caller]
+    fn same(fixture: &Value, name: &str, built: Instruction) {
+        let recorded = recorded(fixture, name);
         assert_eq!(
             b58(&built.program_id),
             fixture["programId"].as_str().unwrap()
@@ -589,6 +736,117 @@ pub(crate) mod tests {
             key(&p["permission"])
         );
         assert_eq!(Chit::new([0; 32]).bids(&circle, &nonce), key(&p["book"]));
+    }
+
+    #[test]
+    fn create_close_and_close_receipt_match_what_the_program_accepted() {
+        let f = fixture();
+        let i = &f["inputs"];
+        let chit = Chit::new(key(&i["validator"])).with_ref_nonce(nonce_of(&i["refNonce"]));
+        let circle = key(&f["pdas"]["circle"]);
+        let (organiser, member1) = (key(&i["organiser"]), key(&i["member1"]));
+        let (usdc, alt) = (key(&i["usdcMint"]), key(&i["altMint"]));
+        let t = &i["terms"];
+        let terms = Terms {
+            id: number(&t["id"]),
+            unit: number(&t["unit"]) as u16,
+            seats_max: number(&t["seatsMax"]) as u8,
+            mode: number(&t["mode"]) as u8,
+            sealing: number(&t["sealing"]) as u8,
+            alt_index: number(&t["altIndex"]) as u8,
+            contribution_units: number(&t["contributionUnits"]),
+            stake: number(&t["stake"]),
+            period: number(&t["period"]) as i64,
+            window: number(&t["window"]) as i64,
+            on_time: number(&t["onTime"]) as i64,
+            fill_deadline: number(&t["fillDeadline"]) as i64,
+            max_discount_bps: number(&t["maxDiscountBps"]) as u16,
+            late_bps: number(&t["lateBps"]) as u16,
+            holdback_bps: number(&t["holdbackBps"]) as u16,
+            holdback_new_bps: number(&t["holdbackNewBps"]) as u16,
+        };
+        assert_eq!(chit.circle(&organiser, terms.id), circle);
+        assert_eq!(chit.book(&circle), key(&f["pdas"]["book"]));
+        same(
+            &f,
+            "createCircle",
+            chit.create_circle(&organiser, &terms, &usdc, Some(&alt)),
+        );
+        same(
+            &f,
+            "closeCircle",
+            chit.close_circle(
+                &organiser,
+                &circle,
+                &usdc,
+                Some(&alt),
+                &nonce_of(&i["sealNonce"]),
+            ),
+        );
+        same(&f, "closeReceipt", chit.close_receipt(&member1, &circle));
+        same(
+            &f,
+            "initRef",
+            chit.init_ref(&key(&i["reporter"]), &nonce_of(&i["refNonce"]), None),
+        );
+        // After a rollup lost `Ref`: the one the sponsor still names goes
+        // along, read-only, and nothing else changes.
+        let lost = nonce_of(&i["sealNonce"]);
+        let again = chit.init_ref(&key(&i["reporter"]), &nonce_of(&i["refNonce"]), Some(&lost));
+        let first = chit.init_ref(&key(&i["reporter"]), &nonce_of(&i["refNonce"]), None);
+        assert_eq!(again.data, first.data);
+        assert_eq!(metas(&again.accounts[..7]), metas(&first.accounts));
+        assert_eq!(
+            metas(&again.accounts[7..]),
+            metas(&[r(chit.pda(&[REF_SEED, &lost]))])
+        );
+
+        // The hosted table has one token: the places of the other vault and
+        // its mint are held by the system program, which nothing writes.
+        let table = crate::host::table_terms(1_000, 60);
+        let (made, closed) = (
+            chit.create_circle(&organiser, &table, &usdc, None),
+            chit.close_circle(&organiser, &circle, &usdc, None, &[0; 8]),
+        );
+        assert_eq!(made.data.len(), 1 + 70);
+        assert_eq!(made.accounts.len(), 10);
+        let none = metas(&[r(SYSTEM)]);
+        assert_eq!(metas(&made.accounts[6..8]), [none[0], none[0]]);
+        assert_eq!(metas(&closed.accounts[4..5]), none);
+        // An alternate mint handed to a circle that takes none is ignored.
+        let ignored = chit.create_circle(&organiser, &table, &usdc, Some(&alt));
+        assert_eq!(metas(&ignored.accounts), metas(&made.accounts));
+    }
+
+    #[test]
+    fn pay_is_preceded_by_the_idempotent_token_account_creation() {
+        let f = fixture();
+        let i = &f["inputs"];
+        let chit = Chit::new(key(&i["validator"]));
+        let (payer, wallet, mint) = (key(&i["admin"]), key(&i["organiser"]), key(&i["usdcMint"]));
+        let create = chit.create_token_account(&payer, &wallet, &mint);
+        assert_eq!(
+            b58(&create.program_id),
+            "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
+        );
+        // `CreateIdempotent`, not `Create` (0), which fails on an account
+        // that exists.
+        assert_eq!(create.data, [1]);
+        // The account it makes is the one the program's `pay` pays into.
+        let pay = recorded(&f, "pay");
+        let token_account = pay["accounts"][4][0].as_str().unwrap();
+        assert_eq!(b58(&create.accounts[1].pubkey), token_account);
+        assert_eq!(
+            metas(&create.accounts),
+            metas(&[
+                ws(payer),
+                w(key(&pay["accounts"][4][0])),
+                r(wallet),
+                r(mint),
+                r(SYSTEM),
+                r(TOKEN_PROGRAM)
+            ])
+        );
     }
 
     #[test]

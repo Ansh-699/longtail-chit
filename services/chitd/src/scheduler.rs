@@ -71,7 +71,7 @@ impl Action {
 /// rent: 3,480 lamports a byte-year, two years). A delegated fee payer must
 /// keep it in the rollup too: a commit that would take it below is refused
 /// with `InsufficientFundsForRent` (seen on a local rollup, 9 Dec 2026).
-pub fn rent_exempt(len: usize) -> u64 {
+pub const fn rent_exempt(len: usize) -> u64 {
     (len as u64 + 128) * 3_480 * 2
 }
 
@@ -126,6 +126,17 @@ pub fn fee_payer(view: &View, lamports: Option<u64>, policy: &TopUpPolicy) -> Op
             .is_some_and(|circle| circle.status == STATUS_ACTIVE);
     let amount = top_up(lamports.filter(|_| running)?, Circle::LEN, policy)?;
     Some(Action::TopUp { amount })
+}
+
+/// What the service key sends for a circle: everything in the rollup,
+/// where a transaction costs nothing, but on Solana only for a circle it
+/// organises (`own`). Anyone else's circle is started, activated and paid
+/// by its own members.
+pub fn for_service(actions: Vec<Action>, own: bool) -> Vec<Action> {
+    actions
+        .into_iter()
+        .filter(|action| own || action.in_rollup())
+        .collect()
 }
 
 /// One circle as both layers show it.
@@ -208,19 +219,25 @@ pub fn decide(view: &View) -> Vec<Action> {
         });
         return actions;
     };
-    if view.rollup_mode && !view.crank_exists && circle.phase != PHASE_DONE {
-        actions.push(Action::Schedule);
-    }
+    // A seat that was not credited cannot bid (`place_bid` refuses it), and
+    // the round a tick opens debits only what was credited. So credits go
+    // first, and the crank and the tick wait for the pass that finds every
+    // seat credited.
+    let mut credited = true;
     for receipt in view.receipts {
         let Ok(index) = member_seat(circle, receipt) else {
             continue;
         };
         let seat = &circle.seat[index];
         if (0..TOKENS).any(|k| receipt.deposited[k] > seat.credited[k]) {
+            credited = false;
             actions.push(Action::Credit {
                 wallet: receipt.wallet,
             });
         }
+    }
+    if view.rollup_mode && !view.crank_exists && circle.phase != PHASE_DONE && credited {
+        actions.push(Action::Schedule);
     }
     let late = match circle.phase {
         PHASE_SETTLED => view.now >= opens_at(circle).saturating_add(GRACE),
@@ -229,7 +246,7 @@ pub fn decide(view: &View) -> Vec<Action> {
         PHASE_OPEN => view.now >= closes_at(circle).saturating_add(GRACE),
         _ => false,
     };
-    if late {
+    if late && credited {
         actions.push(Action::Tick);
     }
     if circle.phase == PHASE_DONE {
@@ -478,6 +495,83 @@ mod tests {
                 Action::Credit { wallet: WALLETS[2] }
             ]
         );
+    }
+
+    #[test]
+    fn credit_precedes_schedule_and_the_tick_waits_for_it() {
+        // Just activated: no crank yet, round 1 already late, and two
+        // members' prepaid rounds not credited.
+        let (circle, mut receipts) = (circle(), receipts());
+        receipts[1].deposited[0] = 500;
+        receipts[3].deposited[0] = 500;
+        let decide_at = |receipts: &[Receipt], crank_exists: bool| {
+            decide(&View {
+                now: 9_000 + GRACE,
+                rollup_mode: true,
+                l1: &circle,
+                delegated: true,
+                rollup: Some(&circle),
+                live: Some(&live(0)),
+                crank_exists,
+                receipts,
+            })
+        };
+        let credits = [1, 3].map(|seat| Action::Credit {
+            wallet: WALLETS[seat],
+        });
+        // Credits only: no crank and no tick opens the round before them.
+        assert_eq!(decide_at(&receipts, false), credits);
+        assert_eq!(decide_at(&receipts, true), credits);
+        // One landed: still held for the other.
+        receipts[1].deposited[0] = 50;
+        assert_eq!(decide_at(&receipts, false), [credits[1]]);
+        // Every seat credited: the crank, and the late tick.
+        receipts[3].deposited[0] = 50;
+        assert_eq!(
+            decide_at(&receipts, false),
+            [Action::Schedule, Action::Tick]
+        );
+        // A circle that can never go on is still unwound.
+        receipts[3].deposited[0] = 500;
+        let stalled = decide(&View {
+            now: 9_000 + chit::round::MIN_STALL,
+            rollup_mode: true,
+            l1: &circle,
+            delegated: true,
+            rollup: Some(&circle),
+            live: Some(&live(0)),
+            crank_exists: false,
+            receipts: &receipts,
+        });
+        assert_eq!(stalled, [Action::Finish]);
+    }
+
+    #[test]
+    fn a_circle_organised_by_another_key_gets_no_l1_instruction() {
+        let every = vec![
+            Action::TopUp { amount: 1 },
+            Action::Start,
+            Action::Activate,
+            Action::Cancel,
+            Action::Pay {
+                wallet: WALLETS[0],
+                k: 0,
+            },
+            Action::Record {
+                seat: 0,
+                member: WALLETS[0],
+            },
+            Action::Seal { tee: false },
+            Action::Schedule,
+            Action::Credit { wallet: WALLETS[0] },
+            Action::Tick,
+            Action::Finish,
+        ];
+        // Its own circle: everything.
+        assert_eq!(for_service(every.clone(), true), every);
+        // Someone else's: only what the rollup takes, which is free.
+        assert_eq!(for_service(every.clone(), false), every[6..]);
+        assert!(every[..6].iter().all(|action| !action.in_rollup()));
     }
 
     #[test]

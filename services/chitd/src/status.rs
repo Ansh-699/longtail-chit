@@ -9,6 +9,8 @@ use std::{
 use feed_kit::{budget::Budget, reporter::ReporterStatus};
 use serde_json::{json, Value};
 
+use crate::spend::Finished;
+
 /// What the scheduler did in its last pass.
 #[derive(Clone, Debug, Default, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,6 +37,32 @@ pub struct FeePayer {
     pub last_top_up_at: Option<u64>,
 }
 
+/// The table host, as the last pass left it.
+#[derive(Clone, Debug, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostStatus {
+    /// `HOST_TABLES`.
+    pub enabled: bool,
+    /// The service key: the organiser of every hosted table.
+    pub key: String,
+    /// The table a person can join now.
+    pub table: Option<String>,
+    /// Every table of the key's that is not closed yet.
+    pub hosted: Vec<String>,
+    pub created_today: u32,
+    /// Lamports the service key's landed transactions took today (UTC).
+    pub spent_today: u64,
+    /// `HOST_DAILY_LAMPORTS`.
+    pub daily_budget: u64,
+    /// No new table now: the day's budget or count is used up, the key is
+    /// below its floor, or the ledger could not be read or written.
+    pub paused: bool,
+    /// The last 20 tables that ran to their end, newest first.
+    pub recent: Vec<Finished>,
+    /// What a hosted table's `create_circle` carries (`host::TABLE`).
+    pub terms: Value,
+}
+
 /// Each `Ref` slot and its reporter's status.
 pub type Slots = Vec<(u8, Arc<Mutex<ReporterStatus>>)>;
 
@@ -43,6 +71,8 @@ pub fn body(
     reporters: &Slots,
     budget: &Budget,
     scheduler: &Mutex<SchedulerStatus>,
+    bots: &[String],
+    host: &Mutex<HostStatus>,
 ) -> Value {
     let slots: Vec<Value> = reporters
         .iter()
@@ -58,6 +88,8 @@ pub fn body(
         "slots": slots,
         "coingeckoBudget": budget.status(),
         "scheduler": *scheduler.lock().expect("status lock"),
+        "bots": bots,
+        "host": *host.lock().expect("status lock"),
     })
 }
 
@@ -95,7 +127,76 @@ mod tests {
             fee_payers: BTreeMap::from([("Circle1".to_string(), payer)]),
             ..SchedulerStatus::default()
         });
-        let body = body("rollup", &reporters, &Budget::new(30, 10_000), &scheduler);
+        let bots = ["Bot1".to_string(), "Bot2".to_string()];
+        let host = Mutex::new(HostStatus {
+            enabled: true,
+            key: "Service".to_string(),
+            table: Some("Table".to_string()),
+            hosted: vec!["Table".to_string(), "Running".to_string()],
+            created_today: 2,
+            spent_today: 1_400_000,
+            daily_budget: 60_000_000,
+            paused: false,
+            recent: vec![Finished {
+                circle: "Done".to_string(),
+                rounds: 3,
+                closed_at: 90,
+                close_signature: "Signature".to_string(),
+            }],
+            terms: crate::host::terms_json(2_592_000),
+        });
+        let body = body(
+            "rollup",
+            &reporters,
+            &Budget::new(30, 10_000),
+            &scheduler,
+            &bots,
+            &host,
+        );
+        assert_eq!(body["bots"], json!(["Bot1", "Bot2"]));
+        assert_eq!(
+            body["host"],
+            json!({
+                "enabled": true,
+                "key": "Service",
+                "table": "Table",
+                "hosted": ["Table", "Running"],
+                "createdToday": 2,
+                "spentToday": 1_400_000,
+                "dailyBudget": 60_000_000,
+                "paused": false,
+                "recent": [{"circle": "Done", "rounds": 3, "closedAt": 90, "closeSignature": "Signature"}],
+                "terms": {
+                    "unit": 0,
+                    "seatsMax": 3,
+                    "mode": 0,
+                    "sealing": 1,
+                    "altIndex": 255,
+                    "contributionUnits": 10_000_000,
+                    "stake": 5_000_000,
+                    "period": 120,
+                    "window": 120,
+                    "onTime": 60,
+                    "fillSeconds": 2_592_000,
+                    "maxDiscountBps": 3_000,
+                    "lateBps": 500,
+                    "holdbackBps": 2_000,
+                    "holdbackNewBps": 5_000,
+                },
+            })
+        );
+        // No table open: `table` is there, and null.
+        let idle = Mutex::new(HostStatus::default());
+        let none = super::body(
+            "rollup",
+            &reporters,
+            &Budget::new(30, 10_000),
+            &scheduler,
+            &[],
+            &idle,
+        );
+        assert_eq!(none["host"]["table"], Value::Null);
+        assert_eq!(none["bots"], json!([]));
         assert_eq!(body["slots"].as_array().unwrap().len(), 3);
         assert_eq!(body["slots"][2]["slot"], 14);
         assert_eq!(body["scheduler"]["passes"], 3);
