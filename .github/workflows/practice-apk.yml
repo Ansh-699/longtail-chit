@@ -9,8 +9,7 @@ on:
   push:
     paths:
       - "mobile/**"
-      # The website's own files are not in the Android build.
-      - "!mobile/**/*.web.tsx"
+      - "!mobile/**/*.web.tsx" # the website's own files are not in the Android build
       - "!mobile/**/*.web.ts"
       - "clients/chit/**"
 
