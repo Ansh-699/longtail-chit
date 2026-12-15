@@ -1,6 +1,27 @@
-# Chit · Long Tail Seeker
+<p align="center">
+  <img src="docs/media/banner.jpg" alt="Chit: a savings circle on your phone" width="860">
+</p>
 
-[Android builds](https://github.com/Ansh-699/longtail-chit/releases) · [Which build is published, and what is running](#deployed-state) · [The earlier practice APK](#the-earlier-practice-apk)
+<h1 align="center">Chit</h1>
+
+<p align="center">
+  <b>CoinGecko Long Tail · Seeker Mobile Apps track</b><br>
+  A savings circle on an Android phone: members pay in every round, and the biggest discount bid takes the pot.<br>
+  Sealed bids on Solana devnet and a MagicBlock rollup, priced by the CoinGecko API. Test tokens with no value.
+</p>
+
+<p align="center">
+  <a href="https://github.com/Ansh-699/longtail-chit/releases"><b>Android APK</b> ↗</a> ·
+  <a href="https://youtu.be/65pcaZvFXNU"><b>Demo video</b> ↗</a> ·
+  <a href="https://chit.ansht.in"><b>Live tables</b> ↗</a> ·
+  <a href="docs/README.md"><b>Docs</b></a> ·
+  <a href="https://chit.ansht.in/docs">Docs on the site ↗</a> ·
+  <a href="#how-it-works-in-short">How it works</a> ·
+  <a href="#deployed-state">Deployed state</a> ·
+  <a href="#setup">Setup</a> ·
+  <a href="#how-coingecko-api-is-used">CoinGecko</a> ·
+  <a href="#how-solana-mobile-is-used">Solana Mobile</a>
+</p>
 
 Docs: [Chit docs](docs/README.md), the end-to-end guide with diagrams of the app, the service, CoinGecko prices, the rollup and the program.
 
@@ -11,6 +32,46 @@ Two Android builds exist, and they are different apps. `chit-devnet-arm64.apk` (
 [What a person does](#what-a-person-does) · [Deployed state](#deployed-state) · [The journey on devnet](#the-journey-on-devnet-14-dec-2026) · [Setup](#setup) · [Architecture](docs/architecture.md) · [Costs](docs/cost.md) · [Runbook](docs/runbook.md)
 
 In this README "Solana" means the base layer, as opposed to the rollup. The older dated rows near the end say "mainnet" for the same thing: a local validator or devnet. Nothing has been deployed to Solana mainnet.
+
+## How it works, in short
+
+1. **Connect.** The app connects a phone wallet through Mobile Wallet Adapter. The faucet sends devnet SOL for fees and 100 test tokens.
+2. **Join.** One `signAndSendTransactions` approval takes a seat, pays the stake and all three rounds into a vault on Solana devnet, and authorises a session key for 24 hours.
+3. **Price.** Every 60 seconds the service reads `/simple/price` from CoinGecko and posts five reference values to the rollup. Each round's contribution, 10 US dollars in test tokens, comes from the posted value, and no round opens on a value over 300 seconds old.
+4. **Bid.** The session key signs each bid in the MagicBlock rollup with no wallet prompt. A bid is a hash until the reveal, and the biggest discount takes the pot.
+5. **Payout.** After round three the service pays every seat on Solana devnet, and Return test funds sends everything back to the faucet.
+
+```mermaid
+flowchart TB
+  subgraph people["People"]
+    app["Chit app on Android"]
+    wallet["Phone wallet, signs on Solana"]
+    key["Session key, signs in the rollup"]
+    browser["Browser, read-only website"]
+  end
+  subgraph offchain["Off chain"]
+    worker["Cloudflare Worker: pages, /v1/units, /v1/faucet"]
+    chitd["chitd on a VM: reporter, scheduler, host, bots"]
+  end
+  cg["CoinGecko API, /simple/price"]
+  subgraph er["MagicBlock rollup, with VRF, Hydra crank, committor"]
+    circle["Circle, delegated"]
+    eph["Book of bids, Ref, Live"]
+  end
+  sol["Solana devnet: Chit program, vaults, Config, Receipt, Record, Session"]
+  app -->|"prices, faucet, open table"| offchain
+  browser -->|"pages, status"| offchain
+  worker -->|"on a cache miss"| cg
+  chitd -->|"every 60 s"| cg
+  key -->|"pay, bid, reveal, withdraw"| circle
+  wallet -->|"join, return test funds"| sol
+  worker -->|"faucet transfer"| sol
+  chitd -->|"post_ref, seal, credit, finish"| eph
+  chitd -->|"create, start, activate, pay, close"| sol
+  circle <-->|"delegate, commit"| sol
+```
+
+More diagrams, covering the user journey, the data path, the program and the deployment, are in [the docs hub](docs/README.md) and on the site at https://chit.ansht.in/docs.
 
 ## What a person does
 
@@ -43,7 +104,7 @@ As of 14 Dec 2026, 18:51 UTC for the app's emulator run and 18:09 UTC for the we
 | Website | `https://chit.ansht.in` serves the read-only view of devnet circles. It was deployed again at 18:09 UTC on 14 Dec 2026 from commit `9efac28`, and `node deploy/cloudflare/verify.mjs https://chit.ansht.in` passed after that deployment (units, faucet, home at the root, service line, the open table and its page, a record lookup, the tutorial redirect, the content policy). It has no wallet: circles are joined from the Android app. Read at 18:09 UTC: `/join` redirects to `/tutorial`, an unknown path such as `/settings` answers a 404 page with a way home, and `/favicon.png` answers 200. |
 | Android app, devnet build (`in.ansht.chit.devnet`) | Built as an APK by the private workflow and played on an Android emulator with Solana Mobile's Fake Wallet. The latest build is run 49356301555 (commit `9efac28`, APK SHA-256 `5796d44231bfff0b7561e6e412752e62acba2ca7ebe17246c812f7add9cd7b06`): it passed 48 of 48 checks, finishing at 18:51 UTC on 14 Dec 2026. Wallet [`4VNCtMXw…`](https://explorer.solana.com/address/4VNCtMXweKVLv7uh1UD7bAtqKskM5RQgKejXjUrrpMbp?cluster=devnet) took the faucet's funds ([transaction](https://explorer.solana.com/tx/3mLWRc9j61WMhtp4rsKUuSxugcbpb98ZdYn7uQruqKeivhEY66c8Ed6dhdvrsdvMeCvt1UvrHAbe7Wa7NzJEiFxA?cluster=devnet)), joined table [`Aq8cK6Bv…`](https://explorer.solana.com/address/Aq8cK6BvsaZV41sgPooFXbUNSdCK61pAPN2qSuaYekQx?cluster=devnet) ([join](https://explorer.solana.com/tx/NpKwsxnjxAvw5UT4BrcECCxRfRb1kivVtKxD5LYWDJwMKkVNzPJST87WHXBGGKYEDGEoAtr91g3KNbW37BR3yjS?cluster=devnet)), bid and revealed with its session key in the rollup ([commit](https://explorer.solana.com/tx/jhmQwRVcUZFydVmi4Q8kVf5sWkRCWdA7W7s47UoRRbRCKEcJ4D9xb7YYbptWL718UxS88vuuLDupUSVrZb1hKsd?cluster=custom&customUrl=https%3A%2F%2Fdevnet-as.magicblock.app), [reveal](https://explorer.solana.com/tx/2vitx4Jk2QBWXmKyQ1NkdnE1xstbcHvehz61HXGoHmACtQhCgagWHWKPAoxWa9uiyqMfZomWygBVdMp9XoJ2DMvg?cluster=custom&customUrl=https%3A%2F%2Fdevnet-as.magicblock.app)), played three rounds against the two bots, read "You paid 38.008745 and received 39.46131 test tokens", and returned everything ([return](https://explorer.solana.com/tx/5i8oRxJrjdbw4AR18bgf5DGtuAqbV34dwpNkWdL6hz7hdiaqKTkyzDxPEN2KX1Ksx5j9Zs96pVEAb8Qb1vRWbWxW?cluster=devnet)). The run's second job read those five transactions back from public RPC: 21 checks. This build carries the audit fixes of 14 Dec: the planner speaks of USDC proposals, a member is shown what the service does next and not its buttons, and "Host your own table" is hidden. Earlier builds passed the same 48 checks in runs 49286692070 (commit `ac1cf6a`) and 49290059971 (commit `54e8706`). This APK is the one released for download, in the next row. It has not run on a physical phone. |
 | Android app, published APK | [`chit-devnet-arm64.apk`](https://github.com/Ansh-699/longtail-chit/releases) on the releases page of `longtail-chit`: the devnet app, package `in.ansht.chit.devnet`, built by run 49356301555 and signed with the template test key. SHA-256 `5796d44231bfff0b7561e6e412752e62acba2ca7ebe17246c812f7add9cd7b06`: check it before installing (`sha256sum chit-devnet-arm64.apk`). Use a test device and a test wallet: the template test key is public, so the signature does not authenticate future updates. The earlier practice build `practice-1ee22abb` (`in.ansht.chit.practice`) is still on that page as a prerelease: [`chit-practice-arm64.apk`](https://github.com/Ansh-699/longtail-chit/releases/download/practice-1ee22abb/chit-practice-arm64.apk) with its [SHA-256](https://github.com/Ansh-699/longtail-chit/releases/download/practice-1ee22abb/SHA256SUMS). It is a simulation that does not talk to devnet. |
-| Public source | `longtail-chit` on GitHub is a snapshot of this tree. Its history is its own and starts with its first snapshot on 13 Dec 2026, not with the work on 9 Dec. `longtail-rollup-kit` is a snapshot of the kit it builds against, at the commit [Setup](#setup) pins. |
+| Source | This repository, with its full history from 9 Dec 2026, built against [`rollup-kit`](https://github.com/Ansh-699/rollup-kit) at the commit [Setup](#setup) pins. `longtail-chit` on GitHub is an earlier snapshot of this tree and holds the APK releases. |
 <!-- deployed-state:end -->
 
 ## The journey on devnet, 14 Dec 2026
@@ -87,9 +148,9 @@ The read-only website, `https://chit.ansht.in`, on 14 Dec 2026: the table the se
 Start from a new directory. You need Node 24.10 or newer and pnpm 10. The browser test also needs Chrome. Nothing here needs a wallet, a key or an account.
 
 ```sh
-git clone https://github.com/Ansh-699/longtail-rollup-kit.git rollup-kit
+git clone https://github.com/Ansh-699/rollup-kit.git rollup-kit
 git -C rollup-kit checkout 653b91a022e0a3da1eba3ff4c58be076f8f50b1f
-git clone https://github.com/Ansh-699/longtail-chit.git chit
+git clone https://github.com/Ansh-699/chit.git chit
 (cd rollup-kit && pnpm install --frozen-lockfile)
 cd chit
 pnpm install --frozen-lockfile
