@@ -13,3 +13,4 @@ id.json
 .wrangler/
 google-services.json
 .local-rollup/
+__pycache__/

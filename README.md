@@ -131,6 +131,7 @@ Needs Rust (stable), the Solana CLI 4.x (for `cargo-build-sbf`; this ran on 4.4.
 ```sh
 export CARGO_INCREMENTAL=0
 export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
+npm i -g @magicblock-labs/ephemeral-validator@2.0.3             # MagicBlock's delegation program, for the delegation tests
 
 # 1. rollup-kit's TypeScript package (its dist/ is built on install)
 (cd ../rollup-kit && pnpm install)
@@ -181,9 +182,9 @@ See [the signed rehearsal](docs/runbook.md#signed-rehearsal-with-live-prices) to
 
 `$ID` is the address of a throwaway keypair under `target/e2e` (gitignored), and `$AUTHORITY` another throwaway keypair file there: the launcher loads the program with it as the upgrade authority, the only key `init_config` accepts. `local-vrf` is for that local build only: it makes `start` ask the VRF queue the local oracle serves, whose key ships inside `vrf-oracle`. A deployed build asks only MagicBlock's default queue.
 
-`REQUIRE_REAL_DLP=1` makes the tests that need MagicBlock's delegation program fail, rather than skip, when its binary is missing. It is found in `$DLP_SO`, `target/deploy/dlp.so`, `../rollup-kit/target/deploy/dlp.so`, or the globally installed `@magicblock-labs/ephemeral-validator` package (`npm i -g @magicblock-labs/ephemeral-validator`).
+`REQUIRE_REAL_DLP=1` makes the tests that need MagicBlock's delegation program fail, rather than skip, when its binary is missing. It is found in `$DLP_SO`, `target/deploy/dlp.so`, `../rollup-kit/target/deploy/dlp.so`, or the globally installed `@magicblock-labs/ephemeral-validator` package (`npm i -g @magicblock-labs/ephemeral-validator@2.0.3`, the version CI installs).
 
-`cargo build-sbf` writes a program keypair next to `chit.so` in `target/deploy`. That directory is ignored and nothing reads the file: the program takes its id from `CHIT_PROGRAM_ID` at build time (`programs/chit/build.rs`), and a placeholder nobody holds a key for when it is unset. `pnpm generate:fixtures` rewrites `clients/chit/fixtures/chit.json` after a change to a layout, an error or an instruction; `cargo test --test abi_fixtures` fails while the file is stale.
+`cargo build-sbf` writes a program keypair next to `chit.so` in `target/deploy`. That directory is ignored and nothing reads the file: the program takes its id from `CHIT_PROGRAM_ID` at build time (`programs/chit/build.rs`), and a placeholder nobody holds a key for when it is unset. `pnpm generate:fixtures` rewrites `clients/chit/fixtures/chit.json` after a change to a layout, an error or an instruction; `pnpm check:fixtures` (the SBF build, then `cargo test -p chit --features runtime-tests --test abi_fixtures`) fails while the file is stale.
 
 ### Environment variables
 
