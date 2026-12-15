@@ -156,7 +156,7 @@ try {
   await text("No hosted table has finished yet.");
   await text(/This website is read-only\./);
   //    Where the Android builds are, and which file is which: true before a devnet build is published and after.
-  await text(/Look there for chit-devnet-arm64\.apk: that file is the devnet app\./);
+  await text("chit-devnet-universal.apk"); await text("chit-devnet-arm64.apk"); await text(/chit-practice-arm64\.apk is the earlier simulation, which does not talk to devnet\./);
   assert.equal(await page.getByRole("link", { name: "Android builds on GitHub" }).getAttribute("href"), "https://github.com/Ansh-699/longtail-chit/releases");
   await honest("empty");
   assert(world.asked[SERVICE] > 0 && world.asked[L1] > 0 && world.asked[L1_FALLBACK] === 0, "the page read the service and the first RPC only");
