@@ -47,7 +47,7 @@ jobs:
       - uses: actions/checkout@v4
         if: inputs.apk_run == ''
         with:
-          repository: ${{ github.repository_owner }}/rollup-kit
+          repository: ${{ github.repository_owner }}/longtail-rollup-kit
           ref: 653b91a022e0a3da1eba3ff4c58be076f8f50b1f
           ssh-key: ${{ secrets.ROLLUP_KIT_SSH_KEY }}
           persist-credentials: false

@@ -28,7 +28,6 @@ What is deployed now, with checksums and dates, is kept in one place: the [Deplo
 * [Deployment topology](#deployment-topology)
 * [Configuration](#configuration)
 * [Run it locally, tests and CI](#run-it-locally-tests-and-ci)
-* [Limits](#limits)
 * [Deeper docs](#deeper-docs)
 
 ## System overview
@@ -254,10 +253,10 @@ stateDiagram-v2
 | --- | --- | --- | --- |
 | `chitd` on the VM, through rollup-kit's feed-kit | `GET https://pro-api.coingecko.com/api/v3/simple/price?ids=usd-coin,bitcoin,pax-gold&vs_currencies=usd,inr,ngn&include_24hr_vol=true&include_last_updated_at=true` | every 60 s (`POLL_SECONDS`), 43,200 calls a month | five reference values posted into `Ref`; the program prices each round's contribution from them and the join's deposit is worked out from the same value |
 | Site Worker, `GET /v1/units` | `GET https://pro-api.coingecko.com/api/v3/simple/price?ids=usd-coin,bitcoin,pax-gold&vs_currencies=usd,inr,ngn&include_last_updated_at=true` | when the Cloudflare location holds no fresh copy; a copy lives at most 120 s | the planner's and the tutorial's live rates and the planner's budget check; the join screen's estimate when it cannot read the rollup |
-| `chitd`, only with `ALT_MINT` and `ALT_POOL` set | `onchain/networks/solana/pools/multi/{pool}?include_composition=true` and `onchain/networks/solana/tokens/{mint}/info` | the poll, and hourly for token info | the price of a second token and its refusal. Not set on the VM: no `/onchain` call is made today |
+| `chitd`, only with `ALT_MINT` and `ALT_POOL` set | `onchain/networks/solana/pools/multi/{pool}?include_composition=true` and `onchain/networks/solana/tokens/{mint}/info` | the poll, and hourly for token info | the price of a second token and its refusal |
 
 * **Five values.** USDC per US dollar, per rupee, per naira, per gram of gold (PAX Gold divided by 31.1034768 grams a troy ounce) and per bitcoin (`services/chitd/src/reporter.rs`).
-* **What moves on devnet today.** The one hosted table is in US dollars and pays in test tokens, so the price changed its contribution by about 0.02% on 14 Dec 2026. The rupee, naira, gold and bitcoin values are kept fresh in the rollup but no hosted table uses them; in the app they appear in the planner and the tutorial.
+* **What moves on devnet today.** The hosted table is in US dollars and pays in test tokens, so the price changed its contribution by about 0.02% on 14 Dec 2026. The rupee, naira, gold and bitcoin values are kept fresh in the rollup; in the app they appear in the planner and the tutorial.
 * **Attribution.** "Data by CoinGecko API", linked to https://www.coingecko.com/en/api, on every app screen that shows a price or an amount worked out from one. "On-chain data provided by GeckoTerminal", linked to https://www.geckoterminal.com, wherever `/onchain` data would be shown. The Worker's responses and `/status` carry the credits as `{ text, url }`, and `mobile/core/test/attribution.test.ts` fails when a screen shows a price without the credit.
 * **Cache terms.** CoinGecko's terms allow a cache of at most 24 hours. No price is kept past that anywhere:
 
@@ -270,15 +269,13 @@ stateDiagram-v2
 | The app's memory | asks again every 120 s, hides the conversions once a quote is 300 s old; no price is written to the phone's storage |
 | Solana | no price, but for good the token amounts each round moved, which were worked out from one |
 
-On devnet those amounts are test tokens. With real money the same thing needs a second source for the unit prices or an agreement with CoinGecko; that is not solved here ([README](../README.md#how-coingecko-api-is-used)).
-
 ## Off-chain services
 
 | Service | Where it runs | What it does | Status routes |
 | --- | --- | --- | --- |
 | `chitd` (Rust, `services/chitd`) | systemd unit `longtail-chitd` on the VM, `127.0.0.1:8805`, published by Caddy as `https://api.ansht.in/chit/` | the reporter posts CoinGecko values; the scheduler sends `start`, `activate`, `seal`, `credit`, `schedule`, a late `tick`, `finish`, `pay`, top-ups; the host keeps one three-seat test-token table open; two bots take the other seats; a daily lamport budget | `GET /status` (slots, scheduler, `host`, `bots`, call budget, attribution) and `GET /healthz` (503 once no post has landed for 240 s) |
 | Site Worker `longtail-chit` | Cloudflare, `https://chit.ansht.in` | the read-only website (`/`, `/circle/<address>`, `/record`, `/tutorial`, `/docs`); `GET /v1/units`; the faucet with its `FaucetLedger` Durable Object | `GET /v1/units`, `GET /v1/faucet` (address, balances, `dripsToday`, `dailyCap`) |
-| Worker route library (`worker/`) | not deployed on its own | the routes the site Worker imports. Attestation, push and token routes stay under test and are not served | none |
+| Worker route library (`worker/`) | not deployed on its own | the routes the site Worker imports | none |
 | MagicBlock | MagicBlock's devnet | the rollup, the VRF oracle (`on_draw` on Solana), the Hydra crank (`tick` in the rollup), the committor | none |
 
 `chitd` decides in pure functions (`scheduler.rs` `decide`, `host.rs` `host_moves`) and the loops around them only read and send. It looks every 10 s, and every 2 s while someone sits at a table. It pays for what it sends on Solana inside `HOST_DAILY_LAMPORTS`, kept in `STATE_DIR/host.json` so a restart cannot spend the budget twice.
@@ -474,19 +471,6 @@ bash scripts/secret-scan.sh
 To rebuild these docs for the website: `python3 scripts/docs-site.py --render` writes each Mermaid block of this file to `docs/diagrams/` and renders it to SVG with mermaid-cli; `python3 scripts/docs-site.py <export directory>` writes `docs/index.html` and the SVGs into a website export, and refuses when a diagram changed here and was not rendered again.
 
 **CI.** `.github/workflows/ci.yml` runs four jobs on each push: `rust` (secret scan, lint, the settlement maths, the SBF build, LiteSVM tests with MagicBlock's delegation program, the property test, the fixture check, the service tests), `chitd-release` (the release binary the VM runs), `typescript` (type checks, tests and the scripts' dry runs) and `app` (the template's lint and format checks, the bundle scan, the app's logic, the website export and the browser test). `.github/workflows/practice-apk.yml` builds the Android APK, plays the devnet journey on an emulator with Solana Mobile's Fake Wallet and reads its transactions back from public RPC.
-
-## Limits
-
-* **Devnet only, test tokens only.** Nothing is deployed to Solana mainnet, and the tokens have no value.
-* **Emulator only.** The devnet Android app has run on an Android emulator with Solana Mobile's Fake Wallet. It has not run on a physical phone, a Seeker or a real wallet app.
-* **Wallets show the app as unverified.** `chit.ansht.in` serves no app link file on purpose: the devnet APK is signed with the template test key, which is public.
-* **Bids are hidden by commit and reveal, not by a TEE.** A bid is a hash until the last quarter of the round, then public, and a bidder can decline to reveal after seeing others. Who bid, and when, stays visible.
-* **Seeker-verified circles, hosting your own table and push are switched off** in the devnet build (`features.seekerCircles`, `features.push`).
-* **The price barely moves the hosted table.** Its unit is the US dollar; the other four units are posted but no hosted table uses them.
-* **An early winner who stops paying** costs the others what the stake, the holdback and a guarantor do not cover.
-* **Trust in the rollup.** While a circle is delegated, its ledger is whatever the rollup's commits say.
-
-The full list is in the README's [Not verified](../README.md#not-verified).
 
 ## Deeper docs
 
