@@ -9,6 +9,9 @@ on:
   push:
     paths:
       - "mobile/**"
+      # The website's own files are not in the Android build.
+      - "!mobile/**/*.web.tsx"
+      - "!mobile/**/*.web.ts"
       - "clients/chit/**"
 
 permissions:
@@ -22,12 +25,14 @@ jobs:
   # The job keeps its first name: scripts/reuse-apk.sh and the release records find it by that.
   practice:
     runs-on: ubuntu-24.04
-    timeout-minutes: 80
+    timeout-minutes: 150
     env:
       CI: "1"
       EXPO_NO_TELEMETRY: "1"
       CHIT_DEVNET_APK: "1"
     steps:
+      - name: Free runner disk for the four-architecture build
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL && df -h "$GITHUB_WORKSPACE"
       - uses: actions/checkout@v4
         with:
           path: chit
@@ -78,32 +83,48 @@ jobs:
             -Pandroid.enableMinifyInReleaseBuilds=false -Pandroid.enableShrinkResourcesInReleaseBuilds=false \
             --no-daemon --max-workers=2
           cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/chit-devnet-arm64.apk"
+      - name: Build the same app for every Android CPU (ARM and x86)
+        if: inputs.apk_run == ''
+        working-directory: chit/mobile/android
+        env:
+          NODE_ENV: production
+        run: |
+          ./gradlew :app:assembleRelease -Pexpo.useLegacyPackaging=true -PreactNativeArchitectures=armeabi-v7a,arm64-v8a,x86,x86_64 \
+            -Pandroid.enableMinifyInReleaseBuilds=false -Pandroid.enableShrinkResourcesInReleaseBuilds=false \
+            --no-daemon --max-workers=2
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/chit-devnet-universal.apk"
       - name: Verify package, signature and embedded JavaScript
         run: |
           tools=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -1)
-          "$tools/apksigner" verify --verbose chit-devnet-arm64.apk
-          "$tools/aapt" dump badging chit-devnet-arm64.apk > package-info
+          for apk in chit-devnet-arm64.apk chit-devnet-universal.apk; do
+          [[ $apk == *universal* && ! -s $apk ]] && continue
+          export APK=$apk
+          "$tools/apksigner" verify --verbose "$APK"
+          "$tools/aapt" dump badging "$APK" > package-info
           grep -F "package: name='in.ansht.chit.devnet'" package-info
           grep -F "application-label:'Chit Devnet'" package-info
-          "$tools/aapt" dump permissions chit-devnet-arm64.apk > package-permissions
+          "$tools/aapt" dump permissions "$APK" > package-permissions
           # The camera scans an invite and notifications carry a reminder. Nothing else is asked for.
           if grep -E 'android.permission.(RECORD_AUDIO|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE)' package-permissions; then
             echo "The devnet build requested a permission it does not need."
             exit 1
           fi
           python3 - <<'PYTHON'
-          import json, zipfile
-          with zipfile.ZipFile("chit-devnet-arm64.apk") as apk:
-              assert apk.getinfo("lib/arm64-v8a/libreactnative.so").compress_type == zipfile.ZIP_DEFLATED
+          import json, os, zipfile
+          with zipfile.ZipFile(os.environ["APK"]) as apk:
+              abis = ["arm64-v8a"] + (["armeabi-v7a", "x86", "x86_64"] if "universal" in os.environ["APK"] else [])
+              for abi in abis:
+                  assert apk.getinfo(f"lib/{abi}/libreactnative.so").compress_type == zipfile.ZIP_DEFLATED
               # The configuration the app reads at launch is the devnet one, with no bot address built in.
               extra = json.loads(apk.read("assets/app.config"))["extra"]
           wanted = json.load(open("chit/mobile/app.json"))["expo"]["extra"]
           assert {name: extra.get(name) for name in wanted} == wanted, "The APK was built with another configuration"
           assert extra["cluster"] == "solana:devnet" and extra["programId"] and "botAddresses" not in extra
           PYTHON
-          unzip -p chit-devnet-arm64.apk assets/index.android.bundle > "$RUNNER_TEMP/chit.bundle"
+          unzip -p "$APK" assets/index.android.bundle > "$RUNNER_TEMP/chit.bundle"
           test -s "$RUNNER_TEMP/chit.bundle"
-          sha256sum chit-devnet-arm64.apk
+          done
+          sha256sum chit-devnet-*.apk
       - uses: actions/upload-artifact@v4
         if: inputs.apk_run == ''
         with:
@@ -111,9 +132,17 @@ jobs:
           path: chit-devnet-arm64.apk
           if-no-files-found: error
           retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: inputs.apk_run == ''
+        with:
+          name: chit-devnet-universal
+          path: chit-devnet-universal.apk
+          if-no-files-found: error
+          retention-days: 14
       - name: Run the installed APK through a devnet table and two cold restarts
         timeout-minutes: 30
-        run: bash chit/scripts/emulate-apk.sh
+        # The universal file when this run built one (x86_64 libraries run natively on the emulator).
+        run: CHIT_APK=$( [[ -s chit-devnet-universal.apk ]] && echo chit-devnet-universal.apk || echo chit-devnet-arm64.apk ) bash chit/scripts/emulate-apk.sh
       - name: Save the journey record
         if: always()
         uses: actions/upload-artifact@v4

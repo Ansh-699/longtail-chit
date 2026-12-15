@@ -6,7 +6,7 @@ test -x "$sdkmanager"
 export PATH="$(dirname "$sdkmanager"):$ANDROID_HOME/platform-tools:$PATH"
 # The uploaded APK is self-contained. The native build and emulator
 # image together exceed the hosted runner's free disk space.
-if [[ ${RUNNER_ENVIRONMENT:-} == github-hosted && -s chit-devnet-arm64.apk ]]; then
+if [[ ${RUNNER_ENVIRONMENT:-} == github-hosted && -s ${CHIT_APK:-chit-devnet-arm64.apk} ]]; then
   if [[ "$ANDROID_HOME" == /usr/local/lib/android/sdk ]]; then sudo rm -rf -- "$ANDROID_HOME/ndk"; fi
   rm -rf -- chit/mobile/android/app/build chit/mobile/android/app/.cxx chit/mobile/node_modules "$HOME/.gradle/caches"
 fi
@@ -43,7 +43,7 @@ fake="$RUNNER_TEMP/fakewallet-v1-debug.apk"
 curl -fsSL --retry 3 'https://github.com/solana-mobile/mobile-wallet-adapter/releases/download/%40solana-mobile/wallet-standard-mobile%400.7.2/fakewallet-v1-debug.apk' -o "$fake"
 echo "fef985bb36a33b1952504b6be3c7c8b16acc61deeed6dcd151f9d72f5685d150  $fake" | sha256sum -c -
 adb install -t "$fake"
-adb install -t chit-devnet-arm64.apk
+adb install -t "${CHIT_APK:-chit-devnet-arm64.apk}"
 python3 -m pip install --quiet uiautomator2==3.11.1
 # Only record this fresh CI emulator and the disposable Fake Wallet. Android stops a recording at three
 # minutes, and a table takes about ten, so record 170-second segments one after another and pull each as it ends.
