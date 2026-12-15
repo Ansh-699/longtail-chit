@@ -99,9 +99,11 @@ Chit depends on rollup-kit by path, so `rollup-kit` must sit beside `chit`, at t
 
 ### Browser regression test
 
+The first command exports the read-only website (`CHIT_WEB=1`) into `mobile/dist/web`. The second runs the test in headless Chrome, 390 pixels wide.
+
 ```sh
-(cd mobile && pnpm export:web)                 # the read-only website (CHIT_WEB=1), into mobile/dist/web
-pnpm test:browser                              # headless Chrome, 390 pixels wide
+(cd mobile && pnpm export:web)
+pnpm test:browser
 ```
 
 The test serves the build under the site Worker's own page rules and Content-Security-Policy (`mobile/web/serve.mjs`). It answers the service, the Solana RPC and the rollup from canned replies, so nothing reaches a network. It checks the empty state, the service not answering, one forming table and its page, the open table drawn before the listing of every circle answers, the second RPC, record lookups, the tutorial link, the not-found page, and that no page shows sample data or offers a wallet.
@@ -128,42 +130,44 @@ Add `--send --out journey.json` to run it on devnet. It generates its own keypai
 
 Needs Rust (stable), the Solana CLI 4.x (for `cargo-build-sbf`; this ran on 4.4.1 with platform-tools v1.57), Node 24.10 or newer and pnpm 10. CI pins its sibling kit checkout at `653b91a022e0a3da1eba3ff4c58be076f8f50b1f`.
 
+In the first group, `npm i -g` installs MagicBlock's delegation program, for the delegation tests. After it, blank lines separate nine groups:
+
+1. rollup-kit's TypeScript package (its `dist/` is built on install).
+2. The program: the settlement maths on the host (`cargo test -p chit --lib`), then LiteSVM against the built `chit.so` (the `REQUIRE_REAL_DLP=1` line).
+3. The service.
+4. TypeScript: the client, the Worker routes, the app's logic.
+5. The Worker routes on a local workerd, at `http://127.0.0.1:8787/v1/units`. No key is needed: the keyless API answers `/v1/units`.
+6. The Android app, which is its own pnpm root: install, type-check, the template's lint and format checks, bundle the JavaScript, check the bundle holds no key, and the app's logic on the app's own `@solana/kit` 8.
+7. The read-only website, served locally under the site Worker's page rules, at `http://127.0.0.1:8799/`.
+8. Scripts: dry runs print every transaction and send nothing.
+9. A whole circle on MagicBlock's validators run locally (10 GB free with `LOCAL_ROLLUP_MINUTES=10`; see [docs/runbook.md](docs/runbook.md)). `local-e2e.mjs` also takes `--sealing commit-reveal`, and `--crank hydra` with `LOCAL_ROLLUP_CRANKER=1`.
+
 ```sh
 export CARGO_INCREMENTAL=0
 export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
-npm i -g @magicblock-labs/ephemeral-validator@2.0.3             # MagicBlock's delegation program, for the delegation tests
+npm i -g @magicblock-labs/ephemeral-validator@2.0.3
 
-# 1. rollup-kit's TypeScript package (its dist/ is built on install)
 (cd ../rollup-kit && pnpm install)
 
-# 2. The program
-cargo test -p chit --lib                                        # the settlement maths on the host
+cargo test -p chit --lib
 cargo build-sbf --manifest-path programs/chit/Cargo.toml --features bpf-entrypoint --sbf-out-dir target/deploy
-REQUIRE_REAL_DLP=1 cargo test -p chit --features runtime-tests  # LiteSVM, against the built chit.so
+REQUIRE_REAL_DLP=1 cargo test -p chit --features runtime-tests
 
-# 3. The service
 cargo test -p chitd
 
-# 4. TypeScript: the client, the Worker routes, the app's logic
 pnpm install
 pnpm -r typecheck
 pnpm -r test
 
-# 5. The Worker routes on a local workerd (no key needed: the keyless API answers /v1/units)
-pnpm --filter chit-worker dev                                   # http://127.0.0.1:8787/v1/units
+pnpm --filter chit-worker dev
 
-# 6. The Android app (its own pnpm root): install, type-check, the template's lint and format
-#    checks, bundle the JavaScript, check the bundle holds no key, and the app's logic on the
-#    app's own @solana/kit 8
 (cd mobile && pnpm install && pnpm typecheck && pnpm lint:check && pnpm format:check && pnpm export:android)
 bash scripts/bundle-scan.sh mobile/dist/android
 pnpm test:mobile:app
 
-# 7. The read-only website, served locally under the site Worker's page rules
 (cd mobile && pnpm export:web)
-node mobile/web/serve.mjs 8799 mobile/dist/web                  # http://127.0.0.1:8799/
+node mobile/web/serve.mjs 8799 mobile/dist/web
 
-# 8. Scripts: dry runs print every transaction and send nothing
 node scripts/local-e2e.mjs
 node scripts/deploy.mjs
 node scripts/devnet-e2e.mjs
@@ -172,10 +176,9 @@ node scripts/devnet-e2e.mjs --journey rehearsal --sealing tee
 node scripts/spike-sealed.mjs
 bash scripts/secret-scan.sh
 
-# 9. A whole circle on MagicBlock's validators run locally (10 GB free with LOCAL_ROLLUP_MINUTES=10; see docs/runbook.md)
 CHIT_PROGRAM_ID=$ID cargo build-sbf --manifest-path programs/chit/Cargo.toml --features bpf-entrypoint,local-vrf --sbf-out-dir target/e2e
 LOCAL_ROLLUP_PRIVATE=1 LOCAL_ROLLUP_VRF=base ../rollup-kit/scripts/local-rollup.sh "$ID=target/e2e/chit.so@$AUTHORITY" -- \
-  node scripts/local-e2e.mjs --program "$ID" --authority "$AUTHORITY" --send       # also --sealing commit-reveal; LOCAL_ROLLUP_CRANKER=1 with --crank hydra
+  node scripts/local-e2e.mjs --program "$ID" --authority "$AUTHORITY" --send
 ```
 
 See [the signed rehearsal](docs/runbook.md#signed-rehearsal-with-live-prices) to run the Rust service, the Worker routes and the mobile transaction code against fresh local validators.
