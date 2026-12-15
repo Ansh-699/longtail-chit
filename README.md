@@ -2,6 +2,8 @@
 
 [Android builds](https://github.com/Ansh-699/longtail-chit/releases) · [Which build is published, and what is running](#deployed-state) · [The earlier practice APK](#the-earlier-practice-apk)
 
+Docs: [Chit docs](docs/README.md), the end-to-end guide with diagrams of the app, the service, CoinGecko prices, the rollup and the program.
+
 Two Android builds exist, and they are different apps. `chit-devnet-arm64.apk` (package `in.ansht.chit.devnet`) is the app this README describes: it joins a table on Solana devnet with test tokens that have no value. `chit-practice-arm64.apk` (prerelease `practice-1ee22abb`, package `in.ansht.chit.practice`) is an earlier simulation on the phone: it sends nothing to Solana. Both are on the [releases page](https://github.com/Ansh-699/longtail-chit/releases): install `chit-devnet-arm64.apk`. [Deployed state](#deployed-state) has its checksum and says how far it has been run.
 
 **Chit is a savings circle on a phone.** Members pay in each round. The round's pot goes to the member who bids the largest discount, and the other members share that discount. Bids are sealed by commit and reveal inside a MagicBlock ephemeral rollup. Each seat wins once. The contribution is set in a unit such as US dollars or rupees, and a CoinGecko price turns it into tokens when a round opens.

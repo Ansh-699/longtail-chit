@@ -1,0 +1,25 @@
+flowchart LR
+  user["Browser or Android app"]
+  subgraph cloudflare["Cloudflare, custom domain chit.ansht.in"]
+    worker["Worker longtail-chit, worker.mjs and site.mjs"]
+    assets["ASSETS: the web export and /docs"]
+    units["/v1/units, cached up to 120 s"]
+    faucet["/v1/faucet: FaucetLedger Durable Object, 5 requests a minute"]
+  end
+  subgraph vm["VM, Ubuntu 24.04"]
+    caddy["Caddy: api.ansht.in, /chit/*"]
+    unit["systemd longtail-chitd on 127.0.0.1:8805, state in host.json"]
+  end
+  ci["GitHub Actions ci.yml: chitd-release"]
+  cg["CoinGecko Pro API"]
+  rpc["Devnet RPC: HELIUS_RPC_URL, then rpc.magicblock.app/devnet"]
+  user -->|"chit.ansht.in"| worker
+  user -->|"api.ansht.in/chit"| caddy
+  worker --> assets
+  worker --> units
+  worker --> faucet
+  faucet --> rpc
+  units -->|"simple/price"| cg
+  caddy --> unit
+  unit -->|"simple/price"| cg
+  ci -->|"artifact chitd-linux-x86_64"| unit

@@ -1,0 +1,27 @@
+flowchart TB
+  subgraph people["People"]
+    app["Chit app on Android"]
+    wallet["Phone wallet, signs on Solana"]
+    key["Session key, signs in the rollup"]
+    browser["Browser, read-only website"]
+  end
+  subgraph offchain["Off chain"]
+    worker["Cloudflare Worker: pages, /v1/units, /v1/faucet"]
+    chitd["chitd on a VM: reporter, scheduler, host, bots"]
+  end
+  cg["CoinGecko API, /simple/price"]
+  subgraph er["MagicBlock rollup, with VRF, Hydra crank, committor"]
+    circle["Circle, delegated"]
+    eph["Book of bids, Ref, Live"]
+  end
+  sol["Solana devnet: Chit program, vaults, Config, Receipt, Record, Session"]
+  app -->|"prices, faucet, open table"| offchain
+  browser -->|"pages, status"| offchain
+  worker -->|"on a cache miss"| cg
+  chitd -->|"every 60 s"| cg
+  key -->|"pay, bid, reveal, withdraw"| circle
+  wallet -->|"join, return test funds"| sol
+  worker -->|"faucet transfer"| sol
+  chitd -->|"post_ref, seal, credit, finish"| eph
+  chitd -->|"create, start, activate, pay, close"| sol
+  circle <-->|"delegate, commit"| sol

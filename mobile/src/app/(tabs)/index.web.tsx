@@ -216,19 +216,42 @@ function Live({ service, now }: { service: Service; now: number }) {
   )
 }
 
+/**
+ * The docs page (/docs) is a static page beside the app, written into the build by scripts/docs-site.py, so
+ * the browser must load it: expo-router hands a link whose target is not "self" to the browser.
+ */
+function DocsLink({ style }: { style: object }) {
+  return (
+    <Link href={'/docs' as never} target="_self" style={style}>
+      Docs
+    </Link>
+  )
+}
+
 function Desktop({ service, circles, now }: { service: Service; circles: Circles; now: number }) {
   const router = useRouter()
   const toAndroid = () => document.getElementById('android')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   return (
     <ScrollView style={{ flex: 1, backgroundColor: color.paper }}>
       <View style={d.band}>
-        <View style={[d.wrap, d.brand]}>
-          {/* The tab bar's two overlapping circles, as the site's mark. */}
-          <Svg width={30} height={22} viewBox="0 0 30 22" aria-hidden>
-            <Circle cx={11} cy={11} r={9} stroke={color.lime} strokeWidth={2} fill="none" />
-            <Circle cx={19} cy={11} r={9} stroke={color.lime} strokeWidth={2} fill="none" />
-          </Svg>
-          <Text style={d.wordmark}>Chit</Text>
+        <View style={[d.wrap, d.header]}>
+          <View style={d.brand}>
+            {/* The tab bar's two overlapping circles, as the site's mark. */}
+            <Svg width={30} height={22} viewBox="0 0 30 22" aria-hidden>
+              <Circle cx={11} cy={11} r={9} stroke={color.lime} strokeWidth={2} fill="none" />
+              <Circle cx={19} cy={11} r={9} stroke={color.lime} strokeWidth={2} fill="none" />
+            </Svg>
+            <Text style={d.wordmark}>Chit</Text>
+          </View>
+          <View role="navigation" aria-label="Main" style={d.nav}>
+            <Link href="/tutorial" style={d.navLink}>
+              Tutorial
+            </Link>
+            <DocsLink style={d.navLink} />
+            <Link href={sourceUrl as never} target="_blank" rel="noreferrer" style={d.navLink}>
+              GitHub
+            </Link>
+          </View>
         </View>
         <View style={[d.wrap, d.bandRow]}>
           <View style={d.intro}>
@@ -297,7 +320,17 @@ export default function Home() {
     )
   return (
     <ScrollView style={ui.screen} contentContainerStyle={ui.content}>
-      <Tabs.Screen options={{ tabBarStyle: { display: 'none' }, headerShown: true }} />
+      <Tabs.Screen
+        options={{
+          tabBarStyle: { display: 'none' },
+          headerShown: true,
+          headerRight: () => (
+            <View role="navigation" aria-label="Main">
+              <DocsLink style={d.headerLink} />
+            </View>
+          ),
+        }}
+      />
       <View style={{ gap: 10, marginBottom: 12 }}>
         <Text accessibilityRole="header" style={ui.headline}>
           Chit on Solana devnet
@@ -357,7 +390,33 @@ const d = StyleSheet.create({
     borderColor: color.inkLine,
     backgroundColor: '#2B2050',
   },
-  brand: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 64 },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 24,
+    marginBottom: 64,
+  },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  nav: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  navLink: {
+    color: '#EBE1FF',
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '600',
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+  },
+  headerLink: {
+    color: color.accent,
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: '600',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
   wordmark: { color: color.card, fontSize: 22, lineHeight: 26, fontWeight: '700', letterSpacing: -0.6 },
   liveTitle: { color: color.card, fontSize: 21, lineHeight: 27, fontWeight: '700', letterSpacing: -0.65 },
   fact: { gap: 4, borderTopWidth: 1, borderColor: color.inkLine, paddingTop: 14 },

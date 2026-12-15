@@ -158,6 +158,8 @@ try {
   //    Where the Android builds are, and which file is which: true before a devnet build is published and after.
   await text("chit-devnet-universal.apk"); await text("chit-devnet-arm64.apk"); await text(/chit-practice-arm64\.apk is the earlier simulation, which does not talk to devnet\./);
   assert.equal(await page.getByRole("link", { name: "Android builds on GitHub" }).getAttribute("href"), "https://github.com/Ansh-699/longtail-chit/releases");
+  //    The docs, in the header: a static page the browser loads, not a screen of the app.
+  assert.deepEqual(await page.getByRole("link", { name: "Docs", exact: true }).evaluate((a) => [a.getAttribute("href"), a.target]), ["/docs", "_self"]);
   await honest("empty");
   assert(world.asked[SERVICE] > 0 && world.asked[L1] > 0 && world.asked[L1_FALLBACK] === 0, "the page read the service and the first RPC only");
 
@@ -265,8 +267,26 @@ try {
   await page.getByRole("heading", { name: "Chit on Solana devnet" }).waitFor();
   assert.equal((await page.request.post(site + "/")).status(), 405);
 
+  // 7. The docs page, when the build holds it (the deploy step writes it after the export: scripts/docs-site.py).
+  if (existsSync(resolve(dir, "docs/index.html"))) {
+    const docs = await page.goto(site + "/docs");
+    assert.equal(docs.status(), 200);
+    assert.match(docs.headers()["content-security-policy"], /script-src 'self'/);
+    await page.getByRole("heading", { name: "Chit docs", exact: true }).waitFor();
+    const diagrams = await page.locator("figure.diagram img").all();
+    assert(diagrams.length > 0, "the docs page shows no diagram");
+    for (const image of diagrams) {
+      const src = await image.getAttribute("src");
+      assert.equal((await page.request.get(site + src)).headers()["content-type"], "image/svg+xml", src);
+      // The images load lazily: brought into view, each must decode.
+      await image.scrollIntoViewIfNeeded();
+      await image.evaluate((element) => element.decode());
+    }
+    await honest("docs");
+  }
+
   assert.deepEqual(errors, []);
-  console.log("Chit's website passed at 390px against canned devnet replies: empty state, service down, one forming table and its page, the open table drawn before the listing answers, the second RPC, record lookups, the tutorial link, the not-found page, and no sample data or wallet anywhere.");
+  console.log("Chit's website passed at 390px against canned devnet replies: empty state, service down, one forming table and its page, the open table drawn before the listing answers, the second RPC, record lookups, the tutorial link, the not-found page, the docs page when the build holds it, and no sample data or wallet anywhere.");
 } finally {
   server?.kill();
   await browser?.close();

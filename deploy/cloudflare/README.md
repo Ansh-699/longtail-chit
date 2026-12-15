@@ -23,6 +23,7 @@ All four origins accept requests from this website (checked on 14 Dec 2026 with 
 | `/` | Chit on Solana devnet: the service's state, the circles on devnet now, recently finished tables with explorer links, a record lookup, where the Android app is |
 | `/circle/<address>` | One circle, read-only |
 | `/record` | The record lookup on its own page |
+| `/docs` | The docs: how Chit works end to end, with diagrams. A static page written into the build by `scripts/docs-site.py` from `docs/README.md`, with its diagrams under `/docs/diagrams/` |
 | `/tutorial` | The simulated circle. It runs in the browser, keeps its state in the browser's storage and says on the page that nothing is sent to Solana |
 | `/practice`, `/join` | Redirect to `/tutorial`. They were the simulation's two addresses when it was the whole site |
 | `/favicon.png` | The icon a wallet shows beside the app's name when the Android app asks to connect |
@@ -70,8 +71,11 @@ out="$PWD/public"
     node_modules/.bin/expo export --platform web --max-workers 2 --output-dir "$out"
   rm "$out/metadata.json"
   bash ../scripts/bundle-scan.sh "$out"
+  python3 ../scripts/docs-site.py "$out"
 )
 ```
+
+The last line writes the docs page, `public/docs/index.html`, and its diagrams from [docs/README.md](../../docs/README.md) and the SVGs in `docs/diagrams/`. It runs after the bundle scan on purpose: the docs name the environment variables, which the scan rejects in an app bundle, and they hold no value. It needs `python3` with its `markdown` module and nothing else; after a change to a diagram, render the SVGs again first with `python3 scripts/docs-site.py --render` (mermaid-cli, from the repository root).
 
 Two checks run on that build, both in headless Chrome. From the repository root:
 

@@ -1,0 +1,19 @@
+flowchart TD
+  cg{"CoinGecko answers?"}
+  cg -->|yes| post["chitd posts to Ref on a 0.1 percent move or every 120 s"]
+  cg -->|no| stop["the slot stops, nothing is restamped"]
+  post --> cap{"inside the move cap?"}
+  cap -->|no| refuse["the program refuses the post"]
+  cap -->|yes| fresh{"Ref no older than 300 s at the opening?"}
+  stop --> fresh
+  stop --> health["/healthz answers 503 after 240 s without a post"]
+  fresh -->|no| wait["StaleRef: no round opens, the circle waits"]
+  wait -->|"next fresh value"| fresh
+  fresh -->|yes| open["tick opens the round and prices it"]
+  open --> lamports{"circle holds its rent and the commit reserve?"}
+  lamports -->|no| topup["the crank waits, chitd tops the circle up"]
+  topup --> lamports
+  lamports -->|yes| settle["tick settles and commits to Solana"]
+  settle --> action{"pay action landed?"}
+  action -->|no| retry["the amount stays owed: anyone can send pay, chitd retries every 10 min"]
+  action -->|yes| paid["paid into the member's own token account"]

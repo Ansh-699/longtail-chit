@@ -1,0 +1,30 @@
+sequenceDiagram
+  autonumber
+  participant CG as CoinGecko API
+  participant S as chitd on the VM
+  participant R as Rollup, Ref and Live
+  participant P as Chit program
+  participant L as Solana devnet
+  participant W as Worker /v1/units
+  participant A as App planner
+  loop Every 60 seconds
+    S->>CG: GET /simple/price, 3 ids in usd, inr, ngn
+    CG-->>S: prices, last_updated_at
+    S->>S: five values in USDC per unit
+    S->>R: post_ref on a 0.1% move or at 120 s
+  end
+  Note over R,P: the program refuses a post past the move cap
+  R->>P: tick at the round's opening
+  alt Ref no older than 300 s
+    P->>R: due from the value, kept in Live
+  else older than 300 s
+    P-->>R: StaleRef, the circle waits
+  end
+  P->>L: commit token amounts, never a price
+  A->>W: GET /v1/units every 120 s
+  alt copy under 120 s old
+    W-->>A: five units, attribution
+  else no fresh copy
+    W->>CG: GET /simple/price
+    W-->>A: five units, or 503 when 300 s old
+  end

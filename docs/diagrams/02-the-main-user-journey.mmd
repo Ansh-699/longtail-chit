@@ -1,0 +1,32 @@
+sequenceDiagram
+  autonumber
+  actor M as Member
+  participant A as Chit app
+  participant W as Phone wallet
+  participant F as Worker faucet
+  participant S as chitd
+  participant L as Solana devnet
+  participant R as MagicBlock rollup
+  M->>A: Connect wallet
+  A->>W: authorize, Mobile Wallet Adapter
+  M->>A: Get devnet test funds
+  A->>F: POST /v1/faucet
+  F->>L: 0.005 SOL, top-up to 100 test tokens
+  A->>S: GET /status for the open table
+  M->>A: Join the open table
+  A->>W: signAndSendTransactions
+  W->>L: join, deposit, open_session
+  S->>L: bots join, start asks the VRF
+  S->>L: activate delegates the circle
+  S->>R: seal, credit, schedule
+  loop Each of three rounds
+    R->>R: tick opens and prices the round
+    A->>R: place_bid, a hash, session key
+    A->>R: reveal_bid, last quarter
+    R->>L: tick settles, commits the circle
+  end
+  S->>R: finish, commit and undelegate
+  S->>L: pay each seat from the vault
+  M->>A: Return test funds
+  A->>W: signAndSendTransactions
+  W->>L: close accounts, send all to the faucet

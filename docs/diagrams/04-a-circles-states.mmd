@@ -1,0 +1,16 @@
+stateDiagram-v2
+  [*] --> Forming: create_circle
+  Forming --> Forming: join, leave, guarantee, deposit
+  Forming --> Cancelled: cancel, never filled
+  Forming --> Drawn: start, then on_draw from the VRF
+  Drawn --> Active: activate delegates the circle
+  state Active {
+    [*] --> Settled
+    Settled --> Open: tick, Ref no older than 300 s
+    Open --> Settled: tick settles and commits
+    Settled --> Done: last round settled
+  }
+  Active --> Closed: finish commits and undelegates
+  Active --> Closed: finish unwinds a stalled circle
+  Closed --> [*]: pay, record, close_circle
+  Cancelled --> [*]: close_circle

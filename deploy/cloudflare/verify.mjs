@@ -83,6 +83,14 @@ try {
     if (up) await (said.host?.recent?.length ? page.getByRole("link", {name: "Closing transaction on Solana Explorer"}).first().waitFor() : text("No hosted table has finished yet."));
     await honest("the home page");
 
+    // The docs: a static page beside the app, under the same policy, and each of its diagrams.
+    assert.equal(await page.getByRole("link", {name: "Docs", exact: true}).first().getAttribute("href"), "/docs");
+    const docs = await page.request.get(origin + "/docs");
+    assert.deepEqual([docs.status(), docs.headers()["content-security-policy"]], [200, policy]);
+    const diagrams = new Set([...(await docs.text()).matchAll(/src="(\/docs\/diagrams\/[\w-]+\.svg)"/g)].map(m => m[1]));
+    assert(diagrams.size > 0, "the docs page shows no diagram");
+    for (const svg of diagrams) assert.equal((await page.request.get(origin + svg)).headers()["content-type"], "image/svg+xml", svg);
+
     // A record lookup that finds nothing.
     await page.getByRole("textbox", {name: "Wallet address"}).fill(nobody);
     await page.getByRole("button", {name: "Look up record", exact: true}).click();
@@ -123,7 +131,7 @@ try {
     assert(asked.has("https://api.ansht.in"), "the page did not ask Chit's devnet service");
     assert(asked.has("https://rpc.magicblock.app") || asked.has("https://api.devnet.solana.com"), "the page did not ask a devnet RPC");
     assert.deepEqual(errors, []);
-    console.log("PASS", origin, pagesOnly ? "(pages only)" : "units, faucet,", "home at the root, service line, " + (table ? "the open table and its page" : "circles") + ", record lookup, tutorial redirect, policy, origins asked:", [...asked].filter(to => to !== origin).join(" "));
+    console.log("PASS", origin, pagesOnly ? "(pages only)" : "units, faucet,", "home at the root, the docs page, service line, " + (table ? "the open table and its page" : "circles") + ", record lookup, tutorial redirect, policy, origins asked:", [...asked].filter(to => to !== origin).join(" "));
 } finally {
     if (errors.length) console.error(errors.slice(0, 5));
     await browser.close();

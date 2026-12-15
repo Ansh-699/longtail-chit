@@ -16,6 +16,9 @@ const file = /^\/(?:_expo\/static\/[\w.\/\[\]-]+\.(js|css)|assets\/[\w.@\/-]+\.p
 // Files at the root of the build: the font and its licence, and the icon a wallet shows beside the app's name
 // (`identity` in mobile/src/app/_layout.tsx).
 const rootFiles = new Set(["/outfit-5.3.1.woff2", "/Outfit-OFL.txt", "/favicon.png"]);
+// The docs page and its diagrams: static files that scripts/docs-site.py writes into the build after the export.
+const docsPage = "/docs";
+const diagram = /^\/docs\/diagrams\/[\w-]+\.svg$/;
 
 // What an address the website does not have answers: a page that says so, with the way home. No script, no request.
 const missing = `<!doctype html>
@@ -63,7 +66,9 @@ export async function site(request, assets) {
   const screen = screens.has(path) || circle.test(path);
   if (screen) {
     url.pathname = "/index.html";
-  } else if (rootFiles.has(path) || file.test(path) && !path.includes("..")) {
+  } else if (path === docsPage) {
+    url.pathname = "/docs/index.html";
+  } else if (rootFiles.has(path) || (file.test(path) || diagram.test(path)) && !path.includes("..")) {
     // Match the asset binding's canonical URL for Expo chunk names.
     url.pathname = path.split("/").map(encodeURIComponent).join("/");
   } else if (path === "/favicon.ico") {
@@ -84,8 +89,10 @@ export async function site(request, assets) {
   headers.set("Content-Security-Policy", policy);
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Referrer-Policy", "no-referrer");
-  // The icon keeps one name for ever, so it gets a day; the hashed bundles and the versioned font get a year.
-  const life = url.pathname === "/favicon.png" ? "public, max-age=86400" : "public, max-age=31536000, immutable";
-  headers.set("Cache-Control", screen ? "no-store, no-transform" : life);
+  // The icon and the diagrams keep one name for ever, so they get a day; the hashed bundles and the versioned font get a year.
+  const life = url.pathname === "/favicon.png" || diagram.test(path) ? "public, max-age=86400" : "public, max-age=31536000, immutable";
+  headers.set("Cache-Control", screen || path === docsPage ? "no-store, no-transform" : life);
+  if (path === docsPage) headers.set("Content-Type", "text/html; charset=utf-8");
+  if (diagram.test(path)) headers.set("Content-Type", "image/svg+xml");
   return new Response(asset.body, { status: asset.status, headers });
 }
