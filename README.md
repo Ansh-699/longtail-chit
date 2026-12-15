@@ -12,7 +12,6 @@
 
 <p align="center">
   <a href="https://github.com/Ansh-699/longtail-chit/releases"><b>Android APK</b> ↗</a> ·
-  <a href="https://youtu.be/65pcaZvFXNU"><b>Demo video</b> ↗</a> ·
   <a href="https://chit.ansht.in"><b>Live tables</b> ↗</a> ·
   <a href="docs/README.md"><b>Docs</b></a> ·
   <a href="https://chit.ansht.in/docs">Docs on the site ↗</a> ·
